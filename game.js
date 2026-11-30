@@ -1,12 +1,10 @@
-/* Kässeli: game.js. The client. Plays back KRules events with timing; never decides an outcome.
- * Hooks: window.__GAME (see bottom). URL: ?seed=N ?fresh ?dev[&scene=id] ?speed=1..8 ?day=N
+/* Kässeli: game.js. The client (loop 2 vibe slice). Plays back Econ events with timing; never decides an outcome.
+ * Hooks: window.__GAME {S, phase, act(), targets(), devState(st), unrendered, speed}. URL: ?seed=N ?fresh ?speed=1..8
  */
 'use strict';
 (function () {
-const R = window.KRules, A = window.KAssets, PF = window.KProfile;
+const E = window.Econ, A = window.KAssets, PF = window.KProfile;
 const PAL = A.PAL, hsh = A.hsh, mix = A.mix, gfill = A.gfill, lumpy = A.lumpy, ell = A.ellipsePts, pathOf = A.pathOf;
-const T = R.TUNE;
-
 // ---------------------------------------------------------------- audio, guarded
 function au(fn, ...a) { try { const K = window.KAudio; if (K && typeof K[fn] === 'function') return K[fn](...a); } catch (e) { console.warn('audio', fn, e); } }
 
@@ -105,46 +103,17 @@ function stepClock() {
 
 // ---------------------------------------------------------------- state
 const S = {
-  phase: 'boot', st: null, seed: 0, speed: Q.speed, boost: 1, busy: false, cam: 0,
-  profile: null, vis: null, dayInfo: null, door: 1, dusk: 0, notesT: {}, gloss: -1,
-  unrendered: [], lastInput: 0
+  phase: 'boot', st: null, seed: 0, speed: Q.speed, boost: 1, busy: false, cam: 0, view: 'alp', sliding: false,
+  profile: null, vis: null, dayInfo: null, door: 1, dusk: 0, unrendered: [], lastInput: 0,
+  heli: null, heliCow: null, hideCows: new Set(), hideCans: new Set(), summer: null, endWalk: null
 };
-const VNAME = { wanderer: 'WANDERER', nonna: 'NONNA, LANTSCH', velo: 'VELO', zh: 'ZH', kinder: 'SCHULE', stranger: 'WECHSEL' };
-const VSHORT = { wanderer: 'WANDERER', nonna: 'NONNA', velo: 'VELO', zh: 'ZH', kinder: 'SCHULE', stranger: 'BOX' };
-const KINDW = { normal: '', rain: 'REGEN', race: 'VELORENNEN', chilbi: 'ÄLPLERCHILBI' };
-const GNAME = g => (R.GOODS[g] ? R.GOODS[g].name : g).toUpperCase();
-
 function loadProfile() { try { return PF ? PF.load() : null; } catch (e) { return null; } }
 function saveProfile() { try { if (PF && S.profile) PF.save(S.profile); } catch (e) { } }
-S.profile = loadProfile() || { best: 0, summers: 0, notesSeen: {}, bestBuilt: [], wanda: false, drawingsEver: 0 };
+S.profile = loadProfile() || { best: 0, summers: 0, mute: false };
 
-// visual model: what the player sees, updated by events, re-synced to the engine state between sequences
-function freshVis(st) {
-  const v = {
-    shelf: Array(8).fill(null), basket: [], items: {}, gaps: [], arrows: [], traces: [], ticks: {}, slipMarks: {},
-    receipt: null, coins: [], boxnotes: [], chalk: null, cash: st.cash, cashShown: st.cash, drawings: [], signs: st.nails.slice(),
-    built: Object.assign({}, st.built), builtT: {}, hops: [], bhop: 0, tipA: 0, kuhSlipT: -1e9, offerT: -1e9, held: -1, hungT: {},
-    overflowMsg: null, wanda: !!st.built.kuh && !st.kuhArriving, spots: st.spots
-  };
-  syncVis(v, st, true);
-  for (let i = 0; i < Math.min(4, st.drawings); i++) v.drawings.push({ idx: i, variant: (i % 4) + 1, t: -1e9 });
-  return v;
-}
-function itemRec(v, it) {
-  let r = v.items[it.uid];
-  if (!r) { r = v.items[it.uid] = { uid: it.uid, good: it.good, level: it.level, x: null, y: null, vx: 0, vy: 0, landT: -1e9, tagT: -1e9, prev: null, wig: -1e9, rot: 0 }; }
-  r.good = it.good; r.level = it.level; return r;
-}
-function syncVis(v, st, snap) {
-  v.shelf = st.shelf.map(it => it ? it.uid : null);
-  v.basket = st.basket.map(it => it.uid);
-  const keep = {};
-  st.shelf.forEach(it => { if (it) { itemRec(v, it); keep[it.uid] = 1; } });
-  st.basket.forEach(it => { itemRec(v, it); keep[it.uid] = 1; });
-  for (const u in v.items) if (!keep[u]) delete v.items[u];
-  v.signs = st.nails.slice(); v.spots = st.spots;
-  v.cash = st.cash;
-  if (snap) { v.cashShown = st.cash; for (const u in v.items) { const p = itemTarget(v, u); if (p) { v.items[u].x = p[0]; v.items[u].y = p[1]; } } }
+function freshVis() {
+  return { rec: {}, spawn: {}, frozen: null, cross: {}, gaps: [], coins: [], hops: [], log: {}, tipA: 0, bhop: 0,
+    cashShown: S.st ? S.st.cash : 0, tipping: false, take: null, builtT: {}, flash: {}, wig: {}, msg: null, note1: 0, note2: 0 };
 }
 
 // ---------------------------------------------------------------- layout (one source of truth)
@@ -152,81 +121,57 @@ let LY = null;
 function lay() {
   if (LY) return LY;
   if (!portrait) {
-    const spots = []; for (let i = 0; i < 8; i++) spots.push({ x: 960 + 130 * (i % 4), y: i < 4 ? 430 : 600, w: 130, h: 120 });
-    const basket = []; for (let i = 0; i < 8; i++) basket.push({ x: 932 + 72 * i, y: 744, w: 72, h: 100 });
+    const spots = []; for (let i = 0; i < 4; i++) spots.push({ x: 960 + 130 * (i % 4), y: 430, w: 130, h: 120 });
     LY = {
-      D: 760, itemS: 1, basketW: 64,
-      horn: { x: 560, y: 150, w: 430, h: 250 }, farY: 300, midY: 392, hillTop: 388, lai: [640, 830, 394],
+      D: 760, horn: { x: 560, y: 150, w: 430, h: 250 }, farY: 300, midY: 392, hillTop: 388, lai: [640, 830, 394],
       barn: { x: 300, y: 488, s: 1 }, roadY: 712,
       hut: { x: 738, y: 250, w: 784, roofY: 250, fasciaY: 334, openX: 960, openW: 520, openY: 425, openH: 310, floorY: 742, wallX: 740 },
-      spots, basket, basketR: { x: 926, y: 734, w: 588, h: 116 },
-      latch: { x: 903, y: 425, w: 57, h: 310 },
-      slip: { x: 748, y: 344, w: 150, h: 204 },
+      spots, latch: { x: 903, y: 425, w: 57, h: 310 },
       nails: [{ x: 968, y: 339, w: 160, h: 82 }, { x: 1140, y: 339, w: 160, h: 82 }, { x: 1312, y: 339, w: 160, h: 82 }],
-      draw: [[796, 566, -.05], [858, 586, .06], [794, 654, .04], [856, 672, -.05]], drawS: .58,
-      box: { x: 1536, y: 566, r: 70 }, chalk: { x: 1500, y: 334, w: 96, h: 140 }, tin: { x: 1508, y: 600, w: 82, h: 92 }, pile: [1556, 858],
-      receipt: { x: 906, y: 14, w: 400, maxH: 400, fs: 17, lh: 25 },
-      bnotes: { x: 1318, y: 14, w: 272, h: 230 },
-      offer: [{ x: 30, y: 22, w: 400, h: 118 }, { x: 30, y: 150, w: 400, h: 118 }],
-      gion: { x: 448, y: 12, w: 430, h: 120, fs: 36 },
-      kuhSlip: { x: 30, y: 282, w: 262, h: 118 },
-      cows: [{ name: 'Bella', x: 120, y: 600, s: .82, flip: false }, { name: 'Nora', x: 300, y: 650, s: .9, flip: true },
-        { name: 'Wachtel', x: 610, y: 566, s: .72, flip: false }, { name: 'Albula', x: 690, y: 640, s: .86, flip: true, grey: true }],
-      wanda: { x: 476, y: 684, s: .8, flip: false },
-      builds: {
-        huehner: { x: 104, y: 476, w: 120, h: 86, layer: 'hill' }, bienen: { x: 424, y: 500, w: 104, h: 80, layer: 'hill' },
-        kuh: { x: 380, y: 530, w: 150, h: 100, layer: 'hill' }, baenkli: { x: 590, y: 772, w: 136, h: 70, layer: 'ground' },
-        wegweiser: { x: 430, y: 690, w: 100, h: 130, layer: 'ground' }, brett: { x: 960, y: 600, w: 520, h: 124, layer: 'ground' }
-      },
-      traces: { x0: 40, x1: 900, y: 792, dy: 20 },
-      tally: { x: 40, y: 150, colW: 200, rowH: 46, fs: 40 }
+      box: { x: 1536, y: 566, r: 70 }, chalk: { x: 1500, y: 334, w: 96, h: 140 }, pile: [1556, 858]
     };
   } else {
-    const spots = []; for (let i = 0; i < 8; i++) spots.push({ x: 90 + 180 * (i % 4), y: i < 4 ? 765 : 1125, w: 180, h: 150 });
-    const basket = []; for (let i = 0; i < 8; i++) basket.push({ x: 50 + 100 * i, y: 1322, w: 100, h: 150 });
+    const spots = []; for (let i = 0; i < 4; i++) spots.push({ x: 90 + 180 * (i % 4), y: 765, w: 180, h: 150 });
     LY = {
-      D: 1050, itemS: 1.34, basketW: 92,
-      horn: { x: 590, y: 160, w: 380, h: 210 }, farY: 300, midY: 372, hillTop: 380, lai: [620, 800, 376],
+      D: 1050, horn: { x: 590, y: 160, w: 380, h: 210 }, farY: 300, midY: 372, hillTop: 380, lai: [620, 800, 376],
       barn: { x: 310, y: 470, s: .82 }, roadY: 560,
       hut: { x: 28, y: 576, w: 844, roofY: 576, fasciaY: 652, openX: 90, openW: 720, openY: 755, openH: 535, floorY: 1292, wallX: 30 },
-      spots, basket, basketR: { x: 40, y: 1310, w: 820, h: 170 },
-      latch: { x: 30, y: 755, w: 62, h: 535 },
-      slip: { x: 14, y: 1488, w: 300, h: 104, wide: true },
+      spots, latch: { x: 30, y: 755, w: 62, h: 535 },
       nails: [{ x: 82, y: 657, w: 238, h: 92 }, { x: 331, y: 657, w: 238, h: 92 }, { x: 580, y: 657, w: 238, h: 92 }],
-      draw: [[175, 930, -.05], [345, 934, .05], [515, 929, .03], [685, 935, -.04]], drawS: .9,
-      box: { x: 800, y: 470, r: 72 }, chalk: { x: 712, y: 232, w: 176, h: 112 }, tin: { x: 640, y: 470, w: 80, h: 90 }, pile: [820, 548],
-      receipt: { x: 110, y: 112, w: 590, maxH: 560, fs: 25, lh: 36 },
-      bnotes: { x: 326, y: 1490, w: 560, h: 104 },
-      offer: [{ x: 196, y: 108, w: 500, h: 124 }, { x: 196, y: 244, w: 500, h: 124 }],
-      gion: { x: 20, y: 10, w: 860, h: 92, fs: 40 },
-      kuhSlip: { x: 300, y: 360, w: 300, h: 128 },
-      cows: [{ name: 'Bella', x: 120, y: 530, s: .74, flip: false }, { name: 'Nora', x: 420, y: 548, s: .8, flip: true },
-        { name: 'Wachtel', x: 560, y: 470, s: .6, flip: false }, { name: 'Albula', x: 250, y: 556, s: .76, flip: true, grey: true }],
-      wanda: { x: 600, y: 540, s: .76, flip: false },
-      builds: {
-        huehner: { x: 70, y: 428, w: 110, h: 78, layer: 'hill' }, bienen: { x: 440, y: 400, w: 96, h: 74, layer: 'hill' },
-        kuh: { x: 528, y: 450, w: 140, h: 96, layer: 'hill' }, baenkli: { x: 24, y: 506, w: 130, h: 64, layer: 'ground' },
-        wegweiser: { x: 560, y: 442, w: 92, h: 124, layer: 'ground' }, brett: { x: 90, y: 1125, w: 720, h: 154, layer: 'ground' }
-      },
-      traces: { x0: 20, x1: 700, y: 548, dy: 7 },
-      tally: { x: 40, y: 130, colW: 240, rowH: 50, fs: 44 }
+      box: { x: 800, y: 470, r: 72 }, chalk: { x: 712, y: 232, w: 176, h: 112 }, pile: [820, 548]
     };
   }
+  const L = LY, o = L.hut;
+  // hut view: 12 shelf spots (2 planks x 6), the cellar bench under the hut, the chalk ladder board left of it
+  L.shelf = []; const sw = o.openW / 6;
+  for (let i = 0; i < 12; i++) L.shelf.push({ x: o.openX + sw * (i % 6), y: i < 6 ? o.openY + 5 : o.openY + 175, w: sw, h: 120 });
+  L.open = { x: o.openX, y: o.openY, w: o.openW, h: o.openH };
+  L.rack = []; for (let i = 0; i < 10; i++) L.rack.push({ x: 932 + 58 * i, y: 738, w: 58, h: 70 });
+  L.rackR = { x: 926, y: 750, w: 588, h: 96 };
+  L.board = { x: 450, y: 300, w: 440, h: 430 };
+  L.upArrow = { x: 20, y: 20, w: 130, h: 120 };
+  L.tin = { x: 1500, y: 14, w: 84, h: 92 };
+  L.slipH = { x: 1262, y: 14, w: 224, h: 96 };
+  L.logXY = [180, 44];
+  L.builds = { baenkli: { x: 590, y: 772, w: 136, h: 70 }, wegweiser: { x: 290, y: 690, w: 100, h: 130 } };
+  // alp view (= the title framing, cam 0). Everything here moves with the hill layer.
+  L.alp = {
+    door: [300, 600], cans: { x: 196, y: 724, dx: 46, dy: 66 },
+    kettle: { x: 604, y: 652 }, kettleDrop: { x: 500, y: 470, w: 210, h: 200 },
+    choice: [{ id: 'mutschli', x: 452, y: 372, w: 150, h: 78 }, { id: 'laib', x: 612, y: 372, w: 150, h: 78 }],
+    gauge: { x: 604, y: 690 },
+    rack: { x: 14, y: 530, w: 150 },
+    cart: { x: 650, y: 770, w: 210, h: 126 },
+    fence: { y: 584, x0: 790, ends: [1130, 1370, 1590] },
+    slots: [[880, 650], [1050, 720], [940, 830], [1220, 640], [1280, 800], [1440, 640], [1530, 760], [1420, 850]],
+    note: [750, 470]
+  };
   return LY;
 }
 const PARA = { far: .07, horn: .12, mid: .16, hill: .2, ground: 1 };
 const camOff = f => (1 - S.cam) * lay().D * f;
-function itemTarget(v, uid) {
-  const L = lay(); let i = v.shelf.indexOf(uid);
-  if (i >= 0) { const r = L.spots[i]; return [r.x + r.w / 2, r.y + r.h - 2]; }
-  i = v.basket.indexOf(uid);
-  if (i >= 0) { const r = L.basket[i]; return [r.x + r.w / 2, r.y + r.h - 10]; }
-  return null;
-}
-function itemScale(where, good) {
-  const L = lay(), M = A.MANIFEST[good]; if (where === 'shelf') return L.itemS;
-  return Math.min(portrait ? 1.15 : 1, L.basketW / M.box[0]);
-}
+const AY = () => camOff(PARA.hill) - lay().D * PARA.hill; // alp-space -> screen
+const GY = () => camOff(1);                               // hut-space -> screen
 
 // ---------------------------------------------------------------- static layers (pre-rendered, grain baked)
 let layers = {}, grainCv = null, bcache = {};
@@ -412,63 +357,46 @@ function drawBuild(g, id, w, h) {
   }
 }
 function txtOn(g, s, x, y, font, color) { g.save(); g.font = font; g.fillStyle = color; g.fillText(s, x, y); g.restore(); }
-function buildRect(id) { return lay().builds[id]; }
-function buildDy(id) { return camOff(PARA[buildRect(id).layer]); }
-function drawBuilt(id) {
-  const r = buildRect(id), dy = buildDy(id), v = S.vis, t = v.builtT[id];
-  const p = t ? clamp((gnow - t) / 700, 0, 1) : 1;
-  if (id === 'kuh') return; // Wanda is a cow
-  const sq = p < 1 ? (1 - easeBack(p)) : 0;
-  ctx.save(); ctx.translate(r.x + r.w / 2, r.y + r.h + dy); ctx.scale(1 + sq * .1, Math.max(.05, easeBack(p))); ctx.translate(-r.w / 2, -r.h);
-  const c = cached('build-' + id + (portrait ? 'P' : 'L'), r.w, r.h, g => drawBuild(g, id, r.w, r.h));
-  ctx.drawImage(c, -8, -8, r.w + 16, r.h + 16); ctx.restore();
-}
-function ghostVisible(id) {
-  const st = S.st, v = S.vis; if (!st || v.built[id]) return false;
-  if (id === 'kuh') return !!st.kuhOffered && !st.kuhArriving && !st.built.kuh;
-  return true;
-}
-function drawGhost(id) {
-  const r = buildRect(id), dy = buildDy(id), st = S.st, cost = T.cost[id], afford = st.cash >= cost && st.day < T.days;
-  const wig = S.vis.ghostWig && S.vis.ghostWig.id === id ? Math.sin((gnow - S.vis.ghostWig.t) / 30) * 4 * Math.max(0, 1 - (gnow - S.vis.ghostWig.t) / 300) : 0;
-  ctx.save(); ctx.translate(wig, dy);
-  const a = afford ? .75 : .38;
-  if (id === 'kuh') {
-    const w = lay().wanda; ctx.save(); ctx.globalAlpha = a * .7; dashedCow(w.x, w.y, w.s); ctx.restore();
-  } else {
-    const pts = ghostShape(id, r);
-    pts.forEach((p, i) => pline(p, PAL.ink, 1.6, 300 + i, 1, a, [7, 6]));
-  }
-  // chalk price
-  const fs = portrait ? 40 : 34, px = id === 'kuh' ? lay().wanda.x : r.x + r.w / 2, py = id === 'kuh' ? lay().wanda.y - 80 : (id === 'brett' ? r.y + r.h / 2 + 10 : r.y - 6);
-  if (id === 'brett') { const w2 = measure(money(cost), fHand(fs)) + 24; gfill(ctx, rectPts(px - w2 / 2, py - fs * .85, w2, fs * 1.1), PAL.paper, 345, { amp: .8, mottle: false, brush: false }); }
-  txt(money(cost), px, py, fHand(fs), PAL.red, { align: 'center', alpha: afford ? 1 : .55 });
-  ctx.restore();
-}
-function ghostShape(id, r) {
-  const x = r.x, y = r.y, w = r.w, h = r.h;
-  if (id === 'huehner') return [[[x + 10, y + h - 6], [x + 10, y + h * .42], [x + w * .5, y + h * .14], [x + w - 12, y + h * .42], [x + w - 12, y + h - 6]]];
-  if (id === 'bienen') return [[[x + 8, y + h - 4], [x + 8, y + h * .3], [x + w - 8, y + h * .3], [x + w - 8, y + h - 4]], [[x, y + h * .34], [x + w * .1, y + h * .08], [x + w * .9, y + h * .08], [x + w, y + h * .34]]];
-  if (id === 'baenkli') return [[[x + 6, y + h * .4], [x + w - 6, y + h * .4]], [[x + 10, y + h * .15], [x + w - 10, y + h * .15]], [[x + 22, y + h * .45], [x + 22, y + h]], [[x + w - 22, y + h * .45], [x + w - 22, y + h]]];
-  if (id === 'wegweiser') return [[[x + w * .4, y + 6], [x + w * .4, y + h]], [[x + 4, y + 14], [x + w - 18, y + 14], [x + w - 2, y + 30], [x + w - 18, y + 46], [x + 4, y + 46], [x + 4, y + 14]]];
-  if (id === 'brett') return [[[x + 2, y + h - 10], [x + w - 2, y + h - 10]], [[x + 2, y + h], [x + w - 2, y + h]]];
-  return [];
-}
 function dashedCow(x, y, s) {
   const pts = [[-60, -40], [-20, -52], [30, -50], [52, -64], [70, -60], [76, -44], [62, -34], [56, -20], [50, -4], [44, -4], [40, -20], [-30, -18], [-36, -2], [-44, -2], [-50, -22], [-62, -30]];
   pline(pts.map(p => [x + p[0] * s, y + p[1] * s]).concat([[x - 60 * s, y - 40 * s]]), PAL.ink, 1.6, 333, 1, 1, [7, 6]);
 }
 
-// ---------------------------------------------------------------- cows
-let cows = [];
-function initCows() {
-  const L = lay(); cows = L.cows.map((c, i) => ({ i, name: c.name, grey: !!c.grey, seed: A.strSeed(c.name), head: hsh(i, 1, 9) < .5 ? 1 : 0, ht: 1, tail: 0, ear: 0, next: 0, tailT: -1e9, earT: -1e9, x: c.x, y: c.y, s: c.s, flip: c.flip, look: -1e9 }));
-  const w = L.wanda; cows.push({ i: 4, name: 'Wanda', grey: false, wanda: true, seed: A.strSeed('Wanda'), head: 1, ht: 1, tail: 0, ear: 0, next: 0, tailT: -1e9, earT: -1e9, x: w.x, y: w.y, s: w.s, flip: w.flip, look: -1e9 });
+// ---------------------------------------------------------------- models (what the player sees, from the engine state)
+const wheelVar = age => { const t = E.tierOf(age); return t === 'jung' ? 1 : t === 'halbhart' ? 2 : 3; };
+function modelShelf(st) {
+  return st.shelf.map(it => {
+    if (it.good === 'wheel') { const w = st.cellar.find(c => c.uid === it.uid); return { uid: it.uid, sprite: 'laib', variant: wheelVar(w ? w.age : 0), good: 'wheel' }; }
+    return { uid: it.uid, sprite: it.good === 'milch' ? 'kanne' : 'mutschli', good: it.good, old: it.good === 'mutschli' && it.made < st.day };
+  });
 }
-function wandaShown() { return (S.phase === 'title' && S.profile.wanda) || (S.vis && S.vis.wanda); }
+function modelRack(st) { return st.cellar.filter(w => !w.shelved).map(w => ({ uid: w.uid, slot: w.slot, variant: wheelVar(w.age), age: w.age })); }
+const shelfModel = () => S.vis.frozen ? S.vis.frozen.shelf : modelShelf(S.st);
+const rackModel = () => S.vis.frozen ? S.vis.frozen.rack : modelRack(S.st);
+function spotPos(i) { const s = lay().shelf[i]; return [s.x + s.w / 2, s.y + s.h - 4]; }
+function rackPos(slot) { const r = lay().rack[slot]; return [r.x + r.w / 2, r.y + r.h - 6]; }
+function canPos(i) { const c = lay().alp.cans; return [c.x + (i % 8) * c.dx, c.y + (i >= 8 ? c.dy : 0)]; }
+function alpRackRows(st) { return Math.ceil(E.cellarCap(st) / 2); }
+function alpRackPos(slot) { const r = lay().alp.rack; return [r.x + 40 + (slot % 2) * 70, r.y + 38 + Math.floor(slot / 2) * 36]; }
+function cowSlot(i) { const s = lay().alp.slots[i] || [800 + i * 40, 700]; return { x: s[0], y: s[1], s: .7 + (s[1] - 600) / 260 * .22 }; }
+function fenceEnd(lv) { return lay().alp.fence.ends[Math.max(0, Math.min(2, lv - 1))]; }
+
+// ---------------------------------------------------------------- cows (a herd that grows)
+let cows = [];
+function syncCows() {
+  const st = S.st; if (!st) return;
+  const keep = [];
+  st.cows.forEach((c, i) => {
+    let o = cows.find(k => k.name === c.name);
+    if (!o) o = { name: c.name, grey: c.name === 'Albula', seed: A.strSeed(c.name), head: hsh(i, 1, 9) < .5 ? 1 : 0, ht: 1, tail: 0, ear: 0, next: 0, tailT: -1e9, earT: -1e9, look: -1e9 };
+    const p = cowSlot(i); o.i = i; o.x = p.x; o.y = p.y; o.s = p.s; o.flip = i % 3 === 1; o.tag = c.name === 'Wanda';
+    keep.push(o);
+  });
+  cows = keep;
+}
 function updateCows(dt) {
   for (const c of cows) {
-    if (gnow > c.next) { // seeded idle schedule, 3 to 9 s
+    if (gnow > c.next) {
       const k = Math.floor(gnow / 1000) + c.i * 31, r = hsh(c.seed, k, 3);
       if (r < .45) c.ht = c.ht > .5 ? 0 : 1; else if (r < .8) c.tailT = gnow; else c.earT = gnow;
       c.next = gnow + 3000 + hsh(c.seed, k, 4) * 6000;
@@ -479,545 +407,610 @@ function updateCows(dt) {
     const ep = (gnow - c.earT) / 400; c.ear = ep < 1 ? Math.sin(ep * Math.PI) : 0;
   }
 }
-function cowPos(c) { const dy = camOff(PARA.hill); return [c.x, c.y + dy]; }
 function drawCows() {
-  const list = cows.filter(c => !c.wanda || wandaShown()).filter(c => !(S.endWalk));
-  list.sort((a, b) => a.y - b.y);
-  for (const c of list) {
-    if (c.wanda && S.heliCow) continue;
-    const [x, y] = cowPos(c);
-    A.drawSprite(ctx, c.grey ? 'cow-grey' : 'cow', x, y, { seed: c.seed, scale: c.s, flip: c.flip, shadow: true, pose: { head: c.head, tail: c.tail, ear: c.ear, tag: c.wanda } });
-  }
+  if (S.endWalk) return;
+  const dy = AY(), list = cows.filter(c => !S.hideCows.has(c.name)).sort((a, b) => a.y - b.y);
+  for (const c of list) A.drawSprite(ctx, c.grey ? 'cow-grey' : 'cow', c.x, c.y + dy, { seed: c.seed, scale: c.s, flip: c.flip, shadow: true, pose: { head: c.head, tail: c.tail, ear: c.ear, tag: c.tag } });
 }
-function cowHit(c) { const [x, y] = cowPos(c); return { cx: x, cy: y - 50 * c.s, r: Math.max(44, 70 * c.s) }; }
-function tapCow(i) {
-  const c = cows.find(k => k.i === i); if (!c || (c.wanda && !wandaShown())) return false;
-  c.look = gnow; c.earT = gnow; c.tailT = gnow + 200; au('sfx', 'cowTap', i); return true;
-}
+function tapCow(i) { const c = cows[i]; if (!c) return false; c.look = gnow; c.earT = gnow; c.tailT = gnow + 200; au('bell', i); return true; }
 
-// ---------------------------------------------------------------- Gion's notes (§8)
-const GN = {
-  g1: 'Shut the door. Come back at dusk.', g2: 'The box. Tip it.', g3: 'Wanderers walk past the dear stuff.',
-  g4: "Zürich doesn't trust cheap.", g5: 'Nonna came for the Birnbrot. Leave her one.', g6: 'Nonna tidies toward the door. Always.',
-  g7: 'The Velo lot pay tomorrow. They always do.', g8: 'The school kids looked low. Nothing there.',
-  g9: 'A drawing on the wall. Wanderers notice.', g10: "Eggs don't keep. The kitchen has them now.",
-  g11: 'Ätti wanted a bench there. Since 1987.', g12: 'Strangers leave advice. Pick one for the nail.',
-  heli: "That's how we buy cows here.", end: 'Ätti would have said nothing. High praise.'
-};
-const GLIVE = { g2: 1, heli: 1, end: 1 };
-const NT = { q: [], cur: null };
-function seen(id) { return !!(S.profile.notesSeen && S.profile.notesSeen[id]); }
-function noteWant(id) {
-  if (!GN[id] || (!GLIVE[id] && seen(id)) || (id === 'g2' && seen(id))) return;
-  if (NT.cur && NT.cur.id === id) return; if (NT.q.some(q => q.id === id)) return;
-  NT.q.push({ id });
+// ---------------------------------------------------------------- the alp: fence, cellar rack, kettle, cans, cart
+function drawFence(lv, dashed) {
+  const F = lay().alp.fence, dy = AY(), x1 = fenceEnd(lv), x0 = dashed ? fenceEnd(lv - 1) : F.x0, y = F.y + dy;
+  const post = mix(PAL.barn, PAL.paper, .1);
+  if (dashed) {
+    pline(sline(x0, y - 24, x1, y - 24), PAL.ink, 1.6, 3100 + lv, 1, dashed, [7, 6]); pline(sline(x0, y - 8, x1, y - 8), PAL.ink, 1.6, 3110 + lv, 1, dashed, [7, 6]);
+    for (let x = x0 + 60; x <= x1; x += 60) pline([[x, y - 34], [x, y + 4]], PAL.ink, 1.6, 3120 + x, 1, dashed, [6, 5]);
+    pline([[x1, y], [x1, y + 280]], PAL.ink, 1.6, 3130 + lv, 1, dashed, [7, 6]);
+    return;
+  }
+  gfill(ctx, rectPts(x0, y - 28, x1 - x0, 5), post, 3001 + lv, { amp: .6, mottle: false });
+  gfill(ctx, rectPts(x0, y - 12, x1 - x0, 5), post, 3002 + lv, { amp: .6, mottle: false });
+  for (let x = x0; x <= x1 + 1; x += 60) gfill(ctx, rectPts(x - 3, y - 36, 6, 40), PAL.barn, 3010 + x, { amp: .5, mottle: false });
+  // the far side: posts down the slope
+  for (let k = 1; k < 5; k++) { const yy = y + k * 62; gfill(ctx, rectPts(x1 - 3, yy - 36, 6, 40), PAL.barn, 3050 + k + lv * 7, { amp: .5, mottle: false }); gfill(ctx, rectPts(x1 - 2, yy - 90, 4, 62), post, 3060 + k + lv * 7, { amp: .4, mottle: false }); }
 }
-function noteDone(id) {
-  NT.q = NT.q.filter(q => q.id !== id);
-  if (NT.cur && NT.cur.id === id && !NT.cur.struck) NT.cur.struck = gnow;
-}
-function updateNotes() {
-  const ph = S.phase;
-  if (NT.cur && NT.cur.struck && gnow - NT.cur.struck > 2600) NT.cur = null;
-  if (NT.cur && !NT.cur.struck && GLIVE[NT.cur.id] && NT.cur.id !== 'g2' && NT.cur.id !== 'end' && gnow - NT.cur.t > 4500) NT.cur.struck = gnow;
-  if (NT.cur && !NT.cur.struck && !GLIVE[NT.cur.id] && gnow - NT.cur.t > 6000 && NT.cur.id !== 'g1' && NT.cur.id !== 'g2' && NT.cur.id !== 'g11' && NT.cur.id !== 'g12') NT.cur.struck = gnow;
-  if (NT.cur || !NT.q.length) return;
-  const ok = ph === 'morning' || ph === 'dusk' || ph === 'evening' || ph === 'heli' || ph === 'end';
-  if (!ok || S.busy && ph !== 'heli' && ph !== 'end') return;
-  const q = NT.q[0], live = GLIVE[q.id];
-  if (!live && gnow - S.lastInput < 1500) return;
-  if (q.id === 'g1' && !(ph === 'morning' && S.st.day === 1)) { if (ph !== 'morning') NT.q.shift(); return; }
-  if ((q.id === 'g11') && ph !== 'evening') return;
-  if (q.id === 'g12' && !(ph === 'evening' && S.st.offer)) { if (ph === 'morning') NT.q.shift(); return; }
-  NT.q.shift(); NT.cur = { id: q.id, t: gnow, struck: 0 };
-  if (!GLIVE[q.id] || q.id === 'g2') { S.profile.notesSeen[q.id] = true; saveProfile(); }
-  au('sfx', 'tag');
-}
-function noteAnchor(id) {
-  const L = lay(), dyG = camOff(1);
-  const sp = i => { const r = L.spots[i]; return [r.x + r.w / 2, r.y + 20 + dyG]; };
-  switch (id) {
-    case 'g1': return [L.latch.x + L.latch.w / 2, L.latch.y + 60];
-    case 'g2': case 'g7': return [L.box.x - 30, L.box.y - 70];
-    case 'g3': case 'g4': case 'g5': return portrait ? [L.slip.x + 150, L.slip.y] : [L.slip.x + L.slip.w / 2, L.slip.y + 10];
-    case 'g6': return sp(0);
-    case 'g8': return [L.spots[5].x + 40, L.spots[5].y + 60];
-    case 'g9': { const d = L.draw[0]; return [d[0], d[1] + 10]; }
-    case 'g10': { const b = L.basket[2]; return [b.x + b.w / 2, b.y + 20]; }
-    case 'g11': { const bid = cheapestGhost() || 'baenkli'; const r = buildRect(bid); return [r.x + r.w / 2, r.y + buildDy(bid) + 10]; }
-    case 'g12': { const o = L.offer[1]; return [o.x + o.w, o.y + o.h / 2]; }
-    case 'heli': { const w = L.wanda; return [w.x, w.y - 70]; }
-    default: return null;
+function drawAlpRack() {
+  const st = S.st, r = lay().alp.rack, dy = AY(), rows = alpRackRows(st), h = rows * 36 + 22;
+  const k = clamp((gnow - (S.vis.builtT.keller || -1e9)) / 600, 0, 1), grow = k < 1 ? easeBack(k) : 1;
+  gfill(ctx, rectPts(r.x, r.y + dy, r.w, h * grow), mix(PAL.stone, PAL.ink, .45), 3201 + rows, { amp: 1.2, blobs: 5 });
+  for (let i = 0; i < rows; i++) gfill(ctx, rectPts(r.x + 6, r.y + dy + 40 + i * 36, r.w - 12, 4), mix(PAL.barn, PAL.paper, .2), 3210 + i, { amp: .4, mottle: false, brush: false });
+  txt('Keller', r.x + 4, r.y + dy - 8, fHand(30), PAL.red);
+  const cap = E.cellarCap(st), used = {};
+  for (const w of st.cellar) used[w.slot] = w;
+  for (let s = 0; s < cap; s++) {
+    const [x, y] = alpRackPos(s), w = used[s];
+    if (w) { const f = v => clamp((gnow - (S.vis.flash[w.uid] || -1e9)) / 500, 0, 1); const sq = f() < 1 ? Math.sin(f() * Math.PI) * .12 : 0; A.drawSprite(ctx, 'laib', x, y + dy, { seed: A.strSeed(w.uid), scale: .9, variant: wheelVar(w.age), squash: sq, alpha: w.shelved ? .35 : 1 }); if (wheelVar(w.age) === 3) txt('alt', x, y + dy - 8, fHand(22), PAL.paper, { align: 'center' }); }
+    else pline(ell(x, y + dy - 14, 26, 11, 14).concat([[x + 26, y + dy - 14]]), PAL.paper, 1.4, 3230 + s, 1, .5, [5, 5]);
+  }
+  // cellar door(s) in the barn's stone base
+  const L = lay(), bx = L.barn.x, by = L.barn.y + 152 + dy;
+  for (let k2 = 0; k2 < st.lv.keller; k2++) {
+    const x = bx + 74 - k2 * 52;
+    gfill(ctx, [[x, by], [x, by - 26], [x + 8, by - 36], [x + 22, by - 36], [x + 30, by - 26], [x + 30, by]], mix(PAL.stone, PAL.ink, .5), 3240 + k2, { amp: .6, mottle: false });
   }
 }
-function drawGion() {
-  const N = NT.cur; if (!N) return;
-  const L = lay(), g = L.gion, fs = g.fs, font = fHand(fs), lines = wrap(GN[N.id], font, g.w - 20);
-  const age = gnow - N.t, up = clamp(age / 900, 0, 1);
-  let y = g.y + fs;
-  lines.forEach((ln, i) => {
-    const u = clamp(up * lines.length - i, 0, 1);
-    txt(ln, g.x + 10, y, font, PAL.red, { upto: u, rot: -.012 });
-    if (N.struck) strike(g.x + 10, y - fs * .3, measure(ln, font), 900 + i, clamp((gnow - N.struck) / 260, 0, 1));
-    y += fs * .95;
+function drawKettle() {
+  const st = S.st, K = lay().alp.kettle, dy = AY(), lv = st.lv.kessi, y = K.y + dy;
+  const tim = PAL.barn, dark = mix(PAL.barn, PAL.ink, .3);
+  // lean-to: two posts and a roof against the barn
+  gfill(ctx, rectPts(K.x - 96, y - 132, 8, 132), tim, 3301, { amp: .6, mottle: false });
+  gfill(ctx, rectPts(K.x + 86, y - 120, 8, 120), tim, 3302, { amp: .6, mottle: false });
+  gfill(ctx, [[K.x - 120, y - 150], [K.x + 104, y - 128], [K.x + 104, y - 118], [K.x - 120, y - 138]], dark, 3303, { amp: .8, mottle: false });
+  if (lv >= 2) { const k = clamp((gnow - (S.vis.builtT.kessi2 || -1e9)) / 600, 0, 1); gfill(ctx, rectPts(K.x + 58, y - 128 - 70 * easeBack(k), 14, 70 * easeBack(k) + 6), mix(PAL.stone, PAL.ink, .35), 3304, { amp: .5, mottle: false }); }
+  if (lv >= 3) for (let i = 0; i < 3; i++) gfill(ctx, rectPts(K.x - 86, y - 16 - i * 14, 46, 12), mix(PAL.barn, PAL.paper, .3 + i * .05), 3310 + i, { amp: .5, mottle: false });
+  // hearth stones and the kettle on its crane
+  gfill(ctx, rectPts(K.x - 50, y - 18, 100, 18), mix(PAL.stone, PAL.paper, .3), 3320, { amp: 1, mottle: false });
+  const sc = lv >= 3 ? 1.12 : 1, fill = st.kettleUsed ? Math.min(1, (st.kettlePending + .2) / E.kettleCap(st)) : 0;
+  const wig = gnow - (S.vis.wig.kettle || -1e9) < 300 ? Math.sin((gnow - S.vis.wig.kettle) / 30) * 3 : 0;
+  const pour = clamp((gnow - (S.vis.pourT || -1e9)) / 500, 0, 1), sq = pour < 1 ? Math.sin(pour * Math.PI) * .05 : 0;
+  A.drawSprite(ctx, 'kessi', K.x + wig, y - 14, { seed: 31, scale: sc, squash: sq, pose: { lid: st.kettlePending ? fill : 0 } });
+  pline([[K.x - 76, y - 14], [K.x - 76, y - 124], [K.x, y - 124], [K.x, y - 108 * sc]], dark, 3, 3330);
+}
+function drawGauge() {
+  // the kettle's daily capacity: one ring per can it takes today, filled when poured
+  const st = S.st, G = lay().alp.gauge, dy = AY(), cap = E.kettleCap(st), dx = 22, x0 = G.x - (cap - 1) * dx / 2;
+  for (let i = 0; i < cap; i++) {
+    const x = x0 + i * dx, y = G.y + dy;
+    if (i < st.kettleUsed) { ctx.fillStyle = PAL.ochre; lumpy(ctx, ell(x, y, 8, 8, 12), 3400 + i, .5); ctx.fill(); }
+    else pline(ell(x, y, 8, 8, 12).concat([[x + 8, y]]), PAL.ink, 1.6, 3410 + i, 1, .8);
+  }
+  if (gnow - (S.vis.msgT || -1e9) < 1800 && S.vis.msg) txt(S.vis.msg.text, S.vis.msg.x, S.vis.msg.y + dy, fHand(34), PAL.red, { align: 'center', upto: clamp((gnow - S.vis.msgT) / 300, 0, 1) });
+}
+function drawChoice() {
+  const st = S.st; if (S.phase !== 'make' || !st.kettlePending) return;
+  const dy = AY(), app = clamp((gnow - (S.vis.choiceT || -1e9)) / 300, 0, 1);
+  for (const c of lay().alp.choice) {
+    const ok = c.id === 'mutschli' ? st.shelf.length < E.TUNE.shelfCap : st.kettlePending >= 2 && E.freeSlot(st) >= 0;
+    gfill(ctx, rectPts(c.x, c.y + dy, c.w, c.h), mix(PAL.stone, PAL.ink, .42), 3500 + (c.id === 'laib' ? 1 : 0), { amp: 1, mottle: false });
+    const a = ok ? 1 : .4;
+    txt(c.id === 'mutschli' ? 'Mutschli' : 'Laib', c.x + c.w / 2, c.y + dy + 38, fHand(38), PAL.paper, { align: 'center', alpha: a, upto: app });
+    txt(c.id === 'mutschli' ? '1 Kanne' : '2 Kannen', c.x + c.w / 2, c.y + dy + 66, fHand(26), PAL.paper, { align: 'center', alpha: a * .8, upto: app });
+    if (c.id === 'laib' && E.freeSlot(st) < 0) { txt('Keller voll', c.x + c.w / 2, c.y + dy - 10, fHand(34), PAL.red, { align: 'center' }); strike(c.x + 30, c.y + dy + 28, c.w - 60, 3510, 1); }
+  }
+}
+function drawCans() {
+  const st = S.st, v = S.vis, dy = AY();
+  st.cans.forEach((c, i) => {
+    if (S.hideCans.has(c.uid) || (drag && drag.uid === c.uid && drag.moved)) return;
+    const r = v.rec[c.uid]; if (!r) return;
+    drawRec(r, 'kanne', 1, 0, dy);
   });
-  const an = noteAnchor(N.id);
-  if (an && up >= 1 && !N.struck) {
-    const w0 = Math.min(g.w - 20, Math.max(...lines.map(l => measure(l, font))));
-    const sx = clamp(an[0], g.x + 20, g.x + w0), sy = y - fs * .5;
-    if (an[1] > sy + 30 && Math.hypot(an[0] - sx, an[1] - sy) < (portrait ? 560 : 700)) arrowTo(sx, sy, an[0], an[1] - 8, 950, clamp((age - 900) / 400, 0, 1));
-  }
 }
-function cheapestGhost() {
-  const st = S.st; let best = null;
-  for (const id of R.BUILD_IDS) if (ghostVisible(id) && st.cash >= T.cost[id] && (!best || T.cost[id] < T.cost[best])) best = id;
-  return best;
+function drawRec(r, sprite, variant, dx, dy, sc) {
+  const land = clamp((gnow - r.landT) / 500, 0, 1), sq = land < 1 ? Math.sin(land * Math.PI) * .06 * (1 - land) * 2 : 0;
+  const wig = gnow - r.wig < 300 ? Math.sin((gnow - r.wig) / 30) * 4 : 0;
+  const rot = (hsh(A.strSeed(r.uid), 1, 3) - .5) * 2 * Math.PI / 180;
+  A.drawSprite(ctx, sprite, r.x + wig + dx, r.y + dy, { seed: A.strSeed(r.uid), scale: sc || 1, squash: sq, rot, shadow: true, shadowW: .9, variant });
+}
+function drawCart() {
+  const C = lay().alp.cart, dy = AY(), x = C.x, y = C.y + dy;
+  const tim = mix(PAL.barn, PAL.paper, .15);
+  // a handcart on the path down, and Gion's arrow
+  gfill(ctx, rectPts(x + 20, y + 52, 120, 16), tim, 3601, { amp: .8, mottle: false });
+  gfill(ctx, [[x + 140, y + 56], [x + 196, y + 34], [x + 198, y + 40], [x + 142, y + 66]], tim, 3602, { amp: .5, mottle: false });
+  for (const wx of [x + 44, x + 116]) { ctx.fillStyle = mix(PAL.barn, PAL.ink, .3); lumpy(ctx, ell(wx, y + 78, 16, 16, 14), 3603 + wx, .6); ctx.fill(); A.dot(ctx, wx, y + 78, 3, mix(PAL.stone, PAL.paper, .2)); }
+  const hot = drag && drag.uid && drag.moved && drag.kind === 'can' && inRect(drag.x, drag.y, { x: C.x, y: C.y + dy, w: C.w, h: C.h });
+  arrowTo(x + 150, y + 4, x + 196, y + 112, 3610, 1);
+  txt('zur Hütte', x + 4, y + 30, fHand(34), PAL.red, { alpha: hot ? 1 : .9 });
+  if (hot) pline([[x, y], [x + C.w, y], [x + C.w, y + C.h], [x, y + C.h], [x, y]], PAL.red, 1.6, 3620, 1, .7, [7, 6]);
 }
 
-// ---------------------------------------------------------------- start / runs
-function startRun(seed, first) {
-  S.seed = seed >>> 0;
-  S.st = R.newRun(S.seed, { first: !!first });
-  S.vis = freshVis(S.st); S.vis.basket = []; // the basket fills with a little drop at dawn
-  S.dayInfo = R.today(S.st); S.door = 1; S.dusk = 0; S.summer = null; S.endWalk = null; S.gloss = -1;
-  initCows();
+// ---------------------------------------------------------------- the hut: board, shelf, cellar bench
+const BCOLS = [['milch', 'Milch'], ['mutschli', 'Mutschli'], ['jung', 'jung'], ['halbhart', 'halb'], ['alt', 'alt']];
+function drawBoard() {
+  const B = lay().board, st = S.st, v = S.vis;
+  A.drawSprite(ctx, 'tafel', B.x, B.y, { seed: 41 });
+  A.dot(ctx, B.x + B.w / 2, B.y + 8, 3.4, mix(PAL.stone, PAL.paper, .1));
+  const Ld = E.ladders(st, st.day), cw = (B.w - 20) / 5;
+  BCOLS.forEach(([g, name], ci) => {
+    const cx = B.x + 10 + cw * ci + cw / 2;
+    if (ci < 2) txt(name, cx, B.y + 52, fHand(fitFont(name, fHand, 32, cw - 6)), PAL.paper, { align: 'center' });
+    else { A.drawSprite(ctx, 'laib', cx, B.y + 40, { seed: 50 + ci, scale: .9, variant: ci - 1 }); txt(name, cx, B.y + 66, fHand(24), PAL.paper, { align: 'center', alpha: .85 }); }
+    const crossed = v.cross[g] || [];
+    Ld[g].forEach((p, r) => {
+      const y = B.y + 108 + r * 36;
+      txt(String(p), cx, y, fHand(34), PAL.paper, { align: 'center' });
+      if (r < crossed.length) strike(cx - 16, y - 10, 32, 3700 + ci * 20 + r, clamp((gnow - crossed[r]) / 220, 0, 1));
+    });
+    if (!Ld[g].length) txt('-', cx, B.y + 108, fHand(34), PAL.paper, { align: 'center', alpha: .5 });
+  });
+  // the day slip pinned on the board's corner
+  const sx = B.x + 12, sy = B.y - 46, kind = E.kindOf(st, st.day), tm = st.day < E.TUNE.days ? E.kindOf(st, st.day + 1) : null;
+  gfill(ctx, rectPts(sx, sy, 210, 58), PAL.paper, 3790, { amp: 1, blobs: 3 });
+  A.dot(ctx, sx + 105, sy + 7, 3, mix(PAL.stone, PAL.paper, .1));
+  txt('TAG ' + st.day + '/' + E.TUNE.days + (kind !== 'normal' ? ' ' + KINDW[kind] : ''), sx + 10, sy + 26, fMono(16), PAL.ink);
+  txt(tm ? 'MORGEN ' + (KINDW[tm] || 'NORMAL') : 'LETZTER TAG', sx + 10, sy + 48, fMono(14), PAL.ink, { alpha: .75 });
+}
+const KINDW = { sunday: 'SONNTAG +2', rain: 'REGEN -2', normal: '' };
+function drawShelf() {
+  const v = S.vis, sh = shelfModel(), L = lay();
+  gfill(ctx, rectPts(L.open.x - 4, L.shelf[6].y + L.shelf[6].h - 6, L.open.w + 8, 12), mix(PAL.barn, PAL.ink, .12), 3801, { amp: .8, mottle: false });
+  for (const g of v.gaps) {
+    const s = L.shelf[g.i], M = A.MANIFEST[g.sprite], w = M.box[0], h = M.box[1], x = s.x + s.w / 2 - w / 2, y = s.y + s.h - 4 - h, up = clamp((gnow - g.t) / 300, 0, 1);
+    pline([[x, y + h], [x, y + h * .2], [x + w * .2, y], [x + w * .8, y], [x + w, y + h * .2], [x + w, y + h]], PAL.paper, 1.8, 3810 + g.i, up, .8, [6, 6]);
+  }
+  sh.forEach((it, i) => {
+    if (!it || (drag && drag.uid === it.uid && drag.moved)) return;
+    const r = v.rec[it.uid]; if (!r) return;
+    drawRec(r, it.sprite, it.variant, 0, 0);
+    if (it.old) txt('gestern', r.x, r.y - 56, fHand(24), PAL.red, { align: 'center' });
+  });
+}
+function drawRackBench() {
+  const L = lay(), R0 = L.rackR, v = S.vis, st = S.st;
+  gfill(ctx, [[R0.x + 6, R0.y + 52], [R0.x + R0.w - 6, R0.y + 52], [R0.x + R0.w - 6, R0.y + 64], [R0.x + 6, R0.y + 64]], mix(PAL.barn, PAL.paper, .15), 3901, { amp: .8, mottle: false });
+  for (const x of [R0.x + 30, R0.x + R0.w - 36]) gfill(ctx, rectPts(x, R0.y + 64, 8, 32), PAL.barn, 3902 + x, { amp: .4, mottle: false });
+  txt('Keller', R0.x - 6, R0.y + 40, fHand(30), PAL.red, { align: 'right' });
+  const cap = E.cellarCap(st);
+  for (let s = 0; s < cap; s++) { const [x, y] = rackPos(s); pline(ell(x, y - 14, 24, 10, 14).concat([[x + 24, y - 14]]), PAL.ink, 1.2, 3910 + s, 1, .35, [5, 5]); }
+  for (const w of rackModel()) {
+    if (drag && drag.uid === w.uid && drag.moved) continue;
+    const r = v.rec[w.uid]; if (!r) continue;
+    drawRec(r, 'laib', w.variant, 0, 0, .86);
+    if (w.variant === 3) txt('alt', r.x, r.y - 10, fHand(22), PAL.paper, { align: 'center' });
+  }
+}
+function drawHutBuilds() {
+  const lv = S.st.lv.huette;
+  if (lv >= 2) drawBuilt('baenkli'); if (lv >= 3) drawBuilt('wegweiser');
+}
+function drawBuilt(id) {
+  const r = lay().builds[id], t = S.vis.builtT[id], p = t ? clamp((gnow - t) / 700, 0, 1) : 1, sq = p < 1 ? (1 - easeBack(p)) : 0;
+  ctx.save(); ctx.translate(r.x + r.w / 2, r.y + r.h); ctx.scale(1 + sq * .1, Math.max(.05, easeBack(p))); ctx.translate(-r.w / 2, -r.h);
+  const c = cached('build-' + id, r.w, r.h, g => drawBuild(g, id, r.w, r.h));
+  ctx.drawImage(c, -8, -8, r.w + 16, r.h + 16); ctx.restore();
+}
+function drawChalkTake() {
+  const c = lay().chalk, t = S.vis.take; if (!t) return;
+  const up = clamp((gnow - t.t) / 700, 0, 1);
+  txt('TAG ' + S.st.day, c.x + c.w / 2, c.y + 52, fHand(32), PAL.red, { align: 'center', upto: up * 2 });
+  txt(money(t.amount), c.x + c.w / 2, c.y + 104, fHand(fitFont(money(t.amount), fHand, 34, c.w - 10)), PAL.red, { align: 'center', upto: up * 2 - 1 });
+}
+const LOGT = { sour: ['Milch sauer', 'Milch sauer'], back: ['Laib zurück in den Keller', 'Laibe zurück in den Keller'], kitchen: ['Mutschli in die Küche', 'Mutschli in die Küche'],
+  spilled: ['Kanne verschüttet', 'Kannen verschüttet'], unsold: ['blieb liegen', 'blieben liegen'] };
+function drawLog() {
+  const v = S.vis, keys = Object.keys(v.log); if (!keys.length) return;
+  let y = lay().logXY[1] + 30; const x = lay().logXY[0];
+  for (const k of keys) { const e = v.log[k], s = e.n + ' ' + LOGT[k][e.n > 1 ? 1 : 0]; txt(s, x, y, fHand(34), PAL.red, { upto: clamp((gnow - e.t) / 400, 0, 1), rot: -.01 }); y += 36; }
+}
+function drawUpArrow() {
+  if (S.view !== 'hut' || S.sliding || S.phase === 'day' || S.phase === 'end') return;
+  const U = lay().upArrow, cx = U.x + 44;
+  arrowTo(cx, U.y + U.h - 10, cx + 4, U.y + 10, 3950, 1);
+  txt('Alp', cx + 22, U.y + 70, fHand(38), PAL.red);
+}
+function logAdd(k, n) { const v = S.vis; v.log[k] = v.log[k] || { n: 0, t: gnow }; v.log[k].n += n || 1; }
+
+// ---------------------------------------------------------------- HUD: tin (always the true cash), day slip
+function drawTin() {
+  const t = lay().tin, v = S.vis;
+  gfill(ctx, [[t.x + 4, t.y + 10], [t.x + t.w - 4, t.y + 10], [t.x + t.w - 2, t.y + t.h], [t.x + 2, t.y + t.h]], PAL.nickel, 1101, { amp: .8 });
+  A.plane(ctx, [[t.x + 4, t.y + 10], [t.x + t.w - 4, t.y + 10], [t.x + t.w - 2, t.y + t.h], [t.x + 2, t.y + t.h]], rectPts(t.x + t.w * .66, t.y, t.w, t.h + 4), mix(PAL.nickel, PAL.ink, .2), 1102);
+  gfill(ctx, rectPts(t.x, t.y + 2, t.w, 12), mix(PAL.nickel, PAL.ink, .12), 1103, { amp: .6, mottle: false });
+  gfill(ctx, rectPts(t.x + 6, t.y + t.h * .36, t.w - 12, t.h * .44), PAL.paper, 1104, { amp: .6, mottle: false, brush: false });
+  const s = money(v.cashShown), fs = fitFont(s, fHand, 34, t.w - 16);
+  txt(s, t.x + t.w / 2, t.y + t.h * .36 + t.h * .44 * .78, fHand(fs), PAL.ink, { align: 'center' });
+}
+function drawSlipHud() {
+  if (S.phase === 'title' || S.phase === 'boot') return;
+  const s = lay().slipH, st = S.st, ev = S.phase === 'evening', end = S.phase === 'end';
+  if (end && !(S.summer && S.summer.doneT)) return;
+  if (!ev && !end && S.view === 'hut' && !S.sliding) return;
+  ctx.save(); ctx.globalAlpha = .5; ctx.fillStyle = PAL.shade; lumpy(ctx, rectPts(s.x + 5, s.y + 6, s.w, s.h), 1010, 1); ctx.fill(); ctx.restore();
+  gfill(ctx, rectPts(s.x, s.y, s.w, s.h), PAL.paper, 1011, { amp: 1.2, blobs: 4 });
+  if (ev || end) {
+    const label = end ? 'NOCHMAL >' : st.day >= E.TUNE.days ? 'ALPABZUG >' : 'MORGEN >';
+    txt(label, s.x + s.w / 2, s.y + 52, fMono(fitFont(label, fMono, 28, s.w - 20)), PAL.ink, { align: 'center', upto: clamp((gnow - (S.vis.eveT || 0)) / 400, 0, 1) });
+    if (!end) txt('TAG ' + st.day + ' FERTIG', s.x + s.w / 2, s.y + s.h - 14, fMono(13), PAL.ink, { align: 'center', alpha: .7 });
+    return;
+  }
+  const kind = E.kindOf(st, st.day);
+  txt('TAG ' + st.day + '/' + E.TUNE.days, s.x + 14, s.y + 36, fMono(24), PAL.ink);
+  if (kind !== 'normal') txt(KINDW[kind], s.x + 14, s.y + 64, fMono(16), PAL.ink);
+  const tm = st.day < E.TUNE.days ? E.kindOf(st, st.day + 1) : null;
+  if (tm && tm !== 'normal') txt('MORGEN ' + KINDW[tm], s.x + 14, s.y + 86, fMono(13), PAL.ink, { alpha: .75 });
+}
+
+// ---------------------------------------------------------------- ghosts (evening, alp): dashed pencil with chalk prices
+function ghosts() {
+  const st = S.st, out = [], L = lay().alp; if (S.phase !== 'evening' || st.day > E.TUNE.days) return out;
+  const add = (id, label, hit, px, py) => { const c = E.cost(st, id); if (c == null) return; out.push({ id, label, cost: c, chk: E.canBuy(st, id), hit, px, py }); };
+  const K = L.kettle; add('kessi', st.lv.kessi === 1 ? 'Kamin' : 'Holz, Kessi gross', { x: K.x + 40, y: K.y - 240, w: 180, h: 130 }, K.x + 150, K.y - 140);
+  const rows = alpRackRows(st), r = L.rack; add('keller', 'Keller', { x: r.x, y: r.y + rows * 36 + 22, w: r.w, h: 100 }, r.x + r.w / 2, r.y + rows * 36 + 110);
+  const x0 = fenceEnd(st.lv.weide), x1 = fenceEnd(st.lv.weide + 1); add('weide', 'Weide', { x: x0 + 4, y: L.fence.y - 120, w: Math.max(96, x1 - x0 - 8), h: 150 }, (x0 + x1) / 2, L.fence.y - 44);
+  add('huette', st.lv.huette === 1 ? 'Bänkli' : 'Wegweiser', { x: 460, y: 700, w: 180, h: 190 }, 550, 796);
+  const n = E.cowsTotal(st);
+  if (n < 8 && st.cowQueue.length) { const p = cowSlot(n); add('kuh', st.cowQueue[0], { x: p.x - 80, y: p.y - 170, w: 160, h: 180 }, p.x, p.y - 80 * p.s); }
+  return out;
+}
+function drawGhosts() {
+  const dy = AY(), st = S.st;
+  // cows ordered today arrive tomorrow
+  st.cowsPending.forEach((c, k) => { const p = cowSlot(st.cows.length + k); ctx.save(); ctx.globalAlpha = .5; dashedCow(p.x, p.y + dy, p.s); ctx.restore(); txt(c.name + ', morgen', p.x, p.y + dy - 100 * p.s, fHand(28), PAL.red, { align: 'center' }); });
+  for (const g of ghosts()) {
+    const ok = g.chk.ok, a = ok ? .8 : .4, wv = S.vis.wig['g' + g.id], wig = wv && gnow - wv < 300 ? Math.sin((gnow - wv) / 30) * 4 : 0;
+    ctx.save(); ctx.translate(wig, dy);
+    if (g.id === 'kessi') { const K = lay().alp.kettle; if (st.lv.kessi === 1) pline([[K.x + 58, K.y - 128], [K.x + 58, K.y - 200], [K.x + 72, K.y - 200], [K.x + 72, K.y - 128]], PAL.ink, 1.6, 4001, 1, a, [7, 6]); else for (let i = 0; i < 3; i++) pline(rectPts(K.x - 86, K.y - 16 - i * 14, 46, 12).concat([[K.x - 86, K.y - 16 - i * 14]]), PAL.ink, 1.4, 4002 + i, 1, a, [5, 5]); }
+    if (g.id === 'keller') { const r = lay().alp.rack, rows = alpRackRows(st), nr = Math.ceil(E.TUNE.cellar[st.lv.keller] / 2); pline(rectPts(r.x, r.y + rows * 36 + 22, r.w, (nr - rows) * 36).concat([[r.x, r.y + rows * 36 + 22]]), PAL.ink, 1.6, 4010, 1, a, [7, 6]); }
+    if (g.id === 'weide') { ctx.restore(); ctx.save(); ctx.translate(wig, 0); drawFence(st.lv.weide + 1, a); ctx.translate(0, dy); }
+    if (g.id === 'huette') ghostBench(486, 820, st.lv.huette, a);
+    if (g.id === 'kuh') { const p = cowSlot(E.cowsTotal(st)); ctx.save(); ctx.globalAlpha = a * .8; dashedCow(p.x, p.y, p.s); ctx.restore(); }
+    const full = g.id === 'kuh' && g.chk.why === 'weide voll';
+    const ps = full ? 'Weide voll' : money(g.cost), w2 = Math.max(measure(ps, fHand(38)), measure(g.label, fHand(28))) + 26;
+    gfill(ctx, rectPts(g.px - w2 / 2, g.py - 74, w2, 80), PAL.paper, 4050 + g.id.length, { amp: .8, mottle: false, brush: false });
+    txt(g.label, g.px, g.py - 46, fHand(28), PAL.ink, { align: 'center', alpha: ok ? .9 : .6 });
+    txt(ps, g.px, g.py - 8, fHand(38), PAL.red, { align: 'center', alpha: ok || full ? 1 : .55 });
+    ctx.restore();
+  }
+}
+function ghostBench(x, y, lv, a) {
+  if (lv === 1) { pline([[x, y + 20], [x + 130, y + 20]], PAL.ink, 1.6, 4060, 1, a, [7, 6]); pline([[x + 14, y + 20], [x + 14, y + 56]], PAL.ink, 1.6, 4061, 1, a, [6, 5]); pline([[x + 116, y + 20], [x + 116, y + 56]], PAL.ink, 1.6, 4062, 1, a, [6, 5]); pline([[x + 4, y], [x + 126, y]], PAL.ink, 1.6, 4063, 1, a, [7, 6]); }
+  else { pline([[x + 50, y - 20], [x + 50, y + 60]], PAL.ink, 1.6, 4064, 1, a, [7, 6]); pline([[x, y - 14], [x + 100, y - 14], [x + 116, y + 2], [x + 100, y + 18], [x, y + 18], [x, y - 14]], PAL.ink, 1.6, 4065, 1, a, [7, 6]); }
+}
+
+// ---------------------------------------------------------------- Gion's pencil (two notes only)
+function drawNotes() {
+  const v = S.vis, st = S.st; if (!st || st.day !== 1 || S.profile.summers > 0 && !Q.fresh) return;
+  if (S.phase === 'make' && S.view === 'alp' && !S.sliding && !S.busy && !(v.note1Done && gnow - v.note1Done > 2600)) {
+    if (!v.note1) v.note1 = gnow;
+    const [x, y] = lay().alp.note, dy = AY(), up = clamp((gnow - v.note1) / 900, 0, 1);
+    const lines = ['Milch in den Kessi', 'oder runter zur Hütte.'];
+    lines.forEach((ln, i) => { txt(ln, x, y + dy + i * 36, fHand(38), PAL.red, { upto: clamp(up * 2 - i, 0, 1), rot: -.012 }); if (v.note1Done) strike(x, y + dy + i * 36 - 10, measure(ln, fHand(38)), 4100 + i, clamp((gnow - v.note1Done) / 260, 0, 1)); });
+    if (up >= 1 && !v.note1Done) { arrowTo(x - 10, y + dy + 10, 676, 560 + dy, 4110, clamp((gnow - v.note1 - 900) / 400, 0, 1)); arrowTo(x + 200, y + dy + 50, 760, 790 + dy, 4111, clamp((gnow - v.note1 - 1100) / 400, 0, 1)); }
+  }
+  if (S.phase === 'make' && S.view === 'hut' && !S.sliding && !v.note2Done) {
+    if (!v.note2) v.note2 = gnow;
+    const up = clamp((gnow - v.note2) / 900, 0, 1), x = 440, y = 800;
+    txt('Riegel zu: der Tag läuft.', x, y, fHand(38), PAL.red, { upto: up, rot: -.012 });
+    if (up >= 1) arrowTo(x + 340, y - 20, 920, 700, 4120, clamp((gnow - v.note2 - 900) / 400, 0, 1));
+  }
+}
+
+// ---------------------------------------------------------------- runs
+function startRun(seed) {
+  S.seed = seed >>> 0; S.st = E.newRun(S.seed); S.vis = freshVis();
+  S.dayInfo = { kind: E.kindOf(S.st, 1) }; S.door = 1; S.dusk = 0; S.summer = null; S.endWalk = null;
+  S.hideCows = new Set(); S.hideCans = new Set(S.st.cans.map(c => c.uid));
+  syncCows();
 }
 function boot() {
-  resize(); initCows();
-  const first = (S.profile.summers || 0) === 0;
-  const seed = Q.seed != null ? Q.seed : first ? T.firstSeed : (Math.floor(hsh(S.profile.summers + 1, 77, 5) * 900000) + 100);
-  startRun(seed, first);
-  if (Q.day && Q.day > 1) { fastForward(Q.day); S.cam = 1; S.phase = 'morning'; S.vis = freshVis(S.st); }
-  else { S.phase = 'title'; S.cam = 0; }
+  resize();
+  const seed = Q.seed != null ? Q.seed : (Math.floor(hsh(S.profile.summers + 1, 77, 5) * 900000) + 100);
+  startRun(seed); S.phase = 'title'; S.cam = 0; S.view = 'alp';
   requestAnimationFrame(frame);
 }
-// ?day=N: fast-forward with the naive cue policy (dev)
-function cueMorning(st) {
-  let s = st; const td = R.today(s);
-  for (let guard = 0; guard < 20; guard++) {
-    const free = []; for (let i = 0; i < s.spots; i++) if (!s.shelf[i]) free.push(i);
-    if (!free.length || !s.basket.length) break;
-    let bi = 0; if (td.slip.nonna) { const k = s.basket.findIndex(it => it.good === 'birnbrot'); if (k >= 0 && !s.shelf.some(it => it && it.good === 'birnbrot')) bi = k; }
-    const r = R.apply(s, { t: 'place', from: { basket: bi }, to: { spot: free[0] } }, { quiet: true }); if (!r.ok) break; s = r.state;
+async function morningCans(evs) {
+  const v = S.vis, D = lay().alp.door, rung = {};
+  for (const e of evs) {
+    v.spawn[e.uid] = [D[0] + (hsh(e.idx, 1, 5) - .5) * 30, D[1] - 20]; delete v.rec[e.uid];
+    S.hideCans.delete(e.uid); au('sfx', 'can');
+    if (!rung[e.cow]) { rung[e.cow] = 1; au('bell', e.cow); if (cows[e.cow]) cows[e.cow].look = gnow; }
+    await sleep(170);
   }
-  if (td.slip.zh) { for (let i = s.spots - 1; i >= 0; i--) if (s.shelf[i]) { s = R.apply(s, { t: 'tag', spot: i, level: 2 }, { quiet: true }).state; break; } }
-  return s;
+  await sleep(250);
 }
-function cueEvening(st) {
-  let s = st;
-  if (s.offer) { let k = s.nails.findIndex((n, i) => i < s.nailsOpen && !n); if (k < 0) k = 0; const r = R.apply(s, { t: 'note', pick: 0, nail: k }, { quiet: true }); if (r.ok) s = r.state; }
-  const order = R.BUILD_IDS.slice().sort((a, b) => T.cost[a] - T.cost[b]);
-  for (const id of order) { const r = R.apply(s, { t: 'build', id }, { quiet: true }); if (r.ok) { s = r.state; break; } }
-  return s;
+async function begin() {
+  if (S.phase !== 'title' || S.busy) return false;
+  S.busy = true; au('init'); au('setMode', 'title'); S.lastInput = gnow;
+  S.phase = 'make'; S.titleOutT = gnow;
+  await sleep(500);
+  const evs = S.st.cans.map((c, i) => ({ type: 'can', uid: c.uid, cow: c.cow, idx: i }));
+  await morningCans(evs);
+  au('setMode', 'morning');
+  S.busy = false; S.lastInput = gnow; return true;
 }
-function fastForward(day) {
-  let s = S.st;
-  while (s.day < day && s.phase !== 'end') {
-    s = cueMorning(s); s = R.apply(s, { t: 'close' }, { quiet: true }).state; s = cueEvening(s);
-    s = R.apply(s, { t: 'next' }, { quiet: true }).state;
-  }
-  S.st = s; S.dayInfo = R.today(s);
+async function slide(to) {
+  if (S.sliding || S.view === to) return false;
+  S.sliding = true; au('sfx', 'slip');
+  const c0 = S.cam, c1 = to === 'hut' ? 1 : 0;
+  await tween(1200, t => { S.cam = lerp(c0, c1, t); }, easeInOut);
+  S.view = to; S.sliding = false; S.lastInput = gnow; return true;
 }
 
-// ---------------------------------------------------------------- morning actions (same path for input and hooks)
-function canEdit() { return S.phase === 'morning' && !S.busy; }
-function place(from, to) {
-  if (!canEdit()) return false;
-  const res = R.apply(S.st, { t: 'place', from, to });
-  if (!res.ok) { refuse(from); return false; }
-  S.st = res.state; S.lastInput = gnow;
-  for (const e of res.events) playMorningEvent(e);
-  syncVis(S.vis, S.st, false);
-  if (S.st.day === 1 && S.st.shelf.some(Boolean)) noteWant('g1');
+// ---------------------------------------------------------------- make actions (same path for input and hooks)
+function canMake() { return S.phase === 'make' && !S.busy && !S.sliding; }
+function say(text, x, y) { S.vis.msg = { text, x, y }; S.vis.msgT = gnow; }
+function apply(a) { const r = E.act(S.st, a); if (r.ok) { S.st = r.state; S.lastInput = gnow; } return r; }
+function toKettle(i) {
+  if (!canMake() || S.view !== 'alp') return false;
+  const c = S.st.cans[i]; if (!c) return false;
+  const r = apply({ t: 'toKettle', can: i });
+  if (!r.ok) { S.vis.wig.kettle = gnow; if (S.vis.rec[c.uid]) S.vis.rec[c.uid].wig = gnow; au('sfx', 'refuse'); const K = lay().alp.kettle; say(r.why === 'kettle full' ? 'Kessi voll für heute' : r.why, K.x, K.y + 70); return false; }
+  for (const e of r.events) if (e.type === 'pour') { delete S.vis.rec[e.uid]; S.vis.pourT = gnow; S.vis.choiceT = S.vis.choiceT > gnow - 300 ? S.vis.choiceT : gnow; au('sfx', 'pour'); } else unrendered(e);
+  S.vis.note1Done = S.vis.note1Done || gnow;
   return true;
 }
-function refuse(from) {
-  const v = S.vis, uid = from.spot != null ? v.shelf[from.spot] : v.basket[from.basket];
-  if (uid && v.items[uid]) v.items[uid].wig = gnow;
-  au('sfx', 'refuse');
-}
-function tag(spot, level) {
-  if (!canEdit()) return false;
-  const it = S.st.shelf[spot]; if (!it) return false;
-  if (level == null) level = it.level === 1 ? 2 : it.level === 2 ? 0 : 1;
-  const res = R.apply(S.st, { t: 'tag', spot, level });
-  if (!res.ok) { refuse({ spot }); return false; }
-  S.st = res.state; S.lastInput = gnow;
-  for (const e of res.events) playMorningEvent(e);
-  syncVis(S.vis, S.st, false);
-  // a cow looks up at the noise
-  const c = cows[Math.floor(hsh(spot, Math.floor(gnow / 997), 5) * 4)]; if (c) c.look = gnow;
+function toHut(i) {
+  if (!canMake() || S.view !== 'alp') return false;
+  const c = S.st.cans[i]; if (!c) return false;
+  const r = apply({ t: 'toHut', can: i });
+  if (!r.ok) { if (S.vis.rec[c.uid]) S.vis.rec[c.uid].wig = gnow; au('sfx', 'refuse'); const C = lay().alp.cart; say('Gestell voll', C.x + 100, C.y - 10); return false; }
+  for (const e of r.events) if (e.type === 'sent') { delete S.vis.rec[e.uid]; au('sfx', 'can'); } else unrendered(e);
+  S.vis.note1Done = S.vis.note1Done || gnow;
   return true;
 }
-function playMorningEvent(e) {
-  const v = S.vis;
-  if (e.type === 'placed') {
-    const r = v.items[e.uid] || itemRec(v, { uid: e.uid, good: '?', level: 1 });
-    r.landT = gnow; au('sfx', 'drop', r.good);
-    if (e.to.spot != null && e.from.basket != null) { r.tagT = gnow; r.prev = null; }
-    if (e.swappedUid && v.items[e.swappedUid]) v.items[e.swappedUid].landT = gnow + 60;
-  } else if (e.type === 'tagged') {
-    const r = v.items[e.uid]; if (r) { r.prev = e.before; r.tagT = gnow; r.landT = gnow; }
-    au('sfx', 'tag');
-  } else unrendered(e);
-}
-function unrendered(e) { if (S.unrendered.indexOf(e.type) < 0) S.unrendered.push(e.type); console.warn('unrendered event', e.type); }
-
-// ---------------------------------------------------------------- the day
-const beatState = { b: 550 };
-async function close() {
-  if (!canEdit()) return false;
-  const res = R.apply(S.st, { t: 'close' });
-  if (!res.ok) return false;
-  S.busy = true; S.lastInput = gnow; noteDone('g1'); NT.q = NT.q.filter(q => q.id !== 'g1');
-  const before = S.st; S.st = res.state; S.preBasket = before.basket.slice();
-  const ev = res.events; let i = 0;
-  S.phase = 'day'; S.boost = 1; S.gloss = -1;
-  S.vis.slipMarks = {}; S.vis.traces = []; S.vis.gaps = []; S.vis.arrows = []; S.vis.ticks = {}; S.vis.receipt = null; S.vis.boxnotes = []; S.vis.chalk = null;
-  S.vis.dayTakes = [];
-  au('sfx', 'latch'); au('setMode', 'day');
-  if (ev[0] && ev[0].type === 'shut') { au('sfx', 'doorShut'); await tween(600, t => { S.door = 1 - t; }, easeInOut); i = 1; }
-  au('horn');
-  let b = 550, tb = 400; const step = () => { b = Math.max(180, b * .93); tb = Math.max(180, tb * .93); };
-  for (; i < ev.length; i++) {
-    const e = ev[i]; if (e.type === 'dusk') break;
-    await dayEvent(e, b, tb); if (e.type === 'arrive' || e.type === 'take') step();
-  }
-  // dusk
-  const de = ev[i]; i++;
-  au('setMode', 'dusk');
-  await tween(900, t => { S.dusk = t; });
-  au('sfx', 'doorOpen'); await tween(600, t => { S.door = t; }, easeInOut);
-  S.phase = 'dusk'; S.vis.duskExpected = de ? de.expected : 0;
-  // gaps draw on, tidy arrows
-  for (const g of S.vis.gaps) { g.t = gnow; await sleep(140); }
-  for (const a of S.vis.arrows) { a.t = gnow; }
-  if (S.vis.arrows.length) { au('sfx', 'tidy'); await sleep(300); }
-  // spoils hop off toward the kitchen
-  const rest = [];
-  for (; i < ev.length; i++) { const e = ev[i]; if (e.type === 'spoil') { spoilHop(e); await sleep(160); } else rest.push(e); }
-  S.tipRest = rest; S.duskT = gnow; S.busy = false; S.boost = 1; S.lastInput = gnow;
-  setTimeoutG(2500, () => { if (S.phase === 'dusk' && S.duskT && gnow - S.lastInput >= 2400) noteWant('g2'); });
-  return true;
-}
-function setTimeoutG(ms, fn) { sleep(ms).then(fn); }
-async function dayEvent(e, b, tb) {
-  const v = S.vis;
-  switch (e.type) {
-    case 'arrive': {
-      const sm = v.slipMarks[e.who] || (v.slipMarks[e.who] = { arr: [], skip: [] });
-      sm.arr.push(gnow); sm.u = gnow;
-      const T0 = { wanderer: 8.67, nonna: 10.25, velo: 12, zh: 14, kinder: 16.33 }[e.who] || 12;
-      S.dusk = clamp((T0 - 8) / 12, 0, .7);
-      au('sfx', { wanderer: 'gravel', nonna: 'stick', velo: 'bikebell', zh: 'cardoor', kinder: 'scuff' }[e.who] || 'gravel');
-      await sleep(b); break;
-    }
-    case 'take': {
-      const uid = v.shelf[e.spot] === e.uid ? e.uid : e.uid;
-      const k = v.shelf.indexOf(uid); if (k >= 0) v.shelf[k] = null;
-      v.gaps.push({ spot: e.spot, good: e.good, t: -1, who: e.who });
-      v.dayTakes.push(e);
-      await sleep(tb * .5); break;
-    }
-    case 'clinkM': {
-      for (let c = 0; c < Math.min(6, e.coins); c++) { v.bhop = gnow; if (c === 0) au('sfx', 'clinkMuffled', e.coins); v.clinks = (v.clinks || 0) + 1; await sleep(Math.min(90, tb / Math.max(1, e.coins))); }
-      await sleep(tb * .4); break;
-    }
-    case 'skip': {
-      const sm = v.slipMarks[e.who] || (v.slipMarks[e.who] = { arr: [], skip: [] }); sm.skip.push(gnow);
-      au('sfx', 'skip');
-      if (e.who === 'wanderer' && e.reason === 'dear') noteWant('g3');
-      if (e.who === 'zh') noteWant('g4');
-      if (e.who === 'nonna' && S.preBasket && S.preBasket.some(it => it.good === 'birnbrot')) noteWant('g5');
-      if (e.who === 'kinder' && e.reason === 'noshelf') noteWant('g8');
-      await sleep(tb * .5); break;
-    }
-    case 'leave': {
-      itemRec(v, e.item); v.shelf[e.spot] = e.item.uid; const p = itemTarget(v, e.item.uid); const r = v.items[e.item.uid]; r.x = p[0]; r.y = p[1] - 30; r.landT = gnow; r.left = true;
-      au('sfx', 'clink'); await sleep(tb * .5); break;
-    }
-    case 'tidy': {
-      for (const [f, t] of e.moves) { const u = v.shelf[f]; v.shelf[t] = u; v.shelf[f] = null; v.arrows.push({ from: f, to: t, t: -1 }); }
-      if (e.moves.length) { au('sfx', 'tidy'); noteWant('g6'); }
-      await sleep(tb * .5); break;
-    }
-    case 'trace': {
-      v.traces.push({ who: e.who, n: e.n, kind: e.kind, t: gnow, k: v.traces.length });
-      await sleep(tb * .5); break;
-    }
-    case 'drawing': {
-      if (e.idx >= 0) { v.drawings = v.drawings.filter(d => d.idx !== e.idx); v.drawings.push({ idx: e.idx, variant: e.variant, t: gnow }); au('sfx', 'pin'); }
-      else { v.drawer = (v.drawer || 0) + 1; v.drawerT = gnow; au('sfx', 'note'); }
-      noteWant('g9'); await sleep(tb); break;
-    }
-    default: unrendered(e); await sleep(50);
-  }
-}
-function spoilHop(e) {
-  const v = S.vis, uid = e.uid; let p = null;
-  if (v.items[uid]) { const r = v.items[uid]; p = [r.x, r.y]; }
-  if (!p) { const L = lay(); p = e.where === 'shelf' ? [L.spots[e.spot].x + 65, L.spots[e.spot].y + 110] : [L.basket[0].x + 36, L.basket[0].y + 90]; }
-  const k = v.shelf.indexOf(uid); if (k >= 0) v.shelf[k] = null;
-  const kb = v.basket.indexOf(uid); if (kb >= 0) v.basket.splice(kb, 1);
-  delete v.items[uid];
-  const L = lay(); v.hops.push({ good: e.good, x0: p[0], y0: p[1], x1: L.barn.x + 30, y1: L.barn.y - 20, t: gnow, dur: 900, s: e.where === 'shelf' ? L.itemS : .8 });
-  au('sfx', 'spoil'); noteWant('g10');
-}
-
-// ---------------------------------------------------------------- the tip (the meaningful moment)
-async function tip() {
-  if (S.phase !== 'dusk' || S.busy) return false;
-  S.busy = true; S.lastInput = gnow; S.boost = 1; noteDone('g2');
-  const v = S.vis, rest = S.tipRest || []; S.tipRest = [];
-  au('sfx', 'tip');
-  await tween(320, t => { v.tipA = t; }, easeOut);
-  await sleep(200); // a breath
-  v.receipt = { lines: [], t: gnow, foot: null, open: 1 };
-  let beat = 260, step = 0;
-  for (const e of rest) {
-    switch (e.type) {
-      case 'coin': {
-        const kind = e.kind; v.receipt.lines.push(Object.assign({ t: gnow }, e));
-        const kindly = kind === 'round' || kind === 'plus1' || kind === 'debt' || (kind === 'drawing' && e.amount > 0) || (kind === 'drawing' && e.amount === 0);
-        const n = kind === 'short' ? Math.max(1, Math.min(3, R._coins(e.amount))) : kind === 'drawing' && e.amount === 0 ? 0 : Math.max(1, Math.min(4, R._coins(e.amount)));
-        for (let c = 0; c < n; c++) addCoin(kindly && kind !== 'short' ? 'blush' : 'nickel', step * 7 + c);
-        if (kind === 'drawing' && e.amount === 0) addCoin('drawing', step);
-        au('coin', step, kind); if (kind === 'short') { au('sfx', 'refuse'); noteWant('g7'); }
-        if (e.sign) v.ticks[e.sign] = gnow;
-        v.cashShownTarget = e.cashAfter;
-        step++; await sleep(beat); beat = Math.max(110, beat * .93); break;
-      }
-      case 'boxnote': {
-        v.boxnotes.push({ from: e.from, text: e.text, t: gnow, k: v.boxnotes.length });
-        au('sfx', 'note'); await sleep(Math.max(240, beat * 1.4)); break;
-      }
-      case 'daytotal': {
-        await sleep(200);
-        v.receipt.foot = { paid: e.paid, expected: e.expected, t: gnow };
-        await sleep(300);
-        v.chalk = { day: e.day, wd: S.dayInfo.weekday, paid: e.paid, t: gnow };
-        au('dayTotal', e.paid, e.expected);
-        await sleep(700);
-        const c0 = v.cashShown; v.coinsToTin = gnow;
-        await tween(700, t => { v.cashShown = Math.round(lerp(c0, e.cash, t)); });
-        v.coins = []; v.cash = e.cash; v.cashShown = e.cash;
-        await tween(260, t => { v.tipA = 1 - t; });
-        break;
-      }
-      case 'offer': v.offerT = gnow; au('sfx', 'note'); noteWant('g12'); await sleep(300); break;
-      case 'kuhoffer': v.kuhSlipT = gnow; au('sfx', 'slip'); await sleep(300); break;
-      default: unrendered(e); await sleep(50);
-    }
-  }
-  S.phase = 'evening'; S.busy = false; S.lastInput = gnow; S.eveningT = gnow;
-  v.slipFlipT = gnow; au('sfx', 'slip');
-  syncVis(v, S.st, false);
-  if (cheapestGhost()) noteWant('g11');
-  setTimeoutG(1400, () => { if (v.receipt && S.phase === 'evening') v.receipt.foldT = gnow; });
-  return true;
-}
-function addCoin(kind, k) {
-  const v = S.vis, L = lay(), [px, py] = L.pile;
-  const ang = hsh(k, 3, 17) * Math.PI * 2, rr = 4 + hsh(k, 4, 17) * (portrait ? 30 : 26);
-  v.coins.push({ kind, t: gnow, x1: px + Math.cos(ang) * rr * 1.3, y1: py + Math.sin(ang) * rr * .45 - Math.floor(v.coins.length / 6) * 3, k });
-}
-
-// ---------------------------------------------------------------- evening actions
-function pickNote(i, nail) {
-  if (S.phase !== 'evening' || S.busy || !S.st.offer) return false;
-  if (nail == null) { nail = S.st.nails.findIndex((n, k) => k < S.st.nailsOpen && !n); if (nail < 0) { S.vis.held = i; S.lastInput = gnow; au('sfx', 'pick'); return 'held'; } }
-  const res = R.apply(S.st, { t: 'note', pick: i, nail });
-  if (!res.ok) { au('sfx', 'refuse'); return false; }
-  S.st = res.state; S.lastInput = gnow; S.vis.held = -1;
-  for (const e of res.events) {
-    if (e.type === 'hung') { S.vis.signs[e.nail] = e.sign; S.vis.hungT[e.nail] = gnow; au('sfx', 'nail'); noteDone('g12'); }
-    else unrendered(e);
-  }
-  S.vis.signs = S.st.nails.slice();
-  return true;
-}
-function build(id) {
-  if (S.phase !== 'evening' || S.busy) return false;
-  const res = R.apply(S.st, { t: 'build', id });
-  if (!res.ok) { S.vis.ghostWig = { id, t: gnow }; au('sfx', 'refuse'); return false; }
-  S.st = res.state; S.lastInput = gnow;
-  for (const e of res.events) {
-    if (e.type === 'built') {
-      if (e.id !== 'kuh') { S.vis.built[e.id] = true; S.vis.builtT[e.id] = gnow; }
-      else S.vis.kuhOrdered = gnow;
-      S.vis.cash = e.cashAfter; S.vis.cashShown = e.cashAfter; au('sfx', 'build'); noteDone('g11');
+function make(kind) {
+  if (!canMake() || S.view !== 'alp') return false;
+  const r = apply({ t: 'make', kind });
+  if (!r.ok) { au('sfx', 'refuse'); const c = lay().alp.choice[kind === 'laib' ? 1 : 0]; say(r.why === 'need 2' ? '2 Kannen' : r.why === 'keller voll' ? 'Keller voll' : r.why === 'shelf full' ? 'Gestell voll' : r.why, c.x + c.w / 2, c.y - 50); return false; }
+  for (const e of r.events) {
+    if (e.type === 'made') {
+      if (e.kind === 'laib') { S.vis.flash[e.uid] = gnow; au('sfx', 'press'); }
+      else { au('sfx', 'press'); }
+      S.vis.pourT = gnow;
     } else unrendered(e);
   }
   return true;
 }
-async function next() {
-  if (S.phase !== 'evening' || S.busy) return false;
-  const res = R.apply(S.st, { t: 'next' });
-  if (!res.ok) return false;
-  S.busy = true; S.lastInput = gnow; S.boost = 1;
-  const v = S.vis; S.st = res.state; v.held = -1;
-  if (v.receipt) v.receipt.foldT = v.receipt.foldT || gnow;
+function shelveWheel(slot) {
+  if (!canMake() || S.view !== 'hut') return false;
+  const r = apply({ t: 'shelveWheel', slot });
+  if (!r.ok) { au('sfx', 'refuse'); return false; }
+  for (const e of r.events) if (e.type === 'shelved') { const rc = S.vis.rec[e.uid]; if (rc) rc.landT = gnow + 250; au('sfx', 'wheel'); } else unrendered(e);
+  return true;
+}
+function unshelve(i) {
+  if (!canMake() || S.view !== 'hut') return false;
+  const r = apply({ t: 'unshelve', i });
+  if (!r.ok) { au('sfx', 'refuse'); return false; }
+  for (const e of r.events) if (e.type === 'unshelved') { const rc = S.vis.rec[e.uid]; if (rc) rc.landT = gnow + 250; au('sfx', 'wheel'); } else unrendered(e);
+  return true;
+}
+function unrendered(e) { if (S.unrendered.indexOf(e.type) < 0) S.unrendered.push(e.type); console.warn('unrendered event', e.type); }
+
+// ---------------------------------------------------------------- the day: latch, sales reveal (<= 6 s, tap to skip)
+function hopOut(uid, to) {
+  const v = S.vis, fr = v.frozen; let it = null;
+  if (fr) { const i = fr.shelf.findIndex(x => x && x.uid === uid); if (i >= 0) { it = fr.shelf[i]; fr.shelf[i] = null; } }
+  const r = v.rec[uid]; if (!r || !it) return;
+  const x1 = to === 'pigs' ? -80 : 300, y1 = to === 'pigs' ? 700 : 340;
+  v.hops.push({ sprite: it.sprite, variant: it.variant, x0: r.x, y0: r.y, x1, y1, t: gnow, dur: 900, s: 1 });
+  delete v.rec[uid];
+}
+async function closeDay() {
+  if (!canMake() || S.view !== 'hut') return false;
+  const pre = S.st, res = E.act(pre, { t: 'close' }); if (!res.ok) return false;
+  const v = S.vis;
+  S.busy = true; S.boost = 1; S.lastInput = gnow; v.note2Done = gnow;
+  v.frozen = { shelf: modelShelf(pre), rack: modelRack(pre) }; v.cross = {}; v.gaps = []; v.log = {}; v.take = null;
+  S.st = res.state; S.phase = 'day';
+  au('sfx', 'latch'); au('setMode', 'day');
+  await sleep(300);
+  const sales = res.events.filter(e => e.type === 'sale'), per = clamp(4200 / Math.max(1, sales.length), 170, 600);
+  let k = 0;
   for (const e of res.events) {
     switch (e.type) {
-      case 'heli': await heliSeq(e); break;
-      case 'dawn': await dawn(e); break;
-      case 'overflow': {
-        const L = lay(), b = L.basket[7];
-        for (let k = 0; k < e.n; k++) { v.hops.push({ good: e.good, x0: b.x + 36, y0: b.y + 80, x1: L.barn.x + 30, y1: L.barn.y - 20, t: gnow, dur: 900, s: .8 }); au('sfx', 'overflow'); await sleep(200); }
-        v.overflowMsg = { t: gnow, good: e.good, n: e.n }; break;
+      case 'shut': S.dayInfo = { kind: e.kind }; break;
+      case 'sale': {
+        const it = v.frozen.shelf[e.shelfIdx];
+        if (it) { v.gaps.push({ i: e.shelfIdx, sprite: it.sprite, t: gnow }); const r = v.rec[it.uid]; if (r) v.hops.push({ sprite: it.sprite, variant: it.variant, x0: r.x, y0: r.y, x1: r.x + 20, y1: r.y - 120, t: gnow, dur: 380, s: 1, fade: 1 }); delete v.rec[it.uid]; v.frozen.shelf[e.shelfIdx] = null; }
+        (v.cross[e.good] = v.cross[e.good] || []).push(gnow + 120);
+        v.bhop = gnow; S.dusk = clamp(++k / sales.length, 0, 1) * .55;
+        au('sfx', 'gravel'); au('sfx', 'clinkMuffled', 1); setTimeoutG(120, () => au('sfx', 'chalk'));
+        await sleep(per); break;
       }
-      case 'summer': await summerSeq(e); break;
+      case 'unsold': { const it = v.frozen.shelf[e.shelfIdx]; if (it && v.rec[it.uid]) v.rec[it.uid].wig = gnow; logAdd('unsold'); await sleep(140); break; }
+      case 'sour': hopOut(e.uid, 'pigs'); logAdd('sour'); au('sfx', 'spoil'); await sleep(220); break;
+      case 'kitchen': hopOut(e.uid, 'barn'); logAdd('kitchen'); au('sfx', 'spoil'); await sleep(220); break;
+      case 'back': {
+        const fr = v.frozen, i = fr.shelf.findIndex(x => x && x.uid === e.uid), it = i >= 0 ? fr.shelf[i] : null;
+        if (i >= 0) fr.shelf[i] = null;
+        fr.rack.push({ uid: e.uid, slot: e.slot, variant: it ? it.variant : 1 }); logAdd('back'); au('sfx', 'wheel'); await sleep(260); break;
+      }
+      case 'spilled': logAdd('spilled', e.n || 1); await sleep(60); break;
+      case 'dusk': v.take = { amount: e.box, t: gnow }; break;
       default: unrendered(e);
     }
   }
-  if (S.phase !== 'end') { S.phase = 'morning'; syncVis(v, S.st, false); }
-  S.busy = false; S.lastInput = gnow;
+  if (v.log.unsold) delete v.log.unsold; // the consequences say it better
+  au('setMode', 'dusk');
+  await tween(700, t => { S.dusk = lerp(.55, 1, t); });
+  v.frozen = null; v.gaps.forEach(g => g.keep = 1);
+  S.phase = 'dusk'; S.busy = false; S.boost = 1; S.lastInput = gnow;
   return true;
 }
-async function dawn(e) {
-  const v = S.vis;
-  S.dayInfo = { day: e.day, weekday: e.weekday, kind: e.kind, slip: e.slip };
-  v.slipTearT = gnow; au('sfx', 'slip'); au('setMode', 'morning');
-  v.traces = []; v.gaps = []; v.arrows = []; v.ticks = {}; v.boxnotes = []; v.chalk = null; v.receipt = null; v.slipMarks = {}; v.overflowMsg = null;
-  v.offerT = -1e9; v.kuhSlipT = -1e9; S.gloss = -1; if (NT.cur && GLIVE[NT.cur.id]) NT.cur = null;
-  for (const u in v.items) v.items[u].prev = null, v.items[u].left = false;
-  v.built = Object.assign({}, S.st.built); if (S.st.built.kuh) v.wanda = true;
-  v.spots = S.st.spots;
-  await tween(1000, t => { S.dusk = 1 - t; });
-  // the basket refills, one good at a time
-  for (const it of e.added) {
-    itemRec(v, it); v.basket.push(it.uid); const p = itemTarget(v, it.uid), r = v.items[it.uid]; r.x = p[0]; r.y = p[1] - 160; r.vy = 0; r.landT = gnow + 200;
-    au('sfx', 'drop', it.good); await sleep(110);
-  }
+function setTimeoutG(ms, fn) { sleep(ms).then(fn); }
+
+// ---------------------------------------------------------------- the tip (the meaningful moment)
+function addCoin(kind, k) {
+  const v = S.vis, L = lay(), [px, py] = L.pile;
+  const ang = hsh(k, 3, 17) * Math.PI * 2, rr = 4 + hsh(k, 4, 17) * 26;
+  v.coins.push({ kind, t: gnow, x1: px + Math.cos(ang) * rr * 1.3, y1: py + Math.sin(ang) * rr * .45 - Math.floor(v.coins.length / 6) * 3, k });
+}
+async function tip() {
+  if (S.phase !== 'dusk' || S.busy || S.view !== 'hut') return false;
+  const c0 = S.st.cash, res = E.act(S.st, { t: 'tip' }); if (!res.ok) return false;
+  const v = S.vis; S.busy = true; S.boost = 1; S.lastInput = gnow;
+  v.tipping = true; v.cashShown = c0; S.st = res.state;
+  const amt = res.events[0].amount;
+  au('sfx', 'tip');
+  await tween(320, t => { v.tipA = t; }, easeOut);
   await sleep(200);
+  const n = amt > 0 ? Math.min(16, Math.max(1, Math.ceil(amt / 3))) : 0;
+  for (let i = 0; i < n; i++) { addCoin('nickel', i); au('coin', i, 'exact'); await sleep(Math.max(55, 110 - i * 5)); }
+  au('dayTotal', amt, amt);
+  await sleep(500);
+  v.coinsToTin = gnow;
+  await tween(700, t => { v.cashShown = Math.round(lerp(c0, S.st.cash, t)); });
+  v.coins = []; v.coinsToTin = 0; v.tipping = false; v.cashShown = S.st.cash;
+  await tween(260, t => { v.tipA = 1 - t; });
+  for (const e of res.events) if (e.type !== 'tipped') unrendered(e);
+  await sleep(300);
+  S.phase = 'evening'; v.eveT = gnow;
+  await slide('alp');
+  S.busy = false; S.lastInput = gnow; return true;
 }
 
-// ---------------------------------------------------------------- Wanda, per Helikopter
+// ---------------------------------------------------------------- evening: buy, then the next morning
+function buy(id) {
+  if (S.phase !== 'evening' || S.busy || S.sliding) return false;
+  const r = apply({ t: 'buy', id });
+  if (!r.ok) { S.vis.wig['g' + id] = gnow; au('sfx', 'refuse'); return false; }
+  for (const e of r.events) {
+    if (e.type === 'bought') {
+      au('sfx', 'build');
+      if (id === 'huette') S.vis.builtT[e.level === 2 ? 'baenkli' : 'wegweiser'] = gnow;
+      else if (id === 'kessi') S.vis.builtT[e.level === 2 ? 'kessi2' : 'kessi3'] = gnow;
+      else S.vis.builtT[id] = gnow;
+    } else unrendered(e);
+  }
+  return true;
+}
+async function nextDay() {
+  if (S.phase !== 'evening' || S.busy || S.sliding) return false;
+  const res = E.act(S.st, { t: 'nextDay' }); if (!res.ok) return false;
+  S.busy = true; S.boost = 1; S.lastInput = gnow;
+  const v = S.vis;
+  if (S.view !== 'alp') await slide('alp');
+  S.hideCows = new Set(res.events.filter(e => e.type === 'heli').map(e => e.name));
+  S.hideCans = new Set(res.events.filter(e => e.type === 'can').map(e => e.uid));
+  S.st = res.state; syncCows();
+  v.cross = {}; v.gaps = []; v.log = {}; v.take = null;
+  const cans = [];
+  for (const e of res.events) {
+    switch (e.type) {
+      case 'dawn': S.dayInfo = { kind: e.kind }; au('setMode', 'morning'); au('sfx', 'slip'); await tween(900, t => { S.dusk = 1 - t; }); break;
+      case 'aged': v.flash[e.uid] = gnow; au('sfx', 'wheel'); await sleep(260); break;
+      case 'heli': await heliSeq(e); break;
+      case 'can': cans.push(e); break;
+      case 'end': await summerSeq(e); break;
+      default: unrendered(e);
+    }
+  }
+  if (cans.length) await morningCans(cans);
+  if (S.phase !== 'end') S.phase = 'make';
+  S.busy = false; S.lastInput = gnow; return true;
+}
+
+// ---------------------------------------------------------------- a cow, per Helikopter
 async function heliSeq(e) {
-  S.phase = 'heli'; const L = lay(), w = L.wanda, v = S.vis;
+  const prev = S.phase; S.phase = 'heli';
   au('setMode', 'heli'); au('heli', 'approach');
-  v.wanda = false;
-  const H = S.heli = { x: LW + 300, y: portrait ? 150 : 120, rope: portrait ? 190 : 200, ang: 0, t0: gnow, rotor: 0, net: 1, tag: e.tag, typed: 0, cowShake: 0 };
-  S.heliCow = true;
+  const w = cowSlot(e.cow), name = e.name;
+  const H = S.heli = { x: LW + 300, y: 120, rope: 200, ang: 0, t0: gnow, rotor: 0, net: 1, typed: 0, name, grey: name === 'Albula', s: w.s, tag: 'CH 120.4471.' + String(83 + e.cow * 7).padStart(4, '0') + '  ' + name.toUpperCase() };
   const tx = w.x + (A.HELI_HOOK[0] - .5) * 360, hookY = w.y - 105 * w.s - H.rope;
-  const sway = (t) => 6 * Math.PI / 180 * Math.exp(-t / 2600) * Math.sin(t / 3000 * Math.PI * 2);
-  // approach: crosses in front of the Lenzerhorn
-  await tween(3200, t => { H.x = lerp(LW + 300, tx, easeOut(t)); H.y = lerp(portrait ? 120 : 100, hookY - (A.HELI_HOOK[1] - .15) * 150 + 10, easeInOut(t)); H.ang = sway(gnow - H.t0); H.typed = clamp(t * 1.4, 0, 1); });
+  const sway = t => 6 * Math.PI / 180 * Math.exp(-t / 2600) * Math.sin(t / 3000 * Math.PI * 2);
+  const yEnd = hookY - (A.HELI_HOOK[1] - .15) * 150 + 10;
+  await tween(3200, t => { H.x = lerp(LW + 300, tx, easeOut(t)); H.y = lerp(100, yEnd, easeInOut(t)); H.ang = sway(gnow - H.t0); H.typed = clamp(t * 1.4, 0, 1); });
   au('heli', 'hover');
-  const y0 = H.y; await tween(1800, t => { H.y = lerp(y0, hookY - (A.HELI_HOOK[1] - .15) * 150 + H.rope * 0 + 0, t); H.ang = sway(gnow - H.t0) * (1 - t); H.rope = lerp(H.rope, H.rope, t); });
+  await tween(1400, t => { H.ang = sway(gnow - H.t0) * (1 - t); });
   au('heli', 'set');
-  // set down, unhook, she shakes her head once, her bell rings
-  v.wanda = true; S.heliCow = false; H.net = 0; H.ang = 0;
-  const wc = cows.find(c => c.wanda); if (wc) { wc.ht = 0; wc.look = gnow; wc.earT = gnow; }
-  await sleep(500); au('bell', 4); if (wc) wc.earT = gnow;
-  await sleep(700);
-  noteWant('heli');
+  S.hideCows.delete(name); H.net = 0; H.ang = 0;
+  const wc = cows.find(c => c.name === name); if (wc) { wc.ht = 0; wc.look = gnow; wc.earT = gnow; }
+  await sleep(500); au('bell', e.cow, true);
+  await sleep(600);
   au('heli', 'leave');
   const x1 = H.x, y1 = H.y;
   await tween(2400, t => { H.x = lerp(x1, -420, easeInOut(t)); H.y = lerp(y1, -60, easeInOut(t)); });
-  S.heli = null; if (wc) wc.ht = 1;
+  S.heli = null; S.phase = prev;
 }
 function drawHeli() {
   const H = S.heli; if (!H) return;
   H.rotor += .9;
-  const L = lay(), w = L.wanda;
-  const hx = H.x - (A.HELI_HOOK[0] - .5) * 360, hy = H.y - .15 * 150 + A.HELI_HOOK[1] * 150;
+  const hx = H.x - (A.HELI_HOOK[0] - .5) * 360, hy = H.y - .15 * 150 + A.HELI_HOOK[1] * 150, s = H.s;
   if (H.net) {
-    // rope and net, Wanda below on a damped pendulum
     const len = H.rope, ex = hx + Math.sin(H.ang) * len, ey = hy + Math.cos(H.ang) * len;
     pline([[hx, hy], [ex, ey]], PAL.ink, 1.6, 501);
     ctx.save(); ctx.translate(ex, ey); ctx.rotate(-H.ang);
-    A.drawSprite(ctx, 'cow', 0, 105 * w.s, { seed: A.strSeed('Wanda'), scale: w.s, pose: { head: .3, tag: true } });
-    // the net: a few stone lines around her belly
-    for (let k = -2; k <= 2; k++) pline([[0, 0], [k * 26 * w.s, 70 * w.s]], mix(PAL.stone, PAL.ink, .3), 1.2, 510 + k);
-    pline([[-60 * w.s, 72 * w.s], [-20 * w.s, 84 * w.s], [30 * w.s, 84 * w.s], [64 * w.s, 70 * w.s]], mix(PAL.stone, PAL.ink, .3), 1.4, 520);
+    A.drawSprite(ctx, H.grey ? 'cow-grey' : 'cow', 0, 105 * s, { seed: A.strSeed(H.name), scale: s, pose: { head: .3, tag: H.name === 'Wanda' } });
+    for (let k = -2; k <= 2; k++) pline([[0, 0], [k * 26 * s, 70 * s]], mix(PAL.stone, PAL.ink, .3), 1.2, 510 + k);
+    pline([[-60 * s, 72 * s], [-20 * s, 84 * s], [30 * s, 84 * s], [64 * s, 70 * s]], mix(PAL.stone, PAL.ink, .3), 1.4, 520);
     ctx.restore();
   }
   A.drawSprite(ctx, 'heli', H.x, H.y, { seed: 77, flip: true, pose: { rotor: H.rotor } });
-  // the ear tag number, typed out in mono
-  const s = 'CH 120.4471.0083  WANDA', n = Math.floor(s.length * H.typed);
-  const fs = portrait ? 30 : 24;
-  txt(s.slice(0, n), portrait ? 40 : 60, portrait ? 640 + 0 : 860, fMono(fs), PAL.ink);
+  const n = Math.floor(H.tag.length * H.typed);
+  txt(H.tag.slice(0, n), 60, 870, fMono(24), PAL.ink);
 }
 
-// ---------------------------------------------------------------- summer end
+// ---------------------------------------------------------------- Alpabzug
 async function summerSeq(e) {
-  S.phase = 'end'; S.summer = Object.assign({ t: gnow, shown: 0, tallyN: 0 }, e);
-  const p = S.profile, beat = e.total >= e.par;
-  const prevBest = p.best || 0;
-  p.summers = (p.summers || 0) + 1;
-  if (e.total >= prevBest) { p.best = e.total; p.bestBuilt = R.BUILD_IDS.filter(b => S.st.built[b] && b !== 'kuh'); }
-  if (S.st.built.kuh) p.wanda = true;
-  p.drawingsEver = (p.drawingsEver || 0) + (S.st.drawings || 0);
-  saveProfile();
-  S.summer.prevBest = prevBest; S.summer.best = p.best; S.summer.beat = beat;
-  au('setMode', 'end'); au('summer', beat);
+  S.phase = 'end';
+  const p = S.profile, prev = p.best || 0;
+  p.summers = (p.summers || 0) + 1; if (e.score > prev) p.best = e.score; saveProfile();
+  S.summer = { t: gnow, e, prevBest: prev, best: p.best, shown: 0 };
+  au('setMode', 'end'); au('summer', e.score >= prev);
   S.endWalk = { t: gnow };
-  for (let d = 0; d < 12; d++) { S.summer.tallyN = d + 1; au('coin', d, 'exact'); await sleep(300); }
-  await sleep(300);
-  await tween(1500, t => { S.summer.shown = Math.round(e.total * easeOut(t)); });
-  S.summer.markT = gnow; await sleep(800);
-  if (beat) noteWant('end');
-  S.summer.doneT = gnow;
+  await sleep(900);
+  await tween(1500, t => { S.summer.shown = Math.round(e.score * easeOut(t)); });
+  S.summer.doneT = gnow; S.vis.eveT = gnow;
+}
+function drawEnd() {
+  const E0 = S.summer; if (!E0) return;
+  const w = S.endWalk, dy = AY();
+  if (w) {
+    const el = gnow - w.t;
+    cows.forEach((c, k) => {
+      const x = -140 + el * .1 - k * 190; if (x < -200 || x > LW + 200) return;
+      A.drawSprite(ctx, c.grey ? 'cow-grey' : 'cow', x, 850 + dy + (k % 2) * 8, { seed: c.seed, scale: .8, shadow: true, pose: { step: el / 900 + k * .3, head: .1, tag: c.tag, flower: true } });
+    });
+  }
+  const x = 560, y = 120, cw = 480, ch = 300;
+  noteCard(x, y, cw, ch, 2200, -.008, PAL.paper); ctx.restore();
+  txt('Alpabzug', x + 30, y + 60, fHand(50), PAL.red);
+  const e = E0.e, rows = [['Kasse', e.cash], ['Keller, ' + e.wheels + ' Laibe', e.cellar]];
+  rows.forEach((r, i) => { txt(r[0], x + 30, y + 112 + i * 40, fHand(36), PAL.ink); txt(money(r[1]), x + cw - 30, y + 112 + i * 40, fHand(36), PAL.ink, { align: 'right' }); });
+  pline(sline(x + 30, y + 178, x + cw - 30, y + 178), PAL.ink, 1.2, 2210, 1, .6);
+  txt('Sommer', x + 30, y + 220, fHand(44), PAL.red); txt(money(E0.shown), x + cw - 30, y + 220, fHand(44), PAL.red, { align: 'right' });
+  if (E0.doneT) txt('Best ' + money(E0.best), x + 30, y + 266, fHand(32), PAL.red, { upto: clamp((gnow - E0.doneT) / 500, 0, 1) });
 }
 function restart() {
-  if (S.phase !== 'end') return false;
+  if (S.phase !== 'end' || !S.summer || !S.summer.doneT) return false;
   const seed = (Math.floor(hsh(S.seed, S.profile.summers, 91) * 900000) + 100) >>> 0;
-  startRun(seed, false); S.phase = 'morning'; S.cam = 1; S.busy = true; NT.cur = null; NT.q = [];
-  au('setMode', 'morning');
-  const added = S.st.basket.slice(); S.vis.basket = [];
-  dawn({ day: 1, weekday: S.dayInfo.weekday, kind: S.dayInfo.kind, slip: S.dayInfo.slip, added }).then(() => { S.busy = false; S.phase = 'morning'; });
-  return true;
+  startRun(seed); S.cam = 0; S.view = 'alp'; S.phase = 'title'; S.busy = false;
+  return begin();
 }
 
-// ---------------------------------------------------------------- title -> hut
-async function begin() {
-  if (S.phase !== 'title' || S.busy) return false;
-  S.busy = true; au('init'); au('setMode', 'morning'); au('sfx', 'slip');
-  await tween(1200, t => { S.cam = t; }, easeInOut);
-  S.phase = 'morning';
-  const added = S.st.basket.slice(); S.vis.basket = [];
-  await dawn({ day: S.st.day, weekday: S.dayInfo.weekday, kind: S.dayInfo.kind, slip: S.dayInfo.slip, added: added.filter(it => !S.vis.basket.includes(it.uid)) });
-  syncVis(S.vis, S.st, false);
-  S.busy = false; S.lastInput = gnow;
-  return true;
-}
-
-// ---------------------------------------------------------------- targets (one source of truth for hit-testing)
+// ---------------------------------------------------------------- targets (one source of truth for hit-testing, logical screen px)
 function targets() {
-  const L = lay(), st = S.st, v = S.vis, out = [], ph = S.phase;
-  if (!st) return out;
+  const out = [], st = S.st, ph = S.phase; if (!st || S.sliding) return out;
   if (ph === 'title') { out.push({ id: 'start', kind: 'start', x: 0, y: 0, w: LW, h: LH }); return out; }
-  if (ph === 'heli' || ph === 'day' || ph === 'boot') return out;
-  if (ph === 'end') {
-    if (S.summer && S.summer.doneT) out.push(Object.assign({ id: 'restart', kind: 'restart' }, slipRect()));
-    return out;
-  }
-  const cowT = () => cows.filter(c => !c.wanda || wandaShown()).slice().sort((a, b) => b.y - a.y).forEach(c => out.push(Object.assign({ id: 'cow' + c.i, kind: 'cow', i: c.i }, cowHit(c))));
-  if (ph === 'morning') {
-    for (let i = 0; i < st.spots; i++) out.push(Object.assign({ id: 'spot' + i, kind: 'spot', i, item: st.shelf[i] ? st.shelf[i].uid : null }, L.spots[i]));
-    for (let i = 0; i < 8; i++) out.push(Object.assign({ id: 'basket' + i, kind: 'basket', i, item: st.basket[i] ? st.basket[i].uid : null }, L.basket[i]));
-    out.push(Object.assign({ id: 'latch', kind: 'latch' }, L.latch));
-  }
-  if (ph === 'evening') {
-    if (st.offer && v.held >= 0) for (let k = 0; k < st.nailsOpen; k++) out.push(Object.assign({ id: 'nail' + k, kind: 'nail', k }, L.nails[k]));
-    if (st.offer && offerShown()) [0, 1].forEach(i => out.push(Object.assign({ id: 'note' + i, kind: 'note', i }, L.offer[i])));
-    if (st.kuhOffered && !st.built.kuh && !st.kuhArriving && st.day < T.days) out.push(Object.assign({ id: 'kuh', kind: 'build', bid: 'kuh' }, L.kuhSlip));
-    out.push(Object.assign({ id: 'next', kind: 'next' }, slipRect()));
-    out.push({ id: 'box', kind: 'box', cx: L.box.x, cy: L.box.y - 55, r: L.box.r });
-    if (st.day < T.days) for (const id of R.BUILD_IDS) if (ghostVisible(id) && id !== 'kuh') {
-      const r = buildRect(id), dy = buildDy(id), cx = r.x + r.w / 2, cy = r.y + r.h / 2 + dy, w = Math.max(96, r.w), h = Math.max(96, r.h);
-      out.push({ id: 'build-' + id, kind: 'build', bid: id, x: cx - w / 2, y: cy - h / 2, w, h });
+  if (ph === 'end') { if (S.summer && S.summer.doneT) out.push(Object.assign({ id: 'restart', kind: 'restart' }, lay().slipH)); return out; }
+  if (S.busy || ph === 'day' || ph === 'heli') return out;
+  const L = lay(), dyA = AY(), mv = r => ({ x: r.x, y: r.y + dyA, w: r.w, h: r.h });
+  if (S.view === 'alp') {
+    if (ph === 'make') {
+      st.cans.forEach((c, i) => { if (S.hideCans.has(c.uid)) return; const [x, y] = canPos(i); out.push({ id: 'can' + i, kind: 'can', i, uid: c.uid, x: x - 23, y: y + dyA - 66, w: 46, h: 70 }); });
+      if (st.kettlePending) for (const c of L.alp.choice) out.push(Object.assign({ id: 'make-' + c.id, kind: 'make', make: c.id }, mv(c)));
     }
-  }
-  if (ph === 'dusk') out.push({ id: 'box', kind: 'box', cx: L.box.x, cy: L.box.y - 55, r: L.box.r });
-  if (ph === 'morning' || ph === 'evening' || ph === 'dusk') {
-    for (let k = 0; k < 3; k++) if (st.nails[k] && !(ph === 'evening' && v.held >= 0)) out.push(Object.assign({ id: 'sign' + k, kind: 'sign', k }, L.nails[k]));
-    cowT();
+    if (ph === 'evening') {
+      out.push(Object.assign({ id: 'next', kind: 'next' }, L.slipH));
+      for (const g of ghosts()) out.push(Object.assign({ id: 'buy-' + g.id, kind: 'buy', bid: g.id }, mv(g.hit)));
+    }
+    out.push(Object.assign({ id: 'down', kind: 'down' }, mv(L.alp.cart)));
+    cows.forEach((c, i) => { if (!S.hideCows.has(c.name)) out.push({ id: 'cow' + i, kind: 'cow', i, cx: c.x, cy: c.y + dyA - 50 * c.s, r: Math.max(44, 64 * c.s) }); });
+  } else {
+    if (ph === 'make') {
+      shelfModel().forEach((it, i) => { if (it && it.good === 'wheel') out.push(Object.assign({ id: 'shelf' + i, kind: 'shelfWheel', i, uid: it.uid }, L.shelf[i])); });
+      for (const w of rackModel()) out.push(Object.assign({ id: 'rack' + w.slot, kind: 'rack', slot: w.slot, uid: w.uid }, L.rack[w.slot]));
+      out.push(Object.assign({ id: 'latch', kind: 'latch' }, L.latch));
+    }
+    if (ph === 'dusk') out.push({ id: 'box', kind: 'box', cx: L.box.x, cy: L.box.y - 55, r: L.box.r });
+    if (ph === 'evening') out.push(Object.assign({ id: 'next', kind: 'next' }, L.slipH));
+    if (ph !== 'dusk') out.push(Object.assign({ id: 'up', kind: 'up' }, L.upArrow));
   }
   return out;
 }
-function slipRect() { const s = lay().slip; return { x: s.x, y: s.y, w: s.w, h: s.h }; }
 function hitTarget(x, y) {
   for (const t of targets()) {
     if (t.r != null) { if (Math.hypot(x - t.cx, y - t.cy) <= t.r) return t; }
@@ -1031,13 +1024,12 @@ let drag = null;
 function onDown(ev) {
   const [x, y] = toLogical(ev.clientX, ev.clientY);
   try { cv.setPointerCapture(ev.pointerId); } catch (e) { }
-  au('init');
-  S.lastInput = gnow;
-  if (S.phase === 'day' || S.busy && (S.phase === 'dusk' || S.phase === 'evening' || S.phase === 'morning')) { S.boost = 4; return; }
-  const t = hitTarget(x, y);
-  if (!t) return;
-  if ((t.kind === 'spot' || t.kind === 'basket') && t.item) { drag = { t, x0: x, y0: y, x, y, moved: false, uid: t.item }; return; }
-  drag = { t, x0: x, y0: y, x, y, moved: false, tap: true };
+  au('init'); S.lastInput = gnow;
+  if (S.phase === 'day') { S.boost = 6; return; } // tap to skip the reveal
+  if (S.busy && S.phase !== 'title') { S.boost = 4; return; }
+  const t = hitTarget(x, y); if (!t) return;
+  const kind = t.kind === 'can' ? 'can' : (t.kind === 'rack' || t.kind === 'shelfWheel') ? 'wheel' : null;
+  drag = { t, x0: x, y0: y, x, y, moved: false, uid: kind ? t.uid : null, kind };
 }
 function onMove(ev) {
   if (!drag) return; const [x, y] = toLogical(ev.clientX, ev.clientY); drag.x = x; drag.y = y;
@@ -1050,26 +1042,34 @@ function onUp(ev) {
   activate(d.t);
 }
 function dropItem(d, x, y) {
-  const L = lay(), from = d.t.kind === 'spot' ? { spot: d.t.i } : { basket: d.t.i };
-  let to = null;
-  for (let i = 0; i < S.st.spots; i++) { const r = L.spots[i]; if (inRect(x, y, { x: r.x - 8, y: r.y - 10, w: r.w + 16, h: r.h + 20 })) { to = { spot: i }; break; } }
-  if (!to && inRect(x, y, L.basketR)) to = { basket: true };
-  if (!to || (to.spot != null && from.spot === to.spot) || (to.basket && from.basket != null)) { S.vis.items[d.uid] && (S.vis.items[d.uid].landT = gnow); au('sfx', 'drop'); return; }
-  place(from, to);
+  const L = lay(), dyA = AY(), mv = r => ({ x: r.x, y: r.y + dyA, w: r.w, h: r.h });
+  const r = S.vis.rec[d.uid]; if (r) r.landT = gnow;
+  if (d.kind === 'can') {
+    const i = S.st.cans.findIndex(c => c.uid === d.uid); if (i < 0) return;
+    if (inRect(x, y, mv(L.alp.kettleDrop))) toKettle(i);
+    else if (inRect(x, y, mv(L.alp.cart))) toHut(i);
+    else au('sfx', 'can');
+  } else if (d.kind === 'wheel') {
+    const onShelf = inRect(x, y, L.open);
+    if (d.t.kind === 'rack' && onShelf) shelveWheel(d.t.slot);
+    else if (d.t.kind === 'shelfWheel' && inRect(x, y, L.rackR)) unshelve(d.t.i);
+    else au('sfx', 'wheel');
+  }
 }
 function activate(t) {
   switch (t.kind) {
     case 'start': begin(); break;
-    case 'spot': if (t.item) tag(t.i); break;
-    case 'basket': if (t.item) { const free = S.st.shelf.findIndex((s, i) => i < S.st.spots && !s); if (free >= 0) place({ basket: t.i }, { spot: free }); else refuse({ basket: t.i }); } break;
-    case 'latch': close(); break;
-    case 'box': if (S.phase === 'dusk') tip(); else if (S.vis.receipt) { S.vis.receipt.foldT = S.vis.receipt.foldT ? 0 : gnow; } break;
-    case 'sign': S.gloss = S.gloss === t.k ? -1 : t.k; au('sfx', 'note'); break;
+    case 'can': if (S.vis.rec[t.uid]) S.vis.rec[t.uid].wig = gnow; au('sfx', 'can'); break; // cans are dragged
+    case 'make': make(t.make); break;
+    case 'down': if (!S.busy && (S.phase === 'make' || S.phase === 'evening')) slide('hut'); break;
+    case 'up': if (!S.busy) slide('alp'); break;
+    case 'rack': shelveWheel(t.slot); break;
+    case 'shelfWheel': unshelve(t.i); break;
+    case 'latch': closeDay(); break;
+    case 'box': tip(); break;
+    case 'buy': buy(t.bid); break;
+    case 'next': nextDay(); break;
     case 'cow': tapCow(t.i); break;
-    case 'note': pickNote(t.i); break;
-    case 'nail': if (S.vis.held >= 0) pickNote(S.vis.held, t.k); break;
-    case 'build': build(t.bid); break;
-    case 'next': next(); break;
     case 'restart': restart(); break;
   }
 }
@@ -1077,7 +1077,7 @@ cv.addEventListener('pointerdown', onDown);
 cv.addEventListener('pointermove', onMove);
 cv.addEventListener('pointerup', onUp);
 cv.addEventListener('pointercancel', () => { drag = null; });
-addEventListener('keydown', e => { if (e.key === 'm' || e.key === 'M') au('toggleMute'); });
+addEventListener('keydown', e => { if (e.key === 'm' || e.key === 'M') { const m = au('toggleMute'); S.profile.mute = !!m; saveProfile(); } });
 addEventListener('resize', resize);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) au('init'); });
 
@@ -1090,119 +1090,107 @@ function frame(t) {
   requestAnimationFrame(frame);
 }
 function update(dt) {
-  updateCows(dt); updateNotes();
-  const v = S.vis; if (!v) return;
-  // items spring to their slots (slight overshoot)
-  for (const u in v.items) {
-    const r = v.items[u], p = itemTarget(v, u); if (!p) continue;
-    if (drag && drag.uid === u && drag.moved) { r.x = drag.x; r.y = drag.y + 30; r.vx = r.vy = 0; continue; }
-    if (r.x == null) { r.x = p[0]; r.y = p[1]; }
-    const k = 120, damp = 2 * Math.sqrt(k) * .62, n = Math.ceil(dt / .008), h = dt / n;
+  updateCows(dt);
+  const v = S.vis, st = S.st; if (!v || !st) return;
+  if (!v.tipping) v.cashShown = st.cash; // the tin always shows the true cash
+  if (S.phase !== 'day' && S.boost > 1 && !S.busy) S.boost = 1;
+  // targets for every visible good: cans (alp space), shelf and cellar bench (hut space)
+  const tg = {};
+  st.cans.forEach((c, i) => { if (!S.hideCans.has(c.uid)) tg[c.uid] = canPos(i); });
+  shelfModel().forEach((it, i) => { if (it) tg[it.uid] = spotPos(i); });
+  for (const w of rackModel()) tg[w.uid] = rackPos(w.slot);
+  for (const u in v.rec) if (!tg[u]) delete v.rec[u];
+  for (const u in tg) {
+    const p = tg[u]; let r = v.rec[u];
+    if (!r) { const sp = v.spawn[u]; delete v.spawn[u]; r = v.rec[u] = { uid: u, x: sp ? sp[0] : p[0], y: sp ? sp[1] : p[1] - (S.phase === 'title' ? 0 : 0), vx: 0, vy: sp ? -260 : 0, landT: gnow + (sp ? 260 : 0), wig: -1e9 }; }
+    if (drag && drag.uid === u && drag.moved) continue;
+    const k = 120, damp = 2 * Math.sqrt(k) * .62, n = Math.ceil(dt / .008), h = dt / Math.max(1, n);
     for (let s = 0; s < n; s++) { r.vx += ((p[0] - r.x) * k - r.vx * damp) * h; r.vy += ((p[1] - r.y) * k - r.vy * damp) * h; r.x += r.vx * h; r.y += r.vy * h; }
     if (!isFinite(r.x) || !isFinite(r.y)) { r.x = p[0]; r.y = p[1]; r.vx = r.vy = 0; }
   }
-  if (v.cashShownTarget != null && S.phase !== 'dusk') v.cashShownTarget = null;
 }
 function draw() {
   ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
   ctx.fillStyle = PAL.paper; ctx.fillRect(0, 0, W, H);
   ctx.setTransform(DPR * scale, 0, 0, DPR * scale, DPR * offX, DPR * offY);
   if (!S.st) return;
-  const Ls = ensureLayers();
-  // the page: paper and grain
+  const Ls = ensureLayers(), st = S.st, v = S.vis;
   ctx.save(); ctx.globalCompositeOperation = 'multiply'; ctx.globalAlpha = .06; ctx.fillStyle = grainPat(ctx); ctx.fillRect(-offX / scale, -offY / scale, W / scale, H / scale); ctx.restore();
   blitLayer(Ls.far, camOff(PARA.far)); blitLayer(Ls.horn, camOff(PARA.horn)); blitLayer(Ls.mid, camOff(PARA.mid)); blitLayer(Ls.hill, camOff(PARA.hill));
-  const v = S.vis;
-  // builds on the hill + ghosts
-  for (const id of ['huehner', 'bienen']) if (v.built[id] || (S.phase === 'title' && S.profile.bestBuilt.includes(id))) drawBuilt(id);
-  drawCows();
-  drawHops('far');
-  if (S.phase === 'title') { drawTitle(); return finishFrame(); }
-  blitLayer(Ls.ground, camOff(1));
-  const dyG = camOff(1);
-  ctx.save(); ctx.translate(0, dyG);
-  for (const id of ['baenkli', 'wegweiser']) if (v.built[id]) { ctx.save(); ctx.translate(0, -dyG); drawBuilt(id); ctx.restore(); }
-  drawTraces();
-  drawHutDynamic();
-  ctx.restore();
-  // evening: ghosts and stranger notes
-  if (S.phase === 'evening') { for (const id of R.BUILD_IDS) if (ghostVisible(id) && S.st.day < T.days) drawGhost(id); drawKuhSlip(); }
-  drawHops('near');
-  drawHeli();
-  drawRain();
-  // time of day: one flat multiply over the scene
-  if (S.dusk > 0) { ctx.save(); ctx.globalCompositeOperation = 'multiply'; ctx.globalAlpha = .32 * S.dusk; ctx.fillStyle = '#E2BFA4'; ctx.fillRect(-offX / scale, -offY / scale, W / scale, H / scale); ctx.restore(); }
-  // paper things over the light
-  drawReceipt(); drawBoxNotes(); drawOffer(); drawGloss(); drawOverflowMsg();
+  if (S.phase === 'title') { drawFence(st.lv.weide); drawCows(); drawTitle(); return; }
+  // the alp
+  drawFence(st.lv.weide); drawAlpRack(); drawKettle(); drawGauge();
+  drawCows(); drawCans(); if (S.phase !== 'end') drawCart();
+  if (S.phase === 'evening' && S.view === 'alp' && !S.sliding) drawGhosts();
+  if (S.view === 'alp' || S.sliding) drawChoice();
   if (S.phase === 'end') drawEnd();
-  drawGion();
+  // the hut
+  const dyG = GY();
+  if (dyG < LH) {
+    blitLayer(Ls.ground, dyG);
+    ctx.save(); ctx.translate(0, dyG);
+    drawHutBuilds(); drawBoard(); drawShelf(); drawDoor(); drawRackBench(); drawBox(); drawChalkTake(); drawCoins(); drawLog();
+    drawHops();
+    ctx.restore();
+  }
+  drawHeli(); drawRain();
+  if (S.dusk > 0) { ctx.save(); ctx.globalCompositeOperation = 'multiply'; ctx.globalAlpha = .32 * S.dusk; ctx.fillStyle = '#E2BFA4'; ctx.fillRect(-offX / scale, -offY / scale, W / scale, H / scale); ctx.restore(); }
+  drawUpArrow(); drawNotes(); drawTin(); drawSlipHud();
   if (drag && drag.uid && drag.moved) drawDragged();
-  finishFrame();
 }
-function finishFrame() {
-  // letterbox margins are the page too (nothing to cover)
-}
-
-// ---- hut, dynamic parts
-function drawHutDynamic() {
-  const L = lay(), v = S.vis, st = S.st, o = L.hut;
-  // bottom shelf plank (brett)
-  if (v.built.brett || v.spots > 4) drawBuilt('brett');
-  // gaps: dashed outlines of what stood there (after the door opens)
-  if (S.door > .5) for (const g of v.gaps) if (g.t > 0) drawGap(g);
-  // items on the shelf
-  for (let i = 0; i < 8; i++) { const u = v.shelf[i]; if (u && v.items[u] && !(drag && drag.uid === u && drag.moved)) drawItem(v.items[u], 'shelf', i); }
-  // tidy arrows
-  if (S.door > .5) for (const a of v.arrows) if (a.t > 0) { const f = L.spots[a.from], t2 = L.spots[a.to]; arrowDash(f.x + f.w / 2, f.y + 24, t2.x + t2.w / 2 + 14, t2.y + 24, clamp((gnow - a.t) / 300, 0, 1)); }
-  // the door
-  drawDoor();
-  // drawings on the wall (pinned)
-  for (const d of v.drawings) drawPinned(d);
-  if (v.drawer) { const d = L.draw[3]; txt('+' + v.drawer, d[0] + 110 * L.drawS * .42, d[1] + 80 * L.drawS - 6, fMono(portrait ? 24 : 16), PAL.ink, { align: 'right', upto: clamp((gnow - (v.drawerT || 0)) / 500, 0, 1) }); }
-  // signs on nails
-  for (let k = 0; k < 3; k++) drawNail(k);
-  // basket
-  drawBasket();
-  // slip
-  drawSlip();
-  // Kässeli, coins, tin, chalk
-  drawBox(); drawTin(); drawChalk(); drawCoins();
-}
-function drawItem(r, where, i) {
-  const L = lay(), sc = itemScale(where, r.good);
-  const land = clamp((gnow - r.landT) / 500, 0, 1), sq = land < 1 ? Math.sin(land * Math.PI) * .06 * (1 - land) * 2 : 0;
-  const wig = gnow - r.wig < 300 ? Math.sin((gnow - r.wig) / 30) * 4 : 0;
-  const rot = (hsh(A.strSeed(r.uid), 1, 3) - .5) * 2 * Math.PI / 180;
-  A.drawSprite(ctx, r.good, r.x + wig, r.y, { seed: A.strSeed(r.uid), scale: sc, squash: sq, rot, shadow: true, shadowW: .9 });
-  if (where === 'shelf' && S.phase !== 'title') drawTag(r, i);
-}
-function drawTag(r, i) {
-  const L = lay(), sp = L.spots[i], st = S.st;
-  const honigNoTag = (S.vis.signs || []).includes('honig') && r.good === 'honig';
-  const fs = portrait ? 44 : 36, tw = portrait ? 92 : 74, th = portrait ? 52 : 44;
-  const x = sp.x + 8, y = sp.y + 6;
-  // paper tag tied with a thread
-  gfill(ctx, [[x, y + 6], [x + tw - 10, y], [x + tw, y + th / 2], [x + tw - 8, y + th], [x + 2, y + th - 2]], mix(PAL.paper, PAL.ochre, .06), A.strSeed(r.uid) + 5, { amp: .8, mottle: false, brush: false });
-  if (honigNoTag) { txt('?', x + tw / 2, y + th * .78, fHand(fs), PAL.red, { align: 'center' }); return; }
-  const price = R.price({ nails: S.vis.signs }, { good: r.good, level: r.level });
-  const up = clamp((gnow - r.tagT) / 350, 0, 1);
-  txt(money(price), x + tw / 2, y + th * .8, fHand(fs), PAL.red, { align: 'center', upto: up });
-  if (r.prev != null && r.prev !== price) {
-    const ps = money(r.prev), pf = fHand(portrait ? 36 : 30), pw = measure(ps, pf), px = x + tw + 6, py = y + th * .62;
-    txt(ps, px, py, pf, PAL.red);
-    pline(sline(px - 2, py - 5, px + pw + 2, py - 9), PAL.red, 1.6, A.strSeed(r.uid) + 9, up);
+function drawHops() {
+  const v = S.vis;
+  for (let i = v.hops.length - 1; i >= 0; i--) {
+    const h = v.hops[i], p = (gnow - h.t) / h.dur; if (p >= 1) { v.hops.splice(i, 1); continue; }
+    const x = lerp(h.x0, h.x1, p), y = lerp(h.y0, h.y1, p) - (h.fade ? 0 : Math.sin(p * Math.PI) * 140);
+    A.drawSprite(ctx, h.sprite, x, y, { seed: 5, scale: h.s * (1 - p * .5), variant: h.variant, alpha: h.fade ? 1 - p : 1 });
   }
 }
-function drawGap(g) {
-  const L = lay(), sp = L.spots[g.spot], M = A.MANIFEST[g.good], s = L.itemS, w = M.box[0] * s, h = M.box[1] * s;
-  const x = sp.x + sp.w / 2 - w / 2, y = sp.y + sp.h - 2 - h;
-  const up = clamp((gnow - g.t) / 300, 0, 1);
-  pline([[x, y + h], [x, y + h * .2], [x + w * .2, y], [x + w * .8, y], [x + w, y + h * .2], [x + w, y + h]], PAL.paper, 1.8, A.strSeed(g.good) + g.spot, up, .85, [6, 6]);
+function drawDragged() {
+  const sprite = drag.kind === 'can' ? 'kanne' : 'laib', it = drag.kind === 'wheel' ? (rackModel().concat(shelfModel().filter(Boolean))).find(w => w.uid === drag.uid) : null;
+  A.drawSprite(ctx, sprite, drag.x, drag.y + 24, { seed: A.strSeed(drag.uid), scale: 1.08, rot: .04, variant: it ? it.variant : 1 });
 }
-function arrowDash(x1, y1, x2, y2, up) {
-  pline([[x1, y1], [(x1 + x2) / 2, y1 - 22], [x2, y2]], PAL.paper, 2, 777 + x1, up, .9, [7, 6]);
-  if (up >= 1) pline([[x2 + 10, y2 - 10], [x2, y2], [x2 + 12, y2 + 4]], PAL.paper, 2, 778, 1, .9);
+
+// ---------------------------------------------------------------- dev state + hooks
+function devState(st) {
+  S.st = JSON.parse(JSON.stringify(st)); S.seed = st.seed; S.busy = false; S.boost = 1; S.summer = null; S.endWalk = null; S.heli = null; S.sliding = false;
+  S.vis = freshVis(); S.hideCows = new Set(); S.hideCans = new Set(); S.dayInfo = { kind: E.kindOf(S.st, S.st.day) };
+  S.phase = st.phase; S.view = st.phase === 'dusk' ? 'hut' : 'alp'; S.cam = S.view === 'hut' ? 1 : 0;
+  S.door = 1; S.dusk = st.phase === 'dusk' || st.phase === 'evening' ? 1 : 0;
+  if (st.phase === 'dusk' || st.phase === 'evening') { const L = E.ladders(S.st); (S.st.lastSales || []).forEach(s => { (S.vis.cross[s.good] = S.vis.cross[s.good] || []).push(-1e9); }); void L; }
+  syncCows();
+  return true;
 }
+function act() {
+  const st = S.st, ph = S.phase;
+  if (S.busy || S.sliding) { S.boost = 4; return 'wait'; }
+  if (ph === 'title') { begin(); return 'begin'; }
+  if (ph === 'make') {
+    if (S.view === 'alp') {
+      if (st.kettlePending >= 2 && E.freeSlot(st) >= 0) { make('laib'); return 'laib'; }
+      if (st.kettlePending >= 1 && (st.kettleUsed >= E.kettleCap(st) || !st.cans.length)) { make('mutschli'); return 'mutschli'; }
+      if (st.cans.length) { if (st.kettleUsed < E.kettleCap(st)) toKettle(0); else toHut(0); return 'can'; }
+      slide('hut'); return 'down';
+    }
+    const w = st.cellar.find(c => !c.shelved && (c.age >= 8 || (E.freeSlot(st) < 0 && c.age >= 4)));
+    if (w) { shelveWheel(w.slot); return 'wheel'; }
+    closeDay(); return 'close';
+  }
+  if (ph === 'dusk') { tip(); return 'tip'; }
+  if (ph === 'evening') { for (const id of ['kuh', 'kessi', 'keller', 'huette', 'weide']) if (E.canBuy(st, id).ok) { buy(id); return 'buy'; } nextDay(); return 'next'; }
+  if (ph === 'end') { if (S.summer && S.summer.doneT) { restart(); return 'restart'; } return 'wait'; }
+  return 'wait';
+}
+window.__GAME = {
+  get S() { return S; }, get phase() { return S.phase; }, get st() { return S.st; }, get view() { return S.view; },
+  act, targets, devState, get unrendered() { return S.unrendered; },
+  get speed() { return S.speed; }, set speed(x) { S.speed = clamp(+x || 1, .25, 16); },
+  get seed() { return S.seed; }, get busy() { return S.busy || S.sliding; },
+  begin, toKettle, toHut, make, shelveWheel, unshelve, closeDay, tip, buy, nextDay, slide, restart,
+  toScreen: (x, y) => [x * scale + offX, y * scale + offY], layout: () => lay(),
+  _dbg: () => ({ waits: waits.length, tws: tws.length, gnow, phase: S.phase, busy: S.busy, sliding: S.sliding, boost: S.boost })
+};
+
 function drawDoor() {
   const L = lay(), o = L.hut, open = S.door, th = open * 95 * Math.PI / 180, cw = Math.cos(th);
   const x0 = o.openX, x1 = o.openX + o.openW * cw, yt = o.openY - 4, yb = o.openY + o.openH + 2, sk = Math.sin(th) * 22;
@@ -1219,149 +1207,6 @@ function drawDoor() {
   gfill(ctx, rectPts(lx - 6, ly - 14, 12, 28), mix(PAL.stone, PAL.paper, .2), 420, { amp: .4, mottle: false, brush: false });
   ctx.restore();
 }
-function drawPinned(d) {
-  const L = lay(), p = L.draw[d.idx]; if (!p) return;
-  const k = clamp((gnow - d.t) / 400, 0, 1), s = L.drawS * (0.6 + .4 * easeBack(k));
-  A.drawSprite(ctx, 'drawing', p[0], p[1], { seed: 600 + d.idx, scale: s, rot: p[2], variant: d.variant });
-  A.dot(ctx, p[0], p[1] + 5, 3, PAL.ink);
-}
-function drawNail(k) {
-  const L = lay(), n = L.nails[k], st = S.st, v = S.vis, id = v.signs[k];
-  const open = k < st.nailsOpen;
-  if (!id) {
-    if (!open) return;
-    if (S.phase === 'evening' && st.offer) pline([[n.x + 10, n.y + 8], [n.x + n.w - 10, n.y + 8], [n.x + n.w - 10, n.y + n.h - 4], [n.x + 10, n.y + n.h - 4], [n.x + 10, n.y + 8]], PAL.paper, 1.6, 830 + k, 1, v.held >= 0 ? .9 : .45, [6, 6]);
-    return;
-  }
-  const ht = v.hungT[k] || -1e9, sw = gnow - ht < 900 ? Math.sin((gnow - ht) / 900 * Math.PI * 3) * .06 * (1 - (gnow - ht) / 900) : 0;
-  ctx.save(); ctx.translate(n.x + n.w / 2, n.y + 4); ctx.rotate(sw + (hsh(k, 2, 9) - .5) * .03); ctx.translate(-(n.x + n.w / 2), -(n.y + 4));
-  const sg = R.SIGNS[id];
-  if (sg.sticker) {
-    const w = n.h * .9; gfill(ctx, rectPts(n.x + n.w / 2 - w / 2, n.y + 6, w, w * .82), PAL.ink, 840 + k, { amp: .5, mottle: false });
-    txt('TWINT', n.x + n.w / 2, n.y + 6 + w * .5, fMono(portrait ? 22 : 18), PAL.paper, { align: 'center' });
-  } else {
-    gfill(ctx, rectPts(n.x + 4, n.y + 8, n.w - 8, n.h - 10), mix(PAL.barn, PAL.paper, .74), 850 + k, { amp: 1 });
-    const fs = portrait ? 34 : 28, lines = wrap(sg.text, fHand(fs), n.w - 22);
-    const fs2 = lines.length > 2 ? fs * .82 : fs, lines2 = lines.length > 2 ? wrap(sg.text, fHand(fs2), n.w - 22) : lines;
-    lines2.forEach((ln, i) => txt(ln, n.x + n.w / 2, n.y + 8 + (n.h - 10) / 2 + (i - (lines2.length - 1) / 2) * fs2 * .9 + fs2 * .3, fHand(fs2), PAL.ink, { align: 'center' }));
-  }
-  A.dot(ctx, n.x + n.w / 2, n.y + 6, 3, mix(PAL.stone, PAL.paper, .1));
-  ctx.restore();
-  // a small red tick when the sign changed a payment today
-  if (v.ticks[id]) { const tk = clamp((gnow - v.ticks[id]) / 250, 0, 1); pline([[n.x + n.w - 26, n.y + n.h - 20], [n.x + n.w - 18, n.y + n.h - 10], [n.x + n.w - 2, n.y + n.h - 34]], PAL.red, 3, 860 + k, tk); }
-}
-function drawBasket() {
-  const L = lay(), v = S.vis, r = L.basketR;
-  // the basket tray: woven timber, flat
-  gfill(ctx, [[r.x + 6, r.y + r.h * .5], [r.x + r.w - 6, r.y + r.h * .5], [r.x + r.w - 16, r.y + r.h - 2], [r.x + 16, r.y + r.h - 2]], mix(PAL.barn, PAL.paper, .32), 870, { amp: 1.2 });
-  ctx.save(); ctx.globalAlpha = .25; for (let k = 1; k < 4; k++) pline(sline(r.x + 12, r.y + r.h * .5 + k * r.h * .12, r.x + r.w - 12, r.y + r.h * .5 + k * r.h * .12), PAL.barn, 1.2, 871 + k); ctx.restore();
-  for (let i = 0; i < v.basket.length; i++) { const u = v.basket[i]; if (v.items[u] && !(drag && drag.uid === u && drag.moved)) drawItem(v.items[u], 'basket', i); }
-  // count, printed small: what the basket holds
-  if (S.phase === 'morning' && v.basket.length >= T.basketCap) txt('VOLL ' + v.basket.length + '/' + T.basketCap, r.x + r.w - 8, r.y + 14, fMono(portrait ? 22 : 15), PAL.ink, { align: 'right' });
-}
-function drawDragged() {
-  const r = S.vis.items[drag.uid]; if (!r) return;
-  A.drawSprite(ctx, r.good, drag.x, drag.y + 30, { seed: A.strSeed(r.uid), scale: lay().itemS * 1.06, rot: .04, shadow: false });
-}
-function drawHops() { }
-function drawHopsAll() {
-  const v = S.vis; if (!v) return;
-  for (let i = v.hops.length - 1; i >= 0; i--) {
-    const h = v.hops[i], p = (gnow - h.t) / h.dur; if (p >= 1) { v.hops.splice(i, 1); continue; }
-    const x = lerp(h.x0, h.x1, p), y = lerp(h.y0, h.y1, p) - Math.sin(p * Math.PI) * 140 - Math.abs(Math.sin(p * Math.PI * 3)) * 26;
-    A.drawSprite(ctx, h.good, x, y, { seed: 5, scale: h.s * (1 - p * .6) });
-  }
-}
-
-// ---- traces on the gravel
-function drawTraces() {
-  const v = S.vis, L = lay(), tr = L.traces, c = mix(PAL.stone, PAL.ink, .22);
-  for (const t of v.traces) {
-    const up = clamp((gnow - t.t) / 450, 0, 1), k = t.k, y = tr.y + ((k * 7) % 5) * tr.dy * .5 + (hsh(k, 2, 3) - .5) * tr.dy;
-    const x0 = tr.x0 + hsh(k, 1, 3) * 60, x1 = tr.x1 - 20 - hsh(k, 3, 3) * 40;
-    const span = x1 - x0;
-    ctx.save(); ctx.fillStyle = c; ctx.strokeStyle = c;
-    if (t.kind === 'boots' || t.kind === 'turnback') {
-      const n = 12, back = t.kind === 'turnback';
-      for (let i = 0; i < n * up; i++) {
-        const f = i / n; let x = x0 + span * (back ? f * .55 : f), yy = y + (i % 2 ? 5 : -5);
-        lumpy(ctx, ell(x, yy, 6, 3.4, 10), 900 + k * 31 + i, .8); ctx.fill();
-      }
-      if (back) for (let i = 0; i < 8 * up; i++) { const f = i / 8; const x = x0 + span * .55 * (1 - f), yy = y + 16 + (i % 2 ? 5 : -5); lumpy(ctx, ell(x, yy, 6, 3.4, 10), 950 + k * 31 + i, .8); ctx.fill(); }
-    } else if (t.kind === 'stick') {
-      for (let i = 0; i < 16 * up; i++) { const x = x0 + span * i / 16, yy = y - 4 + (i % 2 ? 4 : 0); A.dot(ctx, x, yy, i % 2 ? 2.2 : 4, c); }
-    } else if (t.kind === 'tyre') {
-      pline(sline(x0, y, x0 + span * up, y - 4), c, 2, 960 + k); pline(sline(x0 + 30, y + 6, x0 + 30 + (span - 30) * up, y + 2), c, 2, 961 + k);
-    } else if (t.kind === 'car') {
-      const cx = (x0 + x1) / 2, pts = []; for (let i = 0; i <= 20; i++) { const a = Math.PI * (1 + i / 20); pts.push([cx + Math.cos(a) * span * .45, y + 14 + Math.sin(a) * 28]); }
-      ctx.restore(); pline(pts, c, 7, 970 + k, up, .9); pline(pts.map(p => [p[0] + 26, p[1] + 8]), c, 7, 971 + k, up, .9); continue;
-    } else if (t.kind === 'scuff') {
-      for (let i = 0; i < 6 * up; i++) { const x = x1 - 120 + i * 18 + hsh(k, i, 4) * 8, yy = y + (hsh(k, i, 5) - .5) * 14; pline([[x, yy], [x + 9, yy - 3]], c, 3, 980 + k * 7 + i); }
-    }
-    ctx.restore();
-  }
-}
-
-// ---- slip on the post
-const ICON = {
-  boot: (x, y, s) => pline([[x - 6 * s, y - 10 * s], [x - 6 * s, y + 6 * s], [x + 9 * s, y + 6 * s], [x + 9 * s, y + 1 * s], [x + 1 * s, y - 2 * s], [x + 1 * s, y - 10 * s]], PAL.ink, 2, 1),
-  stick: (x, y, s) => { pline([[x, y + 9 * s], [x, y - 7 * s], [x + 4 * s, y - 11 * s], [x + 8 * s, y - 7 * s]], PAL.ink, 2, 2); },
-  wheel: (x, y, s) => { pline(ell(x, y, 9 * s, 9 * s, 14).concat([[x + 9 * s, y]]), PAL.ink, 2, 3); pline([[x - 7 * s, y], [x + 7 * s, y]], PAL.ink, 1.4, 4); pline([[x, y - 7 * s], [x, y + 7 * s]], PAL.ink, 1.4, 5); },
-  plate: (x, y, s) => { pline([[x - 11 * s, y - 6 * s], [x + 11 * s, y - 6 * s], [x + 11 * s, y + 6 * s], [x - 11 * s, y + 6 * s], [x - 11 * s, y - 6 * s]], PAL.ink, 2, 6); A.dot(ctx, x - 6 * s, y, 1.6 * s, PAL.ink); },
-  satchel: (x, y, s) => { pline([[x - 9 * s, y - 4 * s], [x + 9 * s, y - 4 * s], [x + 9 * s, y + 9 * s], [x - 9 * s, y + 9 * s], [x - 9 * s, y - 4 * s]], PAL.ink, 2, 7); pline([[x - 5 * s, y - 4 * s], [x - 5 * s, y - 9 * s], [x + 5 * s, y - 9 * s], [x + 5 * s, y - 4 * s]], PAL.ink, 1.6, 8); }
-};
-const VICON = { wanderer: 'boot', nonna: 'stick', velo: 'wheel', zh: 'plate', kinder: 'satchel' };
-function drawSlip() {
-  const L = lay(), s = L.slip, v = S.vis, D = S.dayInfo; if (!D) return;
-  const tear = clamp((gnow - (v.slipTearT || -1e9)) / 400, 0, 1);
-  const rot = portrait ? -.01 : .02;
-  ctx.save(); ctx.translate(s.x + s.w / 2, s.y); ctx.rotate(rot); ctx.translate(-s.x - s.w / 2, -s.y);
-  ctx.translate(0, (1 - easeBack(tear)) * -16);
-  // shadow plane + paper
-  ctx.save(); ctx.globalAlpha = .5; ctx.fillStyle = PAL.shade; lumpy(ctx, rectPts(s.x + 5, s.y + 6, s.w, s.h), 1010, 1); ctx.fill(); ctx.restore();
-  gfill(ctx, rectPts(s.x, s.y, s.w, s.h), PAL.paper, 1011, { amp: 1.2, blobs: 4 });
-  A.dot(ctx, s.x + s.w / 2, s.y + 9, 3.2, mix(PAL.stone, PAL.paper, .1));
-  const evening = S.phase === 'evening', end = S.phase === 'end';
-  if (evening || end) {
-    const fl = clamp((gnow - (v.slipFlipT || -1e9)) / 300, 0, 1);
-    const label = end ? 'NÄCHSTER SOMMER >' : (S.st.day >= T.days ? 'ENDE >' : 'MORGEN >');
-    const fs = fitFont(label, fMono, portrait ? 34 : 24, s.w - 20);
-    if (!end || (S.summer && S.summer.doneT)) txt(label, s.x + s.w / 2, s.y + s.h / 2 + fs * .35, fMono(fs), PAL.ink, { align: 'center', upto: end ? clamp((gnow - S.summer.doneT) / 400, 0, 1) : fl });
-    const sub = end ? '' : D.weekday.toUpperCase() + ' ' + D.day + ' DONE';
-    if (sub) txt(sub, s.x + s.w / 2, s.y + s.h - 12, fMono(portrait ? 20 : 13), PAL.ink, { align: 'center', alpha: .7 });
-    ctx.restore(); return;
-  }
-  const wide = !!s.wide, fsH = portrait ? 30 : 24, fsR = portrait ? 24 : 15;
-  txt(D.weekday.toUpperCase() + ' ' + D.day, s.x + 12, s.y + (wide ? 34 : 38), fMono(fsH), PAL.ink);
-  const kw = KINDW[D.kind]; if (kw) { const fk = fitFont(kw, fMono, fsR, s.w - (wide ? 150 : 24)); txt(kw, wide ? s.x + 120 : s.x + 12, wide ? s.y + 34 : s.y + 58, fMono(fk), PAL.ink); }
-  // rows
-  const who = R.VISIT_ORDER.filter(w => D.slip[w] > 0);
-  who.forEach((w, i) => {
-    let x, y; if (wide) { x = s.x + 14 + (i % 3) * 96; y = s.y + 64 + Math.floor(i / 3) * 34; } else { x = s.x + 14; y = s.y + 80 + i * 26; }
-    const sm = v.slipMarks[w];
-    ICON[VICON[w]](x + 8, y - 6, wide ? 1.1 : .85);
-    const label = wide ? 'x' + D.slip[w] : VSHORT[w] + ' x' + D.slip[w];
-    const lf = fMono(fitFont(label, fMono, fsR, wide ? 70 : s.w - 44));
-    txt(label, x + 24, y, lf, PAL.ink);
-    if (sm && sm.arr.length) {
-      const lw = measure(label, lf);
-      pline(sline(x + 22, y + 4, x + 26 + lw, y + 3), PAL.red, 2, 1020 + i, clamp((gnow - sm.u) / 300, 0, 1));
-      // one tick per arrival, crossed when they walked past
-      sm.arr.forEach((ta, j) => { const tx = x + 30 + lw + j * 7; if (tx < s.x + s.w - 4 && !wide) pline([[tx, y - 10], [tx + 1, y + 2]], PAL.red, 1.6, 1030 + j); });
-      if (!wide) sm.skip.forEach((ta, j) => { const tx = x + 30 + lw + j * 7; if (tx < s.x + s.w - 4) pline([[tx - 3, y - 2], [tx + 5, y - 8]], PAL.red, 1.6, 1040 + j); });
-    }
-  });
-  // Chilbi circled on the calendar from day 1
-  if (D.day < T.chilbiDay && !wide) {
-    const cy = s.y + s.h - 14; txt('CHILBI SO ' + T.chilbiDay, s.x + s.w / 2, cy, fMono(13), PAL.ink, { align: 'center' });
-    pline(ell(s.x + s.w / 2, cy - 5, 62, 13, 20).concat([[s.x + s.w / 2 + 64, cy - 8]]), PAL.red, 1.6, 1050);
-  } else if (D.day < T.chilbiDay && wide) {
-    const cx = s.x + s.w - 64, cy = s.y + 28; txt('CHILBI SO 7', cx, cy, fMono(17), PAL.ink, { align: 'center' }); pline(ell(cx, cy - 6, 66, 16, 20).concat([[cx + 68, cy - 10]]), PAL.red, 1.6, 1050);
-  }
-  ctx.restore();
-}
-
-// ---- Kässeli, tin, chalk, coins
 function drawBox() {
   const L = lay(), b = L.box, v = S.vis;
   const hop = clamp((gnow - (v.bhop || -1e9)) / 160, 0, 1), dy = hop < 1 ? -Math.sin(hop * Math.PI) * 3 : 0;
@@ -1371,21 +1216,6 @@ function drawBox() {
   ctx.save(); ctx.translate(b.x + 58, b.y + dy); ctx.rotate(tipA * .55 + wig); ctx.translate(-(b.x + 58), -b.y);
   A.drawSprite(ctx, 'kaesseli', b.x, b.y, { seed: 7, pose: { lid: tipA } });
   ctx.restore();
-}
-function drawTin() {
-  const L = lay(), t = L.tin, v = S.vis;
-  gfill(ctx, [[t.x + 4, t.y + 10], [t.x + t.w - 4, t.y + 10], [t.x + t.w - 2, t.y + t.h], [t.x + 2, t.y + t.h]], PAL.nickel, 1101, { amp: .8 });
-  A.plane(ctx, [[t.x + 4, t.y + 10], [t.x + t.w - 4, t.y + 10], [t.x + t.w - 2, t.y + t.h], [t.x + 2, t.y + t.h]], rectPts(t.x + t.w * .66, t.y, t.w, t.h + 4), mix(PAL.nickel, PAL.ink, .2), 1102);
-  gfill(ctx, rectPts(t.x, t.y + 2, t.w, 12), mix(PAL.nickel, PAL.ink, .12), 1103, { amp: .6, mottle: false });
-  gfill(ctx, rectPts(t.x + 6, t.y + t.h * .36, t.w - 12, t.h * .44), PAL.paper, 1104, { amp: .6, mottle: false, brush: false });
-  const s = money(v.cashShown), fs = fitFont(s, fHand, portrait ? 40 : 34, t.w - 16);
-  txt(s, t.x + t.w / 2, t.y + t.h * .36 + t.h * .44 * .78, fHand(fs), PAL.ink, { align: 'center' });
-}
-function drawChalk() {
-  const L = lay(), c = L.chalk, ch = S.vis.chalk; if (!ch) return;
-  const up = clamp((gnow - ch.t) / 700, 0, 1), fs = portrait ? 44 : 34;
-  if (portrait) { txt(ch.wd.toUpperCase() + ' ' + money(ch.paid), c.x + c.w / 2, c.y + c.h / 2 + fs * .3, fHand(fs), PAL.red, { align: 'center', upto: up }); }
-  else { txt(ch.wd.toUpperCase(), c.x + c.w / 2, c.y + 52, fHand(fs), PAL.red, { align: 'center', upto: up * 2 }); txt(money(ch.paid), c.x + c.w / 2, c.y + 104, fHand(fitFont(money(ch.paid), fHand, fs, c.w - 10)), PAL.red, { align: 'center', upto: up * 2 - 1 }); }
 }
 function drawCoins() {
   const v = S.vis, L = lay(), b = L.box; if (!v.coins.length) return;
@@ -1399,114 +1229,11 @@ function drawCoins() {
     ctx.fillStyle = mix(c.kind === 'blush' ? PAL.blush : PAL.nickel, PAL.ink, .2); lumpy(ctx, ell(x, y + 3, 11, 3, 10), 1300 + c.k, .4); ctx.fill();
   }
 }
-
-// ---- receipt (the box's lines), box notes, offer notes, kuh slip, gloss
-function receiptGeom() {
-  const L = lay(), r = L.receipt, v = S.vis, n = v.receipt ? v.receipt.lines.length + (v.receipt.foot ? 2 : 0) : 0;
-  let lh = r.lh; const head = r.lh * 1.4, need = head + n * lh + 16;
-  if (need > r.maxH) lh = Math.max(r.lh * .62, (r.maxH - head - 16) / Math.max(1, n));
-  const fs = Math.min(r.fs, lh * .78);
-  return { x: r.x, y: r.y, w: r.w, lh, fs, head, h: head + n * lh + 16 };
-}
-function drawReceipt() {
-  const v = S.vis, R0 = v.receipt; if (!R0) return;
-  const fold = R0.foldT ? clamp((gnow - R0.foldT) / 420, 0, 1) : 0; if (fold >= 1) return;
-  const G = receiptGeom(), L = lay();
-  ctx.save(); ctx.translate(G.x, G.y); ctx.scale(1, 1 - easeInOut(fold)); ctx.translate(-G.x, -G.y);
-  ctx.save(); ctx.globalAlpha = .5; ctx.fillStyle = PAL.shade; lumpy(ctx, rectPts(G.x + 6, G.y + 6, G.w, G.h), 1401, 1); ctx.fill(); ctx.restore();
-  gfill(ctx, rectPts(G.x, G.y, G.w, G.h), PAL.paper, 1402, { amp: 1.2, blobs: 5 });
-  const D = S.dayInfo;
-  txt('KÄSSELI  ' + D.weekday.toUpperCase() + ' ' + D.day, G.x + 14, G.y + G.head * .72, fMono(G.fs), PAL.ink);
-  const col1 = G.x + 14, colR = G.x + G.w - 14;
-  R0.lines.forEach((ln, i) => {
-    const y = G.y + G.head + (i + 1) * G.lh - G.lh * .28, up = clamp((gnow - ln.t) / 200, 0, 1);
-    const kindly = ln.kind === 'round' || ln.kind === 'plus1' || ln.kind === 'debt' || (ln.kind === 'drawing');
-    const who = ln.kind === 'change' ? 'WECHSEL' : VSHORT[ln.who] || ln.who.toUpperCase();
-    const good = ln.kind === 'debt' ? 'FROM YESTERDAY' : ln.kind === 'change' ? 'BACK IN THE TIN' : ln.good ? GNAME(ln.good) : '';
-    let paid = ln.kind === 'drawing' && ln.amount === 0 ? 'A DRAWING' : (kindly && ln.kind !== 'debt' ? '+' : '') + money(ln.amount);
-    if (kindly) { ctx.fillStyle = PAL.blush; lumpy(ctx, rectPts(colR - measure(paid, fMono(G.fs)) - 8, y - G.fs * .95, measure(paid, fMono(G.fs)) + 14, G.fs * 1.25), 1410 + i, .6); ctx.fill(); }
-    txt(who, col1, y, fMono(G.fs), PAL.ink, { upto: up });
-    txt(good, col1 + G.fs * 6.2, y, fMono(G.fs * .92), PAL.ink, { upto: up, alpha: ln.kind === 'change' ? .6 : 1 });
-    txt(paid, colR, y, fMono(G.fs), PAL.ink, { align: 'right', upto: up, alpha: ln.kind === 'change' ? .6 : 1 });
-    if (ln.kind === 'short') txt('fehlt ' + money(ln.missing), colR - measure(paid, fMono(G.fs)) - 14, y + 2, fHand(G.fs * 1.5), PAL.red, { align: 'right', upto: up });
-    if (ln.sign) pline([[G.x + 4, y - G.fs * .3], [G.x + 8, y], [G.x + 13, y - G.fs * .8]], PAL.red, 2, 1420 + i, up);
-    // a thin pencil line to its gap
-    if (ln.spot != null && S.door > .5 && fold === 0) {
-      const sp = L.spots[ln.spot], last = i === R0.lines.length - 1;
-      pline([[colR + 4, y - 5], [sp.x + sp.w / 2, sp.y + sp.h * .55]], PAL.ink, 1.2, 1430 + i, clamp((gnow - ln.t) / 260, 0, 1), last ? .55 : .16);
-    }
-  });
-  if (R0.foot) {
-    const y = G.y + G.head + (R0.lines.length + 1.6) * G.lh, up = clamp((gnow - R0.foot.t) / 300, 0, 1);
-    pline(sline(col1, y - G.lh * .9, colR, y - G.lh * .9), PAL.ink, 1, 1450, up, .5);
-    txt('TAGS ' + money(R0.foot.expected), col1, y, fMono(G.fs), PAL.ink, { upto: up });
-    txt('BOX ' + money(R0.foot.paid), colR, y, fMono(G.fs), PAL.ink, { align: 'right', upto: up });
-  }
-  ctx.restore();
-}
 function noteCard(x, y, w, h, seed, rot, color) {
   ctx.save(); ctx.translate(x + w / 2, y + h / 2); ctx.rotate(rot); ctx.translate(-x - w / 2, -y - h / 2);
   ctx.save(); ctx.globalAlpha = .5; ctx.fillStyle = PAL.shade; lumpy(ctx, rectPts(x + 5, y + 5, w, h), seed + 1, 1); ctx.fill(); ctx.restore();
   gfill(ctx, rectPts(x, y, w, h), color || PAL.blush, seed, { amp: 1.2, blobs: 4 });
   A.dot(ctx, x + w / 2, y + 7, 3, PAL.ink);
-}
-function drawBoxNotes() {
-  const v = S.vis; if (!v.boxnotes.length) return;
-  const B = lay().bnotes, n = v.boxnotes.length;
-  v.boxnotes.forEach((bn, i) => {
-    const p = clamp((gnow - bn.t) / 420, 0, 1);
-    let w, h, x, y;
-    if (portrait) { const cols = Math.min(n, 2); w = (B.w - 10 * (cols - 1)) / cols; h = B.h; x = B.x + (i % 2) * (w + 10) + (i >= 2 ? 16 : 0); y = B.y + (i >= 2 ? -8 * (i - 1) : 0); }
-    else { w = B.w; h = Math.min(72, (B.h - 6) / Math.max(1, n) + 18); x = B.x; y = B.y + i * Math.min(78, (B.h - h) / Math.max(1, n - 1) || 0); }
-    const L = lay(), bx = L.box.x - 60, by = L.box.y - 40;
-    const cx = lerp(bx, x, easeOut(p)), cy = lerp(by, y, easeOut(p)) - Math.sin(p * Math.PI) * 50;
-    const rot = (hsh(i, 5, 7) - .5) * .08 + (1 - p) * .5;
-    noteCard(cx, cy, w, h, 1500 + i * 7, rot);
-    const fs = portrait ? 34 : 28, font = fHand(fitFont(bn.text, fHand, fs, w - 20));
-    txt(bn.text, cx + w / 2, cy + h / 2 + fs * .3, font, PAL.ink, { align: 'center', alpha: p > .6 ? 1 : 0 });
-    ctx.restore();
-  });
-}
-function drawOffer() {
-  const st = S.st, v = S.vis; if (S.phase !== 'evening' || !st.offer || !offerShown()) return;
-  const L = lay(), p0 = clamp((gnow - Math.max(v.offerT, v.receipt && v.receipt.foldT ? v.receipt.foldT + 420 : 0)) / 500, 0, 1);
-  st.offer.forEach((id, i) => {
-    const o = L.offer[i], p = clamp(p0 * 1.4 - i * .3, 0, 1); if (p <= 0) return;
-    const lift = v.held === i ? -8 : 0;
-    noteCard(o.x, o.y + (1 - easeBack(p)) * -60 + lift, o.w, o.h, 1600 + i * 9, (i ? .012 : -.016) + (1 - p) * .3);
-    const sg = R.SIGNS[id], fs = portrait ? 38 : 32, gfs = portrait ? 26 : 21;
-    txt(sg.text, o.x + 16, o.y + fs + 6 + lift, fHand(fitFont(sg.text, fHand, fs, o.w - 32)), PAL.ink);
-    const gl = wrap(sg.gloss, fHand(gfs), o.w - 32);
-    gl.slice(0, 3).forEach((ln, k) => txt(ln, o.x + 16, o.y + fs + 14 + (k + 1) * gfs * .95 + lift, fHand(gfs), PAL.red));
-    ctx.restore();
-  });
-  if (v.held >= 0) txt('which nail?', L.nails[0].x, L.nails[0].y - 8, fHand(portrait ? 34 : 28), PAL.red);
-}
-function offerShown() { const r = S.vis.receipt; return !r || (r.foldT && gnow - r.foldT > 420); }
-function drawKuhSlip() {
-  const st = S.st, v = S.vis; if (!(st.kuhOffered && !st.built.kuh && !st.kuhArriving)) return;
-  if (st.day >= T.days) return;
-  const L = lay(), k = L.kuhSlip, p = clamp((gnow - v.kuhSlipT) / 500, 0, 1), dy = camOff(PARA.hill);
-  ctx.save(); ctx.translate(0, (1 - easeBack(p)) * -40);
-  ctx.save(); ctx.globalAlpha = .5; ctx.fillStyle = PAL.shade; lumpy(ctx, rectPts(k.x + 5, k.y + 5, k.w, k.h), 1701, 1); ctx.fill(); ctx.restore();
-  gfill(ctx, rectPts(k.x, k.y, k.w, k.h), PAL.paper, 1702, { amp: 1, blobs: 3 });
-  const fs = portrait ? 19 : 15, lines = ['1 KUH, BRAUNVIEH, "WANDA".', 'LIEFERUNG PER HELIKOPTER.', 'MORGEN 07:30.', money(T.cost.kuh)];
-  lines.forEach((ln, i) => txt(ln, k.x + 12, k.y + 24 + i * fs * 1.45, fMono(i === 3 ? fs * 1.3 : fs), PAL.ink));
-  if (st.cash >= T.cost.kuh) txt('order', k.x + k.w - 14, k.y + k.h - 14, fHand(portrait ? 36 : 30), PAL.red, { align: 'right' });
-  ctx.restore();
-}
-function drawGloss() {
-  if (S.gloss < 0) return; const id = S.vis.signs[S.gloss]; if (!id) return;
-  const L = lay(), n = L.nails[S.gloss], sg = R.SIGNS[id], fs = portrait ? 32 : 24, w = portrait ? 380 : 300;
-  const lines = wrap(sg.gloss, fHand(fs), w - 24), h = lines.length * fs * .95 + 22;
-  const x = clamp(n.x + n.w / 2 - w / 2, 10, LW - w - 10), y = n.y + n.h + 8;
-  noteCard(x, y, w, h, 1800 + S.gloss, -.01, PAL.paper);
-  lines.forEach((ln, i) => txt(ln, x + 12, y + 14 + (i + 1) * fs * .92, fHand(fs), PAL.red));
-  ctx.restore();
-}
-function drawOverflowMsg() {
-  const m = S.vis.overflowMsg; if (!m || S.phase !== 'morning' && S.phase !== 'evening') return;
-  const r = lay().basketR; txt('basket full, ' + GNAME(m.good).toLowerCase() + ' to the kitchen', r.x + r.w, r.y - 6, fHand(portrait ? 34 : 26), PAL.red, { align: 'right', upto: clamp((gnow - m.t) / 500, 0, 1) });
 }
 function drawRain() {
   if (!S.dayInfo || S.dayInfo.kind !== 'rain' || S.phase !== 'day') return;
@@ -1544,98 +1271,6 @@ function drawTitle() {
   txt('Allegra', LW - 40, LH - 40, fMono(fs), PAL.ink, { align: 'right' });
   if (S.profile.best) txt('BEST ' + money(S.profile.best), 40, LH - 40 - fs * 1.6, fMono(fs * .85), PAL.ink, { alpha: .7 });
 }
-
-// ---- summer end
-function drawEnd() {
-  const E = S.summer; if (!E) return;
-  const L = lay(), tl = L.tally, fs = tl.fs, wd = T.weekdays;
-  // the procession: cows walk down the road past the hut, single file
-  const w = S.endWalk;
-  if (w) {
-    const herd = cows.filter(c => !c.wanda || S.vis.wanda), el = gnow - w.t, speed = portrait ? .07 : .1, roadY = portrait ? 590 : 880;
-    herd.forEach((c, k) => {
-      const x = -140 + el * speed - k * (portrait ? 150 : 190); if (x < -200 || x > LW + 200) return;
-      A.drawSprite(ctx, c.grey ? 'cow-grey' : 'cow', x, roadY + (k % 2) * 6, { seed: c.seed, scale: (portrait ? .62 : .78), shadow: true, pose: { step: el / 900 + k * .3, head: .1, tag: c.wanda, flower: c.name === 'Bella' } });
-    });
-  }
-  // 12 chalk totals
-  const days = E.days || [];
-  noteCard(tl.x - 16, tl.y - 16, tl.colW * 2 + 40, tl.rowH * 6 + 190, 2200, -.008, PAL.paper); ctx.restore();
-  for (let d = 0; d < Math.min(E.tallyN, 12); d++) {
-    const col = d < 6 ? 0 : 1, row = d % 6, x = tl.x + col * tl.colW, y = tl.y + 20 + (row + 1) * tl.rowH * .9;
-    txt(wd[d].toUpperCase() + ' ' + money(days[d] || 0), x, y, fHand(fs * .8), PAL.red, { upto: 1 });
-  }
-  const yT = tl.y + 20 + 7 * tl.rowH * .9 + 6;
-  if (E.shown || E.markT) txt('Sommer ' + money(E.shown), tl.x, yT, fHand(fs * 1.1), PAL.red);
-  if (E.markT) {
-    const up = clamp((gnow - E.markT) / 600, 0, 1);
-    txt('Ätti, 1987: ' + money(E.par), tl.x, yT + fs * 1.0, fHand(fs * .8), PAL.red, { upto: up });
-    txt('Best: ' + money(E.best), tl.x + tl.colW + 20, yT + fs * 1.0, fHand(fs * .8), PAL.red, { upto: up });
-  }
-  if (E.unpaidDebt > 0 && E.markT) {
-    const x = tl.x + tl.colW * 2 + 50, y = tl.y + 30, w2 = portrait ? 280 : 260, h2 = portrait ? 120 : 104;
-    noteCard(x, y, w2, h2, 2300, .04);
-    txt('POSTKARTE', x + 14, y + 26, fMono(portrait ? 18 : 14), PAL.ink);
-    txt('Rest folgt. Versprochen. R.', x + 14, y + 60, fHand(fitFont('Rest folgt. Versprochen. R.', fHand, portrait ? 32 : 28, w2 - 28)), PAL.ink);
-    txt(money(E.unpaidDebt), x + w2 - 14, y + h2 - 14, fHand(portrait ? 32 : 28), PAL.ink, { align: 'right' });
-    ctx.restore();
-  }
-}
-
-// ---------------------------------------------------------------- hops are drawn after the hut
-const _drawHutDynamic = drawHutDynamic;
-
-// ---------------------------------------------------------------- dev state + hooks
-function devState(st, opts) {
-  opts = opts || {};
-  S.st = st; S.seed = st.seed; S.busy = false; S.boost = 1; S.summer = null; S.endWalk = null; S.heli = null; S.heliCow = false; S.gloss = -1;
-  NT.cur = null; NT.q = [];
-  S.vis = freshVis(st); S.dayInfo = R.today(st); S.cam = 1;
-  S.phase = st.phase === 'evening' ? 'evening' : st.phase === 'end' ? 'end' : 'morning';
-  S.door = 1; S.dusk = S.phase === 'evening' ? 1 : 0;
-  if (S.phase === 'evening') { S.vis.offerT = gnow - 1000; S.vis.kuhSlipT = gnow - 1000; }
-  initCows();
-  return true;
-}
-function act() {
-  const st = S.st, ph = S.phase;
-  if (S.busy) { S.boost = 4; return 'wait'; }
-  if (ph === 'title') { begin(); return 'begin'; }
-  if (ph === 'morning') {
-    const ms = cueMorning(st);
-    // replay the cue plan through the real action functions
-    const td = R.today(st);
-    for (let i = 0; i < st.spots; i++) if (!st.shelf[i] && st.basket.length) {
-      let bi = 0; if (td.slip.nonna) { const k = S.st.basket.findIndex(it => it.good === 'birnbrot'); if (k >= 0 && !S.st.shelf.some(it => it && it.good === 'birnbrot')) bi = k; }
-      if (S.st.basket.length) place({ basket: bi }, { spot: i });
-    }
-    if (td.slip.zh && !S.st.shelf.some(it => it && it.level === 2)) { for (let i = S.st.spots - 1; i >= 0; i--) if (S.st.shelf[i]) { tag(i, 2); break; } }
-    close(); return 'close';
-  }
-  if (ph === 'dusk') { tip(); return 'tip'; }
-  if (ph === 'evening') {
-    if (st.offer) { let k = st.nails.findIndex((n, i) => i < st.nailsOpen && !n); if (k < 0) k = 0; pickNote(0, k); return 'note'; }
-    const order = R.BUILD_IDS.slice().sort((a, b) => T.cost[a] - T.cost[b]);
-    if (st.kuhOffered && !st.built.kuh && st.cash >= T.cost.kuh && st.day < T.days) { build('kuh'); return 'build'; }
-    for (const id of order) if (id !== 'kuh' && !st.built[id] && st.cash >= T.cost[id] && st.day < T.days) { build(id); return 'build'; }
-    next(); return 'next';
-  }
-  if (ph === 'end') { if (S.summer && S.summer.doneT) { restart(); return 'restart'; } return 'wait'; }
-  return 'wait';
-}
-window.__GAME = {
-  get S() { return S; }, get phase() { return S.phase; }, get st() { return S.st; },
-  act, targets, devState, get unrendered() { return S.unrendered; },
-  get speed() { return S.speed; }, set speed(v) { S.speed = clamp(+v || 1, .25, 16); },
-  get seed() { return S.seed; },
-  place, tag, close, tip, pickNote, build, next, tapCow, begin, restart,
-  toScreen: (x, y) => [x * scale + offX, y * scale + offY], layout: () => lay(), get busy() { return S.busy; },
-  notes: () => ({ cur: NT.cur && NT.cur.id, q: NT.q.map(q => q.id) }), noteWant
-};
-
-// hops (spoil, overflow) draw over everything in the hut
-const _origDrawHops = drawHops;
-drawHops = function (which) { if (which === 'near') drawHopsAll(); };
 
 // ---------------------------------------------------------------- start after fonts
 function start() { if (start.done) return; start.done = true; try { boot(); } catch (e) { console.error(e); setTimeout(() => { throw e; }); } }

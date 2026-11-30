@@ -332,6 +332,47 @@
     ctx.restore();
   }
 
+
+  // ---- loop 2: milk can, copper kettle, cheese wheel (3 rind tints), chalk slab
+  function drawKanne(ctx, seed, pose, w, h) {
+    var s = goodsBox(w, h, [40, 58]); ctx.save(); ctx.scale(s[0], s[1]);
+    var tin = mix(PAL.paper, PAL.stone, 0.22), dark = mix(PAL.paper, PAL.stone, 0.48);
+    var body = [[6, 20], [34, 20], [36, 56], [4, 56]];
+    gfill(ctx, [[12, 6], [28, 6], [30, 14], [34, 20], [6, 20], [10, 14]], tin, seed + 1, { amp: 0.6, mottle: false }); // shoulder
+    gfill(ctx, body, tin, seed + 2, { amp: 0.8 });
+    plane(ctx, body, [[25, 0], [44, 0], [44, 60], [25, 60]], dark, seed + 3);
+    gfill(ctx, [[5, 32], [35, 32], [35, 40], [5, 40]], PAL.ochre, seed + 4, { amp: 0.5, mottle: false, brush: false }); // the goods band
+    gfill(ctx, [[11, 1], [29, 1], [29, 7], [11, 7]], dark, seed + 5, { amp: 0.4, mottle: false, brush: false }); // lid
+    ctx.restore();
+  }
+  function drawKessi(ctx, seed, pose, w, h) {
+    var s = goodsBox(w, h, [120, 96]); ctx.save(); ctx.scale(s[0], s[1]);
+    var cu = mix(PAL.barn, PAL.ochre, 0.38), dark = mix(PAL.barn, PAL.ink, 0.2);
+    var body = [[10, 24], [110, 24], [104, 70], [86, 90], [34, 90], [16, 70]];
+    gfill(ctx, body, cu, seed + 1, { amp: 1.2 });
+    plane(ctx, body, [[0, 64], [120, 58], [120, 100], [0, 100]], dark, seed + 2);
+    gfill(ctx, [[4, 18], [116, 18], [114, 28], [6, 28]], PAL.ochre, seed + 3, { amp: 0.6, mottle: false }); // the rim
+    var fill = pose && pose.lid ? pose.lid : 0; // milk level 0..1, seen over the rim
+    if (fill > 0) gfill(ctx, ellipsePts(60, 20, 48, 4 + fill * 3, 18), PAL.paper, seed + 4, { amp: 0.5, mottle: false, brush: false });
+    ctx.restore();
+  }
+  var RIND = [PAL.ochre, mix(PAL.ochre, PAL.barn, 0.3), mix(PAL.ochre, PAL.barn, 0.6)];
+  function drawLaib(ctx, seed, pose, w, h, variant) {
+    var s = goodsBox(w, h, [64, 34]); ctx.save(); ctx.scale(s[0], s[1]);
+    var r = RIND[Math.max(0, Math.min(2, (variant || 1) - 1))];
+    var side = [[2, 10], [62, 10], [62, 28], [56, 33], [8, 33], [2, 28]];
+    gfill(ctx, side, r, seed + 1, { amp: 0.8 });
+    plane(ctx, side, [[0, 24], [64, 24], [64, 40], [0, 40]], mix(r, PAL.ink, 0.2), seed + 2);
+    gfill(ctx, ellipsePts(32, 10, 30, 7, 18), mix(r, PAL.paper, 0.25), seed + 3, { amp: 0.6, mottle: false });
+    ctx.restore();
+  }
+  function drawTafel(ctx, seed, pose, w, h) {
+    var s = goodsBox(w, h, [440, 430]); ctx.save(); ctx.scale(s[0], s[1]);
+    var slab = [[4, 6], [436, 2], [438, 426], [2, 428]];
+    gfill(ctx, slab, mix(PAL.stone, PAL.ink, 0.42), seed + 1, { amp: 1.6, blobs: 10 });
+    ctx.restore();
+  }
+
   var MANIFEST = {};
   function add(id, box, anchor, draw) { MANIFEST[id] = { id: id, box: box, anchor: anchor, src: null, img: null, draw: draw }; }
   add('cow', [160, 110], [0.5, 0.95], function (c, s, p) { drawCow(c, s, p, 160, 110, false); });
@@ -348,6 +389,11 @@
   // Anchor [.5,.15] per bible: the rotor mast. The game hangs the net from the hook at (.69,.9) of the box.
   add('heli', [360, 150], [0.5, 0.15], function (c, s, p) { drawHeli(c, s, p, 360, 150); });
   var HELI_HOOK = [248 / 360, 134 / 150];
+  add('kanne', [40, 58], [0.5, 1], function (c, s, p) { drawKanne(c, s, p, 40, 58); });
+  add('kessi', [120, 96], [0.5, 1], function (c, s, p) { drawKessi(c, s, p, 120, 96); });
+  // variant 1..3 = jung, halbhart, alt rind
+  add('laib', [64, 34], [0.5, 1], function (c, s, p, v) { drawLaib(c, s, p, 64, 34, v); });
+  add('tafel', [440, 430], [0, 0], function (c, s, p) { drawTafel(c, s, p, 440, 430); });
 
   // ------------------------------------------------------------ cache + drawSprite
   var RES = 2, cache = {}, cacheN = 0;

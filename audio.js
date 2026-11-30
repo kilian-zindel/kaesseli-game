@@ -10,7 +10,7 @@
   'use strict';
 
   var STORE_KEY = 'kaesseli.mute';
-  var MASTER = 0.8;
+  var MASTER = 0.89;
   var LOOK = 0.12;              // scheduler lookahead, s
   var TICK_MS = 25;
   var BPM = 92, BEAT = 60 / BPM;
@@ -22,7 +22,7 @@
   var bellVoices = [];
   var listening = false, stale = false, mediaEl = null;
   var S = { timer: null, herd: 4, herdNext: [], swellNext: 0, swellN: 0,
-            duskPlayed: false, endUntil: 0, heli: null };
+            duskPlayed: false, endUntil: 0, heli: null, bedNext: 0, bedN: 0 };
 
   try { muted = !!(root.localStorage && root.localStorage.getItem(STORE_KEY) === '1'); } catch (e) { /* private mode */ }
 
@@ -148,7 +148,9 @@
     N.comp = ctx.createDynamicsCompressor();
     N.comp.threshold.value = -6; N.comp.knee.value = 4; N.comp.ratio.value = 6;
     N.comp.attack.value = 0.003; N.comp.release.value = 0.25;
-    N.comp.connect(N.master);
+    N.lim = ctx.createDynamicsCompressor();   // brickwall-ish safety: peaks stay under -1 dBFS
+    N.lim.threshold.value = -4; N.lim.knee.value = 0; N.lim.ratio.value = 20; N.lim.attack.value = 0.001; N.lim.release.value = 0.1;
+    N.comp.connect(N.lim); N.lim.connect(N.master);
     N.mix = G(1, N.comp);
     N.music = G(1, N.mix);
     N.ambience = G(0, N.mix);
@@ -269,9 +271,9 @@
 
   // herd behaviour per mode: grazing strikes, Poisson-ish
   var HERD = {
-    title:   { gap: [9, 16], lp: 1600, vel: 0.35 },
-    morning: { gap: [3, 6], lp: 3800, vel: 0.6 },
-    day:     { gap: [5, 9], lp: 2400, vel: 0.5 },
+    title:   { gap: [5, 9], lp: 2400, vel: 0.9 },
+    morning: { gap: [2, 4], lp: 3800, vel: 1.1 },
+    day:     { gap: [2.5, 4.5], lp: 3400, vel: 1.3 },
     dusk:    { gap: [6, 11], lp: 2800, vel: 0.5 },
     heli:    { gap: [3, 6], lp: 3800, vel: 0.6 },
     end:     { gap: [2.2, 3.4], lp: 2600, vel: 0.4 }
@@ -362,6 +364,7 @@
   function thirdBelow(m) { return AMAJ[(m - 3) % 12] ? m - 3 : m - 4; }
 
   var LV = { clar: 0.15, org: 0.065, orgMel: 0.045, bass: 0.26, treichel: 0.38 };
+  var BED = ['A1', 'A2', 'B1', 'B2'];
 
   function ev(t, fn, tag) { Q.push({ t: t, fn: fn, tag: tag || 'music' }); }
   function sortQ() { Q.sort(function (a, b) { return a.t - b.t; }); }
@@ -371,7 +374,9 @@
     o = o || {};
     var bars = [], k, i;
     for (k = 0; k < (o.intro || 0); k++) bars.push({ ch: 'A', mel: null, sec: '' });
-    secs.forEach(function (s) { TUNE[s].bars.forEach(function (mel, j) { bars.push({ ch: TUNE[s].ch[j], mel: mel, sec: s }); }); });
+    secs.forEach(function (s) { TUNE[s].bars.forEach(function (mel, j) {
+      if (o.from != null && (j < o.from || j >= o.from + o.count)) return;
+      bars.push({ ch: TUNE[s].ch[j], mel: mel, sec: s }); }); });
     var nb = bars.length * 3, bt = [t0];
     for (k = 0; k < nb + 3; k++) {
       var len = BEAT;
@@ -408,6 +413,13 @@
     });
     sortQ();
     return at(nb) + 1.5;
+  }
+
+  // the day bed: two bars of Gion's Ländler, clarinet over a soft afterbeat, now and then
+  function bedPhrase(t) {
+    var sec = BED[S.bedN++ % BED.length], from = (S.bedN % 2) ? 0 : 2;
+    var end = playTune(t, [sec], { from: from, count: 2, soft: 1.5, harm: false });
+    return end;
   }
 
   function orgSwell(t, chord, vel) {
@@ -604,13 +616,56 @@
       var h = nz(t, d, { f: 1500, q: 0.6 }); ahr(h.g.gain, t, v * 0.15, 0.02, d - 0.08, 0.05);
     },
     cowTap: function (t, v, idx) { bellNow(idx | 0, true); },
-    chalk: function (t, v) { chalk(t, v); }
+    chalk: function (t, v) {   // one chalk tick, sometimes two
+      var n2 = Math.random() < 0.4 ? 2 : 1;
+      for (var s = 0; s < n2; s++) {
+        var t0 = t + s * rnd(0.07, 0.1), d = rnd(0.05, 0.08), n = nz(t0, d, { f: jit(2800, 0.1), q: 1.2 });
+        grains(n.g.gain, t0, d, 9, v, 0.003);
+        tone(t0, { f: jit(900), dur: 0.03, g: v * 0.25, att: 0.002 });
+      }
+    },
+    can: function (t, v) {   // tin can set down on wood: knock, then a short tin ring
+      knock(t, v * 0.9, 330, 3, 0.07);
+      var f = jit(1180, 0.04);
+      tone(t + 0.004, { f: f, dur: 0.22, g: v * 0.3 });
+      tone(t + 0.004, { f: f * 1.62, dur: 0.12, g: v * 0.15 });
+      tone(t + 0.004, { f: f * 2.7, dur: 0.06, g: v * 0.07 });
+      click(t, v * 0.35, 3600);
+    },
+    pour: function (t, v) {   // milk into copper: a glugging stream that rises in pitch as the kettle fills
+      var d = jit(0.9, 0.1), n = nz(t, d, { f: jit(900), fEnd: jit(1700), q: 1.4 });
+      ahr(n.g.gain, t, v * 0.55, 0.08, d - 0.3, 0.25);
+      var g = G(0, N.sfxIn), o = ctx.createOscillator(), lf = ctx.createOscillator(), lg = G(40);
+      o.type = 'sine'; o.frequency.setValueAtTime(jit(300), t); o.frequency.exponentialRampToValueAtTime(jit(520), t + d);
+      lf.frequency.value = jit(11, 0.15); lf.connect(lg); lg.connect(o.frequency); o.connect(g);
+      ahr(g.gain, t, v * 0.22, 0.1, d - 0.35, 0.25);
+      o.start(t); o.stop(t + d + 0.05); lf.start(t); lf.stop(t + d + 0.05);
+      tone(t + d * 0.55, { f: jit(1500), fEnd: 1100, dur: 0.05, g: v * 0.12, att: 0.002 });   // copper ting
+    },
+    press: function (t, v) {   // wooden screw press: a slow creak, then a settling knock
+      var d = jit(1.0, 0.1), o = ctx.createOscillator(); o.type = 'sawtooth';
+      var curve = new Float32Array(24);
+      for (var i = 0; i < 24; i++) { var k = i / 23; curve[i] = (9 + 16 * Math.sin(k * Math.PI * 0.8)) * rnd(0.85, 1.15); }
+      o.frequency.setValueCurveAtTime(curve, t, d);
+      var g = G(0, N.sfxIn), b1 = F('bandpass', jit(380), 8, g), b2 = F('bandpass', jit(820), 7, g);
+      o.connect(b1); o.connect(b2);
+      ahr(g.gain, t, v * 1.6, 0.15, d - 0.4, 0.3);
+      o.start(t); o.stop(t + d + 0.05);
+      knock(t + d * 0.9, v * 0.6, 240, 3, 0.1);
+    },
+    wheel: function (t, v) {   // heavy wheel set on a board: deep thud, board answers, small roll
+      tone(t, { f: jit(88), fEnd: 52, dur: 0.22, g: v * 1.0, att: 0.004 });
+      var b = nz(t, 0.18, { type: 'lowpass', f: jit(420), q: 0.8 }); perc(b.g.gain, t, v * 0.8, 0.003, 0.14);
+      knock(t + 0.015, v * 0.5, 520, 4, 0.08);
+      var r = nz(t + 0.1, 0.25, { f: jit(260), q: 1.5 }); ahr(r.g.gain, t + 0.1, v * 0.2, 0.05, 0.08, 0.12);
+      tone(t + jit(0.3, 0.1), { f: jit(70), fEnd: 55, dur: 0.1, g: v * 0.35, att: 0.004 });
+    }
   };
   // per-SFX level trims (measured: peaks land in -6..-12 dBFS)
   var LEVEL = { pick: 3.34, drop: 0.43, clink: 0.6, tag: 1.55, latch: 1.41, doorShut: 0.5, doorOpen: 0.5, horn: 1,
                 gravel: 0.71, stick: 1.16, bikebell: 0.45, tyre: 1.94, cardoor: 0.42, scuff: 1.48, clinkMuffled: 2.17,
                 tip: 1.8, note: 2.21, pin: 0.6, nail: 0.5, build: 1.25, spoil: 0.5, overflow: 0.5, tidy: 0.88,
-                skip: 0.67, refuse: 0.68, slip: 1.3, cowTap: 1, chalk: 1.3 };
+                skip: 0.67, refuse: 0.68, slip: 1.3, cowTap: 1, chalk: 1.3, can: 2.4, pour: 1.0, press: 0.8, wheel: 1.6 };
 
   function horn(t, v) {   // Postauto: C#5 E5 A5, far, the Lenzerhorn answers
     v = v == null ? 1 : v;
@@ -656,9 +711,9 @@
   /* ------------------------------------------------------------------ */
   var MODES = {
     silent:  { music: 1,    ambience: 0,    bells: 1,    door: 18000 },
-    title:   { music: 1,    ambience: 0.65, bells: 0.55, door: 18000 },
-    morning: { music: 0,    ambience: 2,    bells: 1,    door: 18000 },
-    day:     { music: 0,    ambience: 1.6,  bells: 0.4,  door: 1200 },
+    title:   { music: 1.4,  ambience: 0.8,  bells: 0.9,  door: 18000 },
+    morning: { music: 1.2,  ambience: 1.6,  bells: 1.3,  door: 18000 },
+    day:     { music: 1.3,  ambience: 1.5,  bells: 1.3,  door: 6000 },
     dusk:    { music: 1,    ambience: 0.5,  bells: 0.7,  door: 18000 },
     heli:    { music: 0.25, ambience: 1.2,  bells: 0.9,  door: 18000 },
     end:     { music: 1,    ambience: 0.4,  bells: 0.6,  door: 18000 }
@@ -673,7 +728,8 @@
     N.door.frequency.setTargetAtTime(M.door, t, 0.25);
     reseedHerd(t);
     if (M.music === 0 || (prev === 'end' && m !== 'end')) Q = Q.filter(function (e) { return e.tag !== 'music'; });
-    if (m === 'title') { S.swellNext = t + 2.5; S.swellN = 0; }
+    if (m === 'title') { S.swellNext = t + 0.6; S.swellN = 0; }
+    if ((m === 'morning' || m === 'day') && !(S.bedNext > t)) S.bedNext = t + 2.5;
     if (m === 'morning') churchBell(t + 0.8);
     if (m === 'dusk') { S.duskPlayed = false; orgSwell(t + 0.6, 'A', 1); }
     if (m === 'end') {
@@ -700,10 +756,14 @@
           }
         }
       }
+      if ((mode === 'morning' || mode === 'day') && S.bedNext < t + LOOK) {
+        var be = bedPhrase(Math.max(S.bedNext, t + 0.05));
+        S.bedNext = be + rnd(4, 8);
+      }
       if (mode === 'title' && S.swellNext < t + LOOK) {
         var chords = ['A', 'A', 'D', 'A', 'E7'];
         orgSwell(Math.max(S.swellNext, t + 0.005), chords[S.swellN++ % chords.length], 1);
-        S.swellNext += rnd(20, 26);
+        S.swellNext += rnd(14, 18);
       }
       while (Q.length && Q[0].t < t + LOOK) {
         var e = Q.shift();
@@ -893,7 +953,7 @@
       if (name === 'cowTap') { bellNow(Math.max(0, arg | 0), true); return; }
       SFX[name](now(), LEVEL[name] * jit(1, 0.05), arg);
     }),
-    SFX_NAMES: Object.keys(SFX).filter(function (k) { return k !== 'chalk'; }),
+    SFX_NAMES: Object.keys(SFX),
     MODES: Object.keys(MODES).filter(function (k) { return k !== 'silent'; })
   };
 
