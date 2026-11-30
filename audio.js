@@ -62,13 +62,13 @@
     if (typeof type === 'string') o.type = type; else o.setPeriodicWave(type);
     o.frequency.setValueAtTime(f, t);
     if (dest) o.connect(dest);
-    o.start(t); o.stop(stop);
+    o.start(t); if (stop != null) o.stop(stop);
     return o;
   }
   function Nz(kind, t, stop, dest) {
     var s = ctx.createBufferSource(); s.buffer = N.buf[kind]; s.loop = true;
     if (dest) s.connect(dest);
-    s.start(t, Math.random() * (s.buffer.duration - 0.3)); s.stop(stop);
+    s.start(t, Math.random() * (s.buffer.duration - 0.3)); if (stop != null) s.stop(stop);
     return s;
   }
   // percussive: exponential up in att, down over dec (never starts or ends at non-zero)
@@ -176,12 +176,12 @@
     // wind: bandpassed pink drifting 250..700 Hz, gusts on incommensurate LFOs, plus a brown floor
     var W = 0.015;
     var wbp = F('bandpass', 470, 0.8), wg = G(0.5 * W, N.ambience);
-    wbp.connect(wg); Nz('pink', t, t + 1e7, wbp);
+    wbp.connect(wg); Nz('pink', t, null, wbp);
     function lfo(hz, depth, param) { var o = ctx.createOscillator(); o.frequency.value = hz; var g = G(depth); o.connect(g); g.connect(param); o.start(t); return o; }
     lfo(1 / 11, 130, wbp.frequency); lfo(1 / 17, 100, wbp.frequency);
     lfo(1 / 13, 0.26 * W, wg.gain); lfo(1 / 7.3, 0.12 * W, wg.gain);
     var wlp = F('lowpass', 320, 0.5), wg2 = G(0.45 * W, N.ambience);
-    wlp.connect(wg2); Nz('brown', t, t + 1e7, wlp);
+    wlp.connect(wg2); Nz('brown', t, null, wlp);
     lfo(1 / 19, 0.18 * W, wg2.gain);
 
     // clarinet: odd harmonics strong, evens weak
