@@ -22,7 +22,7 @@
   var bellVoices = [];
   var listening = false, stale = false, mediaEl = null;
   var S = { timer: null, herd: 4, herdNext: [], swellNext: 0, swellN: 0,
-            duskPlayed: false, endUntil: 0, heli: null, bedNext: 0, bedN: 0 };
+            duskPlayed: false, endUntil: 0, heli: null, bedNext: 0, bedN: 0, lastBell: -99 };
 
   try { muted = !!(root.localStorage && root.localStorage.getItem(STORE_KEY) === '1'); } catch (e) { /* private mode */ }
 
@@ -271,16 +271,16 @@
 
   // herd behaviour per mode: grazing strikes, Poisson-ish
   var HERD = {
-    title:   { gap: [5, 9], lp: 2400, vel: 0.9 },
-    morning: { gap: [2, 4], lp: 3800, vel: 1.1 },
-    day:     { gap: [2.5, 4.5], lp: 3400, vel: 1.3 },
+    title:   { gap: [30, 50], lp: 2400, vel: 0.8 },
+    morning: { gap: [25, 45], lp: 3800, vel: 0.9 },
+    day:     { gap: [28, 48], lp: 3000, vel: 0.9 },
     dusk:    { gap: [6, 11], lp: 2800, vel: 0.5 },
     heli:    { gap: [3, 6], lp: 3800, vel: 0.6 },
     end:     { gap: [2.2, 3.4], lp: 2600, vel: 0.4 }
   };
   function reseedHerd(t) {
     var h = HERD[mode]; S.herdNext = [];
-    for (var i = 0; i < 8; i++) S.herdNext.push(h ? t + rnd(0.4, h.gap[1]) : Infinity);
+    for (var i = 0; i < 8; i++) S.herdNext.push(h ? t + rnd(3 + i * 4, h.gap[1]) : Infinity);
   }
   function churchBell(t) {
     for (var k = 0; k < 4; k++) {
@@ -415,11 +415,30 @@
     return at(nb) + 1.5;
   }
 
-  // the day bed: two bars of Gion's Ländler, clarinet over a soft afterbeat, now and then
+  // the day bed: "Alpabzug leise", a slow 3/4 at 70 bpm in D. Sustained Örgeli chords, a plucked root,
+  // one reed singing the tune, and a long silence after. Two four-bar phrases, alternating.
+  var BCH = { D: [62, 66, 69], G: [59, 62, 67], A: [57, 61, 64], Bm: [59, 62, 66], Em: [59, 64, 67] };
+  var BBASS = { D: [38, 45], G: [43, 50], A: [45, 52], Bm: [47, 54], Em: [40, 47] };
+  var BEDS = [
+    { ch: ['D', 'G', 'A', 'D'], mel: [[[74, 2], [78, 1]], [[79, 2], [78, 1]], [[76, 2], [73, 1]], [[74, 3]]] },
+    { ch: ['Bm', 'G', 'A', 'D'], mel: [[[78, 2], [74, 1]], [[71, 1], [74, 1], [79, 1]], [[81, 2], [76, 1]], [[78, 1], [74, 2]]] }
+  ];
   function bedPhrase(t) {
-    var sec = BED[S.bedN++ % BED.length], from = (S.bedN % 2) ? 0 : 2;
-    var end = playTune(t, [sec], { from: from, count: 2, soft: 1.5, harm: false });
-    return end;
+    var P = BEDS[S.bedN++ % BEDS.length], bt = 60 / 70, lv = 1.7;
+    P.ch.forEach(function (c, b) {
+      var tb = t + b * 3 * bt, last = b === 3;
+      ev(tb + hum(), function (tt) { orgel(BCH[c], tt, (last ? 2.6 : 2.0) * bt, 0.1 * lv, 0.3, last ? 1.6 : 0.7); });
+      ev(tb + hum(), function (tt) { bassPluck(BBASS[c][0], tt, 1.4 * bt, 0.28 * lv); });
+      if (!last) ev(tb + 2 * bt + hum(), function (tt) { bassPluck(BBASS[c][1], tt, 1.0 * bt, 0.16 * lv); });
+      var p = 0;
+      P.mel[b].forEach(function (n) {
+        var st = tb + p * bt, d = n[1] * bt * 0.9, m = n[0];
+        ev(st + 0.02 + hum(), function (tt) { orgel([m], tt, Math.max(0.1, d - 0.3), 0.085 * lv, 0.08, 0.4); });
+        p += n[1];
+      });
+    });
+    sortQ();
+    return t + 12 * bt + 1.5;
   }
 
   function orgSwell(t, chord, vel) {
@@ -615,7 +634,8 @@
       grains(n.g.gain, t, d, 0, v, 0.004, ts);
       var h = nz(t, d, { f: 1500, q: 0.6 }); ahr(h.g.gain, t, v * 0.15, 0.02, d - 0.08, 0.05);
     },
-    cowTap: function (t, v, idx) { bellNow(idx | 0, true); },
+
+    cowTap: function () { /* handled in API.sfx: moo + bell */ },
     chalk: function (t, v) {   // one chalk tick, sometimes two
       var n2 = Math.random() < 0.4 ? 2 : 1;
       for (var s = 0; s < n2; s++) {
@@ -682,10 +702,30 @@
     });
   }
 
-  function bellNow(i, loud) {
+  // a moo: sawtooth glottis through two gliding formants ("m" nasal, "oo", then closing). Per-cow pitch.
+  function moo(t, i) {
+    var r = mulberry(hash('kaesseli.moo.' + i)), f0 = 78 + r() * 45, d = 0.9 + r() * 0.5;
+    if (i === 4) { f0 *= 0.85; d += 0.15; }   // Wanda, the deepest
+    f0 = jit(f0, 0.02); d = jit(d, 0.04);
+    var out = G(0, N.sfxIn), nas = F('lowpass', 2200, 0.5, out);
+    var f1 = F('bandpass', 300, 5, nas), f2 = F('bandpass', 750, 5, nas), f3 = G(0.3, nas), th = F('lowpass', 500, 0.7, f3);
+    var o = ctx.createOscillator(); o.type = 'sawtooth';
+    o.frequency.setValueAtTime(f0 * 0.9, t);
+    o.frequency.linearRampToValueAtTime(f0 * 1.12, t + d * 0.25);
+    o.frequency.linearRampToValueAtTime(f0, t + d * 0.6);
+    o.frequency.exponentialRampToValueAtTime(f0 * 0.78, t + d);
+    var vib = ctx.createOscillator(), vg = G(f0 * 0.025); vib.frequency.value = jit(5.5, 0.1); vib.connect(vg); vg.connect(o.frequency);
+    var pre = G(0.55); o.connect(pre); pre.connect(f1); pre.connect(th); var g2 = G(1.8, nas); f2.disconnect(); f2.connect(g2); pre.connect(f2);
+    f1.frequency.setValueAtTime(260, t); f1.frequency.linearRampToValueAtTime(520, t + d * 0.3); f1.frequency.linearRampToValueAtTime(340, t + d);
+    f2.frequency.setValueAtTime(620, t); f2.frequency.linearRampToValueAtTime(940, t + d * 0.3); f2.frequency.linearRampToValueAtTime(700, t + d);
+    nas.frequency.setValueAtTime(700, t); nas.frequency.linearRampToValueAtTime(2200, t + d * 0.3); nas.frequency.linearRampToValueAtTime(900, t + d);
+    ahr(out.gain, t, 1.7, 0.18, d * 0.55, d * 0.3);
+    o.start(t); o.stop(t + d + 0.15); vib.start(t); vib.stop(t + d + 0.15);
+  }
+  function bellNow(i, loud, single) {
     var t = now();
     if (i === 4 && S.herd < 5) S.herd = 5;
-    cowStrike(i, t, loud ? 0.95 : 0.7, loud ? 6000 : 3800, loud ? 2 : 1, loud ? N.sfx : null);
+    cowStrike(i, t + (single ? 0.12 : 0), loud ? 0.95 : 0.7, loud ? 6000 : 3800, loud && !single ? 2 : 1, loud ? N.sfx : null);
   }
 
   function coinNow(step, kind) {
@@ -711,9 +751,9 @@
   /* ------------------------------------------------------------------ */
   var MODES = {
     silent:  { music: 1,    ambience: 0,    bells: 1,    door: 18000 },
-    title:   { music: 1.4,  ambience: 0.8,  bells: 0.9,  door: 18000 },
-    morning: { music: 1.2,  ambience: 1.6,  bells: 1.3,  door: 18000 },
-    day:     { music: 1.3,  ambience: 1.5,  bells: 1.3,  door: 6000 },
+    title:   { music: 1.4,  ambience: 3.2,  bells: 0.9,  door: 18000 },
+    morning: { music: 1.2,  ambience: 4.0,  bells: 1.3,  door: 18000 },
+    day:     { music: 1.3,  ambience: 3.6,  bells: 1.3,  door: 6000 },
     dusk:    { music: 1,    ambience: 0.5,  bells: 0.7,  door: 18000 },
     heli:    { music: 0.25, ambience: 1.2,  bells: 0.9,  door: 18000 },
     end:     { music: 1,    ambience: 0.4,  bells: 0.6,  door: 18000 }
@@ -750,15 +790,17 @@
         for (i = 0; i < S.herd; i++) {
           if (S.herdNext[i] < t - 0.25) S.herdNext[i] = t + rnd(0.2, 2);
           if (S.herdNext[i] < t + LOOK) {
-            var r = Math.random(), bounces = r < 0.5 ? 1 : (r < 0.85 ? 2 : 3);
+            if (S.herdNext[i] < S.lastBell + 6) { S.herdNext[i] = S.lastBell + 6 + rnd(0, 3); continue; }   // the herd: never more than one ring per 6 s
+            var r = Math.random(), bounces = r < 0.65 ? 1 : 2;
             cowStrike(i, Math.max(S.herdNext[i], t + 0.005), h.vel * rnd(0.7, 1.1), h.lp, bounces);
-            S.herdNext[i] += rnd(h.gap[0], h.gap[1]);
+            S.lastBell = Math.max(S.herdNext[i], t);
+            S.herdNext[i] = S.lastBell + rnd(h.gap[0], h.gap[1]);
           }
         }
       }
       if ((mode === 'morning' || mode === 'day') && S.bedNext < t + LOOK) {
         var be = bedPhrase(Math.max(S.bedNext, t + 0.05));
-        S.bedNext = be + rnd(4, 8);
+        S.bedNext = be + rnd(18, 26);
       }
       if (mode === 'title' && S.swellNext < t + LOOK) {
         var chords = ['A', 'A', 'D', 'A', 'E7'];
@@ -950,7 +992,7 @@
     }),
     sfx: guard(function (name, arg) {
       if (!Object.prototype.hasOwnProperty.call(SFX, name)) return;
-      if (name === 'cowTap') { bellNow(Math.max(0, arg | 0), true); return; }
+      if (name === 'cowTap') { var ci = Math.max(0, arg | 0); moo(now(), ci); bellNow(ci, true, true); return; }
       SFX[name](now(), LEVEL[name] * jit(1, 0.05), arg);
     }),
     SFX_NAMES: Object.keys(SFX),

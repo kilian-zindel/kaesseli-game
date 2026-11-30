@@ -1,0 +1,289 @@
+/* Kässeli client: js/layers.js
+ * Owns: pre-rendered landscape layers (far, Lenzerhorn, ridge, hill+barn, gravel+hut), build sprites, door, Kässeli box, coins, note cards, rain, title.
+ * Exports (shared classic-script scope): ensureLayers blitLayer cached drawBuild dashedCow drawDoor drawBox drawCoins noteCard drawRain drawTitle
+ * Consumes events: none (pure drawing)
+ */
+'use strict';
+// ---------------------------------------------------------------- static layers (pre-rendered, grain baked)
+let layers = {}, grainCv = null, bcache = {};
+function grainPat(g) { if (!grainCv) grainCv = A.grainTile(); if (g.__grain) return g.__grain; return (g.__grain = g.createPattern(grainCv, 'repeat')); }
+// first painted row of a layer (logical px), found once on a small copy, so blits skip the empty sky
+function layerTop(c, h0) {
+  const w = 64, h = Math.max(1, Math.ceil(c.height / 8)), t = document.createElement('canvas'); t.width = w; t.height = h;
+  const g = t.getContext('2d'); g.drawImage(c, 0, 0, w, h); const d = g.getImageData(0, 0, w, h).data;
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (d[(y * w + x) * 4 + 3]) return Math.max(0, Math.floor((y - 2) * 8 / RES * RES) / RES);
+  return c.height / RES;
+}
+function mkLayer(key, h0, h1, draw) {
+  const k = key + (portrait ? 'P' : 'L') + RES;
+  if (layers[k]) return layers[k];
+  const c = document.createElement('canvas'); c.width = Math.ceil(LW * RES); c.height = Math.ceil((h1 - h0) * RES);
+  const g = c.getContext('2d'); g.scale(RES, RES); g.translate(0, -h0);
+  const save = ctxSwap(g); try { draw(g); } finally { ctxSwap(save); }
+  // grain multiply, kept inside the painted shapes
+  const m = document.createElement('canvas'); m.width = c.width; m.height = c.height; m.getContext('2d').drawImage(c, 0, 0);
+  g.setTransform(1, 0, 0, 1, 0, 0); g.globalCompositeOperation = 'multiply'; g.globalAlpha = .07; g.fillStyle = grainPat(g); g.fillRect(0, 0, c.width, c.height);
+  g.globalCompositeOperation = 'destination-in'; g.globalAlpha = 1; g.drawImage(m, 0, 0);
+  const top = Math.floor(layerTop(c, h0) * RES) / RES;
+  return (layers[k] = { cv: c, h0, h1, top, sy: Math.round(top * RES) });
+}
+let ctxStack = null;
+function ctxSwap(g) { const old = curCtx; curCtx = g; return old; }
+let curCtx = null; // drawing helpers below use `X()` to target the current context
+function X() { return curCtx || ctx; }
+function blitLayer(Lr, dy) { blitLayerTo(ctx, Lr, dy); }
+function blitLayerTo(g, Lr, dy) {
+  const sy = Lr.sy || 0; if (sy >= Lr.cv.height) return;
+  if (Lr.h0 + Lr.top + dy > LH + offY / scale) return; // entirely below the screen
+  g.drawImage(Lr.cv, 0, sy, Lr.cv.width, Lr.cv.height - sy, 0, Lr.h0 + Lr.top + dy, LW, (Lr.h1 - Lr.h0) - Lr.top);
+}
+// small cached drawings (builds, hut parts) at current resolution
+function cached(key, w, h, draw) {
+  const k = key + '|' + RES; let c = bcache[k];
+  if (!c) { c = document.createElement('canvas'); c.width = Math.ceil((w + 16) * RES); c.height = Math.ceil((h + 16) * RES); const g = c.getContext('2d'); g.scale(RES, RES); g.translate(8, 8); const s = ctxSwap(g); try { draw(g); } finally { ctxSwap(s); } bcache[k] = c; }
+  return c;
+}
+function blitCached(key, x, y, w, h, draw, alpha) { const c = cached(key, w, h, draw); ctx.save(); if (alpha != null) ctx.globalAlpha *= alpha; ctx.drawImage(c, x - 8, y - 8, w + 16, h + 16); ctx.restore(); }
+
+// ---- the view
+function drawFar(g) {
+  const L = lay(), y = L.farY, c1 = mix(PAL.stone, PAL.paper, .62), c2 = mix(PAL.stone, PAL.paper, .5);
+  if (!portrait) {
+    gfill(g, [[-20, y + 40], [60, y - 10], [120, y - 40], [170, y - 30], [230, y - 64], [300, y - 30], [360, y + 10], [400, y + 60], [-20, y + 300]], c1, 11, { amp: 2.2 });
+    gfill(g, [[760, y + 60], [820, y - 4], [900, y - 40], [960, y - 52], [1010, y - 30], [1090, y - 70], [1150, y - 40], [1240, y - 46], [1330, y - 10], [1420, y - 30], [1520, y - 4], [1620, y + 10], [1620, y + 300], [760, y + 300]], c1, 12, { amp: 2.2 });
+    gfill(g, [[900, y + 70], [1000, y + 20], [1080, y + 26], [1180, y - 4], [1300, y + 30], [1450, y + 30], [1620, y + 50], [1620, y + 300], [900, y + 300]], c2, 13, { amp: 2 });
+  } else {
+    gfill(g, [[-20, y + 30], [60, y - 30], [130, y - 50], [200, y - 20], [280, y + 10], [330, y + 60], [-20, y + 80]], c1, 11, { amp: 2 });
+    gfill(g, [[680, y + 50], [740, y - 20], [800, y - 30], [860, y - 60], [920, y - 30], [920, y + 90], [680, y + 90]], c1, 12, { amp: 2 });
+  }
+}
+// Lenzerhorn: hand-authored pyramid, three ridges, crumbly teeth on the NE (right) ridge
+const HORN = [[-1, 1], [-.86, .9], [-.7, .78], [-.58, .66], [-.47, .56], [-.37, .44], [-.28, .35], [-.19, .24], [-.11, .13], [-.05, .05], [0, 0],
+  [.03, .025], [.07, .09], [.1, .08], [.135, .15], [.18, .2], [.22, .19], [.26, .27], [.34, .38], [.44, .47], [.56, .58], [.7, .7], [.84, .8], [1, .92], [1.1, 1.8], [-1.1, 1.8]];
+function drawHorn(g) {
+  const L = lay(), h = L.horn, P = HORN.map(p => [h.x + p[0] * h.w, h.y + p[1] * h.h]);
+  const rock = mix(PAL.stone, PAL.paper, .18), face = mix(PAL.stone, PAL.ink, .14);
+  gfill(g, P, rock, 21, { amp: 1.6, blobs: 10 });
+  // the one shadow plane: the east face, from the summit down the south rib
+  A.plane(g, P, [[h.x, h.y], [h.x + h.w * .03, h.y + h.h * .025], [h.x + h.w * 1.2, h.y + h.h * 1.0], [h.x + h.w * .2, h.y + h.h * 1.3], [h.x + h.w * .1, h.y + h.h * .5]], face, 22);
+  // late snow in the gullies, paper colour, lumpy lower edges
+  g.save(); A.pathOf(g, A.lumpyPts(P, 21, 1.6, true), true); g.clip();
+  const snow = [[-.04, .06, .05, .1], [-.2, .3, .05, .16], [.14, .22, .04, .14], [-.38, .52, .06, .12], [.3, .42, .05, .1], [-.1, .2, .03, .1]];
+  snow.forEach((s, i) => { const x = h.x + s[0] * h.w, y = h.y + s[1] * h.h; gfill(g, [[x - s[2] * h.w, y], [x + s[2] * h.w * .6, y - 6], [x + s[2] * h.w * .3, y + s[3] * h.h], [x - s[2] * h.w * .4, y + s[3] * h.h * .8]], PAL.paper, 30 + i, { amp: 1.4, mottle: false }); });
+  g.restore();
+  // summit cross, two ink strokes
+  A.stroke(g, [[h.x, h.y - 2], [h.x, h.y - 16]], PAL.ink, 1.6, 41); A.stroke(g, [[h.x - 5, h.y - 11], [h.x + 5, h.y - 11]], PAL.ink, 1.4, 42);
+}
+function drawMid(g) {
+  const L = lay(), y = L.midY, c = mix(PAL.sage, PAL.paper, .45), c2 = mix(PAL.sage, PAL.paper, .25);
+  const pts = [[-20, y - 14]]; for (let x = 0; x <= LW + 40; x += 80) pts.push([x, y - 18 + Math.sin(x / 170) * 10 + (hsh(x, 3, 3) - .5) * 8]);
+  pts.push([LW + 40, y + 600], [-20, y + 600]);
+  gfill(g, pts, c, 51, { amp: 2 });
+  // forest band, darker, along the ridge
+  const fp = [[-20, y + 6]]; for (let x = 0; x <= LW + 40; x += 60) fp.push([x, y + 2 + Math.sin(x / 120 + 1) * 6]);
+  fp.push([LW + 40, y + 600], [-20, y + 600]); gfill(g, fp, c2, 52, { amp: 2.6 });
+  // Il Lai: a sliver of lake, stone tint
+  const [a, b, ly] = L.lai; gfill(g, [[a, ly + 4], [lerp(a, b, .3), ly - 2], [b, ly], [b - 20, ly + 8], [a + 30, ly + 10]], mix(PAL.stone, PAL.paper, .45), 53, { amp: 1 });
+}
+function drawHill(g) {
+  const L = lay(), y = L.hillTop;
+  const pts = portrait
+    ? [[-20, y + 10], [90, y - 4], [200, y - 8], [330, y + 6], [520, y + 34], [700, y + 62], [920, y + 90], [920, 1700], [-20, 1700]]
+    : [[-20, y + 14], [120, y - 2], [260, y - 6], [420, y + 14], [600, y + 50], [800, y + 96], [1000, y + 140], [1300, y + 170], [1620, y + 190], [1620, 1300], [-20, 1300]];
+  gfill(g, pts, PAL.sage, 61, { amp: 2.6, blobs: 14 });
+  // grass tufts: tiny darker strokes, seeded
+  for (let i = 0; i < (portrait ? 40 : 70); i++) {
+    const x = hsh(i, 1, 61) * LW, yy = y + 40 + hsh(i, 2, 61) * (portrait ? 200 : 320);
+    g.save(); g.globalAlpha = .35; A.stroke(g, [[x, yy], [x + 2, yy - 6]], PAL.shade, 1.4, 600 + i); A.stroke(g, [[x + 4, yy], [x + 5, yy - 5]], PAL.shade, 1.2, 700 + i); g.restore();
+  }
+  drawBarn(g, L.barn.x, L.barn.y, L.barn.s);
+}
+function drawBarn(g, x, y, s) {
+  g.save(); g.translate(x, y); g.scale(s, s);
+  A.shadow(g, 10, 2, 150, 12, 71);
+  const tim = PAL.barn, base = mix(PAL.stone, PAL.paper, .3), roof = mix(PAL.stone, PAL.ink, .2);
+  // stone base
+  gfill(g, rectPts(-120, -40, 240, 42), base, 72, { amp: 1.4 });
+  // timber body with gable front
+  const body = [[-116, -40], [-116, -132], [0, -196], [116, -132], [116, -40]];
+  gfill(g, body, tim, 73, { amp: 1.4 });
+  // side wall (one shadow plane): the right part of the barn, seen slightly
+  gfill(g, [[116, -40], [116, -132], [176, -120], [176, -40]], mix(PAL.barn, PAL.ink, .3), 74, { amp: 1.2 });
+  // roof edges
+  gfill(g, [[-130, -126], [0, -206], [8, -194], [-122, -118]], roof, 75, { amp: 1 });
+  gfill(g, [[0, -206], [130, -126], [186, -116], [60, -198]], roof, 76, { amp: 1 });
+  // planks: faint vertical lines
+  g.save(); g.globalAlpha = .22; for (let i = -100; i <= 100; i += 18) A.stroke(g, [[i, -44], [i, -130 + Math.abs(i) * .0]], mix(PAL.barn, PAL.paper, .3), 1, 80 + i); g.restore();
+  // big doors
+  gfill(g, rectPts(-46, -112, 92, 72), mix(PAL.barn, PAL.ink, .35), 77, { amp: 1 });
+  g.save(); g.globalAlpha = .4; A.stroke(g, [[0, -110], [0, -42]], mix(PAL.barn, PAL.paper, .3), 1.2, 78); A.stroke(g, [[-44, -110], [44, -44]], mix(PAL.barn, PAL.paper, .25), 1.2, 79); g.restore();
+  // the flag, square, over the doors: the only flag in the game
+  gfill(g, rectPts(-17, -152, 34, 34), PAL.red, 90, { amp: .7, mottle: false });
+  g.fillStyle = PAL.paper; g.fillRect(-3.4, -147, 6.8, 24); g.fillRect(-12, -138.4, 24, 6.8);
+  // small hay window
+  gfill(g, rectPts(-10, -182, 20, 16), mix(PAL.barn, PAL.ink, .4), 91, { amp: .6, mottle: false });
+  g.restore();
+}
+function drawGround(g) {
+  const L = lay(), y = L.roadY, gravel = mix(PAL.stone, PAL.paper, .6);
+  const pts = portrait
+    ? [[-20, y - 6], [300, y - 14], [600, y - 4], [920, y - 18], [920, 1700], [-20, 1700]]
+    : [[-20, y + 40], [200, y + 30], [420, y + 6], [640, y - 6], [900, y - 4], [1200, y + 10], [1620, y + 4], [1620, 1000], [-20, 1000]];
+  gfill(g, pts, gravel, 101, { amp: 2, blobs: 12 });
+  for (let i = 0; i < 160; i++) { const x = hsh(i, 1, 101) * LW, yy = y + 10 + hsh(i, 2, 101) * (portrait ? 1040 : 190); A.dot(g, x, yy, .9 + hsh(i, 3, 101) * 1.4, mix(PAL.stone, PAL.paper, .48)); }
+  drawHutStatic(g);
+}
+function drawHutStatic(g) {
+  const L = lay(), h = L.hut, o = h, tim = PAL.barn, inner = mix(PAL.barn, PAL.paper, .26), plank = mix(PAL.barn, PAL.ink, .12);
+  A.shadow(g, o.x + o.w / 2 + 20, o.floorY + 8, o.w * .55, 18, 111);
+  // body
+  gfill(g, rectPts(o.wallX, o.fasciaY, (o.openX + o.openW + 22) - o.wallX, o.floorY - o.fasciaY + 6), tim, 112, { amp: 1.2 });
+  // interior back wall
+  gfill(g, rectPts(o.openX, o.openY, o.openW, o.openH), inner, 113, { amp: 1, blobs: 9 });
+  // interior shadow plane: under the eave
+  A.plane(g, rectPts(o.openX, o.openY, o.openW, o.openH), rectPts(o.openX - 10, o.openY - 10, o.openW + 20, 26), mix(PAL.barn, PAL.paper, .16), 114);
+  // top shelf plank
+  const s0 = L.spots[0], s4 = L.spots[4];
+  gfill(g, rectPts(o.openX - 4, s0.y + s0.h - 2, o.openW + 8, 12), plank, 115, { amp: .8, mottle: false });
+  // floor sill
+  gfill(g, rectPts(o.openX - 8, o.openY + o.openH - 2, o.openW + 16, 14), plank, 116, { amp: .8, mottle: false });
+  // board lines on the outer wall
+  g.save(); g.globalAlpha = .2; for (let x = o.wallX + 14; x < o.openX - 6; x += 26) A.stroke(g, [[x, o.fasciaY + 6], [x, o.floorY]], mix(PAL.barn, PAL.paper, .35), 1, 120 + x); g.restore();
+  // roof
+  const rx0 = o.wallX - 26, rx1 = o.openX + o.openW + 48;
+  gfill(g, [[rx0, o.fasciaY + 4], [rx0 + 30, o.roofY], [rx1 - 30, o.roofY - 6], [rx1, o.fasciaY - 2], [rx1 - 4, o.fasciaY + 10], [rx0 + 4, o.fasciaY + 14]], mix(PAL.barn, PAL.ink, .28), 117, { amp: 1.4 });
+  gfill(g, [[rx0 + 30, o.roofY], [rx1 - 30, o.roofY - 6], [rx1 - 26, o.roofY + 10], [rx0 + 34, o.roofY + 14]], mix(PAL.barn, PAL.paper, .12), 118, { amp: 1, mottle: false });
+  // nails on the fascia
+  L.nails.forEach((n, k) => A.dot(g, n.x + n.w / 2, n.y + 4, 3, mix(PAL.stone, PAL.paper, .2)));
+  // Kässeli bracket
+  const b = L.box; gfill(g, rectPts(b.x - 66, b.y - 2, 132, 12), plank, 119, { amp: .6, mottle: false });
+  if (!portrait) gfill(g, [[b.x - 50, b.y + 8], [b.x - 40, b.y + 8], [b.x - 60, b.y + 40]], plank, 121, { amp: .4, mottle: false });
+  else gfill(g, rectPts(b.x - 8, b.y + 8, 16, 100), plank, 121, { amp: .6, mottle: false });
+  // chalk board (pale weathered plank) for the day total
+  const c = L.chalk; gfill(g, rectPts(c.x, c.y, c.w, c.h), mix(PAL.barn, PAL.paper, .72), 122, { amp: 1.2 });
+}
+function ensureLayers() {
+  const L = lay();
+  return {
+    far: mkLayer('far', 0, LH, drawFar), horn: mkLayer('horn', 0, LH, drawHorn), mid: mkLayer('mid', 0, LH, drawMid),
+    hill: mkLayer('hill', 0, LH, drawHill), ground: mkLayer('ground', 0, LH, drawGround)
+  };
+}
+
+// ---------------------------------------------------------------- builds (drawn things on the view)
+function drawBuild(g, id, w, h) {
+  const tim = PAL.barn, pale = mix(PAL.barn, PAL.paper, .45), dark = mix(PAL.barn, PAL.ink, .3);
+  if (id === 'huehner') {
+    A.shadow(g, w / 2, h - 2, w * .45, 7, 201);
+    gfill(g, [[10, h - 6], [10, h * .42], [w * .5, h * .14], [w - 12, h * .42], [w - 12, h - 6]], tim, 202, { amp: 1 });
+    gfill(g, [[2, h * .44], [w * .5, h * .08], [w - 2, h * .44], [w - 8, h * .5], [w * .5, h * .18], [8, h * .5]], dark, 203, { amp: .8, mottle: false });
+    gfill(g, rectPts(w * .38, h * .58, w * .2, h * .36), mix(PAL.barn, PAL.ink, .5), 204, { amp: .5, mottle: false });
+    // two hens, paper white with a dot eye
+    [[w * .16, h - 4], [w * .86, h - 2]].forEach((p, i) => { gfill(g, [[p[0] - 12, p[1] - 6], [p[0] - 4, p[1] - 20], [p[0] + 8, p[1] - 22], [p[0] + 12, p[1] - 12], [p[0] + 8, p[1]], [p[0] - 10, p[1]]], mix(PAL.paper, PAL.stone, .06), 205 + i, { amp: .6, mottle: false }); A.dot(g, p[0] + 6, p[1] - 17, 1.4, PAL.ink); });
+  } else if (id === 'bienen') {
+    A.shadow(g, w / 2, h - 2, w * .45, 6, 211);
+    gfill(g, [[8, h - 4], [8, h * .3], [w - 8, h * .3], [w - 8, h - 4]], tim, 212, { amp: 1 });
+    gfill(g, [[0, h * .34], [w * .1, h * .08], [w * .9, h * .08], [w, h * .34]], dark, 213, { amp: .8, mottle: false });
+    for (let i = 0; i < 3; i++) gfill(g, rectPts(16 + i * (w - 32) / 3, h * .48, (w - 32) / 3 - 8, h * .3), mix(PAL.barn, PAL.paper, .55 + i * .08), 214 + i, { amp: .5, mottle: false });
+  } else if (id === 'baenkli') {
+    A.shadow(g, w / 2, h - 2, w * .46, 6, 221);
+    gfill(g, rectPts(6, h * .36, w - 12, 12), tim, 222, { amp: .8 });
+    gfill(g, rectPts(10, h * .1, w - 20, 10), tim, 223, { amp: .8 });
+    [[18, h * .45], [w - 26, h * .45]].forEach((p, i) => gfill(g, rectPts(p[0], p[1], 8, h * .52), dark, 224 + i, { amp: .5, mottle: false }));
+  } else if (id === 'wegweiser') {
+    A.shadow(g, w * .4, h - 2, 16, 4, 231);
+    gfill(g, rectPts(w * .36, 6, 10, h - 8), tim, 232, { amp: .6 });
+    gfill(g, [[4, 14], [w - 18, 14], [w - 2, 30], [w - 18, 46], [4, 46]], mix(PAL.paper, PAL.barn, .06), 233, { amp: .8 });
+    const s = curCtx; txtOn(g, 'HOFLADEN', 10, 36, fMono(13), PAL.ink);
+  } else if (id === 'brett') {
+    gfill(g, rectPts(0, h - 12, w, 12), mix(PAL.barn, PAL.ink, .12), 241, { amp: .8, mottle: false });
+    gfill(g, rectPts(6, h - 2, 10, 4), mix(PAL.barn, PAL.ink, .3), 242, { amp: .3, mottle: false });
+  }
+}
+function txtOn(g, s, x, y, font, color) { g.save(); g.font = font; g.fillStyle = color; g.fillText(s, x, y); g.restore(); }
+function dashedCow(x, y, s) {
+  const pts = [[-60, -40], [-20, -52], [30, -50], [52, -64], [70, -60], [76, -44], [62, -34], [56, -20], [50, -4], [44, -4], [40, -20], [-30, -18], [-36, -2], [-44, -2], [-50, -22], [-62, -30]];
+  pline(pts.map(p => [x + p[0] * s, y + p[1] * s]).concat([[x - 60 * s, y - 40 * s]]), PAL.ink, 1.6, 333, 1, 1, [7, 6]);
+}
+
+
+function drawDoor() {
+  const L = lay(), o = L.hut, open = S.door, th = open * 95 * Math.PI / 180, cw = Math.cos(th);
+  const x0 = o.openX, x1 = o.openX + o.openW * cw, yt = o.openY - 4, yb = o.openY + o.openH + 2, sk = Math.sin(th) * 22;
+  const inner = cw < 0, col = inner ? mix(PAL.barn, PAL.paper, .1) : mix(PAL.barn, PAL.ink, .06);
+  if (Math.abs(x1 - x0) < 2) return;
+  const pts = [[x0, yt], [x1, yt - sk * .5], [x1, yb + sk * .5], [x0, yb]];
+  if (x1 < x0) pts.reverse();
+  ctx.save(); gfill(ctx, pts, col, 401, { amp: 1, blobs: 5 });
+  // planks and the latch
+  const n = 6; ctx.globalAlpha = .25;
+  for (let k = 1; k < n; k++) { const xx = lerp(x0, x1, k / n); pline([[xx, yt + 6], [xx, yb - 6]], mix(PAL.barn, PAL.paper, .3), 1.2, 410 + k); }
+  ctx.globalAlpha = 1;
+  const lx = lerp(x0, x1, .94), ly = o.openY + o.openH * .45;
+  gfill(ctx, rectPts(lx - 6, ly - 14, 12, 28), mix(PAL.stone, PAL.paper, .2), 420, { amp: .4, mottle: false, brush: false });
+  ctx.restore();
+}
+function drawBox() {
+  const L = lay(), b = L.box, v = S.vis;
+  const hop = clamp((gnow - (v.bhop || -1e9)) / 160, 0, 1), dy = hop < 1 ? -Math.sin(hop * Math.PI) * 3 : 0;
+  let wig = 0;
+  if (S.phase === 'dusk' && !S.busy && gnow - S.lastInput > 2500) { const p = ((gnow - S.lastInput - 2500) % 1800) / 1800; wig = p < .25 ? Math.sin(p / .25 * Math.PI * 4) * .05 : 0; }
+  const tipA = v.tipA || 0;
+  ctx.save(); ctx.translate(b.x + 58, b.y + dy); ctx.rotate(tipA * .55 + wig); ctx.translate(-(b.x + 58), -b.y);
+  A.drawSprite(ctx, 'kaesseli', b.x, b.y, { seed: 7, pose: { lid: tipA } });
+  ctx.restore();
+}
+function drawCoins() {
+  const v = S.vis, L = lay(), b = L.box; if (!v.coins.length) return;
+  const mouth = [b.x + 56, b.y - 40], toTin = v.coinsToTin ? clamp((gnow - v.coinsToTin) / 600, 0, 1) : 0;
+  for (const c of v.coins) {
+    const p = clamp((gnow - c.t) / 240, 0, 1);
+    let x = lerp(mouth[0], c.x1, easeOut(p)), y = lerp(mouth[1], c.y1, p) - Math.sin(p * Math.PI) * 30;
+    if (toTin) { x = lerp(x, L.tin.x + L.tin.w / 2, toTin); y = lerp(y, L.tin.y + 10, toTin); }
+    if (c.kind === 'drawing') { A.drawSprite(ctx, 'drawing', x, y - 30, { seed: 640 + c.k, scale: .4, rot: .2, variant: (c.k % 4) + 1 }); continue; }
+    ctx.fillStyle = c.kind === 'blush' ? PAL.blush : PAL.nickel; lumpy(ctx, ell(x, y, 11, 5.5, 12), 1200 + c.k, .6); ctx.fill();
+    ctx.fillStyle = mix(c.kind === 'blush' ? PAL.blush : PAL.nickel, PAL.ink, .2); lumpy(ctx, ell(x, y + 3, 11, 3, 10), 1300 + c.k, .4); ctx.fill();
+  }
+}
+function noteCard(x, y, w, h, seed, rot, color) {
+  ctx.save(); ctx.translate(x + w / 2, y + h / 2); ctx.rotate(rot); ctx.translate(-x - w / 2, -y - h / 2);
+  ctx.save(); ctx.globalAlpha = .5; ctx.fillStyle = PAL.shade; lumpy(ctx, rectPts(x + 5, y + 5, w, h), seed + 1, 1); ctx.fill(); ctx.restore();
+  gfill(ctx, rectPts(x, y, w, h), color || PAL.blush, seed, { amp: 1.2, blobs: 4 });
+  A.dot(ctx, x + w / 2, y + 7, 3, PAL.ink);
+}
+function drawRain() {
+  if (!S.dayInfo || S.dayInfo.kind !== 'rain' || S.phase !== 'day') return;
+  ctx.save(); ctx.strokeStyle = mix(PAL.stone, PAL.paper, .3); ctx.lineWidth = 1.6; ctx.globalAlpha = .55;
+  for (let i = 0; i < 90; i++) { const x = (hsh(i, 1, 44) * LW + gnow * .05) % LW, y = (hsh(i, 2, 44) * LH + gnow * .6) % LH; ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x - 4, y + 16); ctx.stroke(); }
+  ctx.restore();
+}
+
+// ---- title
+const LETTERS = {
+  K: [[[0, 0], [0, 1]], [[.62, 0], [.04, .55]], [[.2, .4], [.68, 1]]],
+  A: [[[0, 1], [.34, 0], [.7, 1]], [[.14, .6], [.58, .62]]],
+  S: [[[.6, .1], [.36, 0], [.06, .12], [.08, .38], [.52, .54], [.62, .82], [.34, 1], [0, .9]]],
+  E: [[[.6, 0], [0, 0], [0, 1], [.62, 1]], [[0, .5], [.46, .5]]],
+  L: [[[0, 0], [0, 1], [.56, 1]]],
+  I: [[[0, 0], [0, 1]]]
+};
+function drawTitle() {
+  const word = ['K', 'A', 'S', 'S', 'E', 'L', 'I'], L = lay();
+  const hgt = portrait ? 150 : 130, sp = portrait ? 104 : 108;
+  let x = LW / 2 - (word.length - 1) * sp / 2 - sp * .3, y0 = portrait ? 230 : 120;
+  word.forEach((ch, i) => {
+    const h = hgt * (1 + (hsh(i, 1, 66) - .5) * .18), lean = (hsh(i, 2, 66) - .5) * .12, by = y0 + Math.sin(i * .9) * 8;
+    const w = h * .72;
+    for (const stk of LETTERS[ch]) {
+      const pts = stk.map(p => [x + p[0] * w + (1 - p[1]) * lean * h, by + p[1] * h]);
+      const dense = []; for (let k = 0; k < pts.length - 1; k++) { const s = sline(pts[k][0], pts[k][1], pts[k + 1][0], pts[k + 1][1]); if (k) s.shift(); dense.push(...s); }
+      pline(dense, PAL.ink, 2.4, 2000 + i * 9, 1); if (hsh(i, 3, 66) < .4) pline(dense.map(p => [p[0] + 2.4, p[1] + 1]), PAL.ink, 1.4, 2100 + i * 9, 1, .6);
+    }
+    if (ch === 'A') { A.dot(ctx, x + w * .22, by - 16, 3.6, PAL.ink); A.dot(ctx, x + w * .52, by - 18, 3.6, PAL.ink); }
+    x += sp + (ch === 'I' ? -20 : 0);
+  });
+  const fs = portrait ? 28 : 20;
+  txt('LANTSCH/LENZ', 40, LH - 40, fMono(fs), PAL.ink);
+  txt('Allegra', LW - 40, LH - 40, fMono(fs), PAL.ink, { align: 'right' });
+  txt((S.profile.best ? 'BEST ' + money(S.profile.best) + '   ' : '') + 'ÄTTI ' + money(E.TUNE.target), 40, LH - 40 - fs * 1.6, fMono(fs * .85), PAL.ink, { alpha: .7 });
+}

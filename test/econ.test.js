@@ -96,8 +96,8 @@ t('mutschli keep 2 days from appearing, then the kitchen (shelf and Kessi alike)
   assert.strictEqual(r.state.ready.length, 0); assert.strictEqual(r.state.shelf.length, 0);
 });
 t('aging tiers and wheel sale', () => {
-  assert.strictEqual(E.tierOf(0), 'jung'); assert.strictEqual(E.tierOf(3), 'jung');
-  assert.strictEqual(E.tierOf(4), 'halbhart'); assert.strictEqual(E.tierOf(7), 'halbhart'); assert.strictEqual(E.tierOf(8), 'alt');
+  assert.strictEqual(E.tierOf(0), 'jung'); assert.strictEqual(E.tierOf(1), 'jung');
+  assert.strictEqual(E.tierOf(2), 'halbhart'); assert.strictEqual(E.tierOf(4), 'halbhart'); assert.strictEqual(E.tierOf(5), 'alt'); assert.strictEqual(E.tierOf(12), 'alt');
   let s = withCans(E.newRun(9), 2); s.rain = [20, 23];
   s = A(s, { t: 'toKettle', can: 0 }).state; s = A(s, { t: 'toKettle', can: 0 }).state; s = A(s, { t: 'make', kind: 'laib' }).state;
   let aged = [];
@@ -167,12 +167,67 @@ t('end score: cash plus cellar at its tier', () => {
   const r = A(s, { t: 'nextDay' });
   assert.strictEqual(r.state.phase, 'end');
   const e = r.events[0]; assert.strictEqual(e.type, 'end');
-  assert.strictEqual(e.cellar, 14 + 22 + 34); assert.strictEqual(e.score, s.cash + 70);
+  assert.strictEqual(e.cellar, 22 + 34 + 34); assert.strictEqual(e.score, s.cash + 90); // ages 2, 6, 10 after the last night
   assert.ok(!E.act(r.state, { t: 'nextDay' }).ok);
 });
 t('state is never mutated', () => {
   const s = E.newRun(8), j = JSON.stringify(s);
   E.act(s, { t: 'toKettle', can: 0 }); E.act(s, { t: 'close' });
   assert.strictEqual(JSON.stringify(s), j);
+});
+
+function toDay(s, d) { while (s.day < d) { s.cans = []; s = skipDay(s); } return s; }
+t('orders: pinned on days 3/7/11/15/19, at most 2 open, pay 1.5x first rungs rounded to 5', () => {
+  assert.strictEqual(E.orderPay(['mutschli', 'mutschli', 'mutschli']), 35);
+  assert.strictEqual(E.orderPay(['milch', 'milch', 'jung']), 35);
+  assert.strictEqual(E.orderPay(['halbhart', 'halbhart']), 65);
+  assert.strictEqual(E.orderPay(['halbhart', 'mutschli', 'mutschli']), 55);
+  assert.strictEqual(E.orderPay(['alt', 'alt']), 100);
+  assert.strictEqual(E.orderPay(['alt', 'halbhart', 'mutschli', 'mutschli']), 110);
+  let s = E.newRun(3);
+  assert.deepStrictEqual(s.orderPlan.map(o => o.day), [3, 7, 11, 15, 19]);
+  assert.ok(s.orderPlan.every(o => o.dueIn >= 4 && o.dueIn <= 6));
+  assert.ok(['early', 'early', 'mid', 'mid', 'late'].every((k, i) => E.TUNE.orderPool[k].some(g => g.join() === s.orderPlan[i].goods.join())));
+  assert.strictEqual(new Set(s.orderPlan.map(o => o.buyer)).size, 5);
+  s = toDay(s, 2); assert.strictEqual(s.orders.length, 0);
+  const r = A(evening(s), { t: 'nextDay' }); s = r.state;
+  const oe = r.events.find(e => e.type === 'order'); assert.ok(oe); assert.strictEqual(s.orders[0].due, 3 + s.orderPlan[0].dueIn);
+  // a third order waits while two are open
+  s.orders.push({ id: 'x', buyer: 'X', items: [{ good: 'alt', uid: null }], pinned: 3, due: 30, pay: 50, status: 'open' });
+  s = toDay(s, 7); assert.strictEqual(E.openOrders(s).length, 2); assert.strictEqual(s.orderQueue.length, 1);
+});
+t('orders: fill from shelf and cellar bench, paid at the tip as its own line', () => {
+  let s = toDay(E.newRun(3), 3); s.orders = [{ id: 'q', buyer: 'Hotel am See', items: [{ good: 'mutschli', uid: null }, { good: 'halbhart', uid: null }], pinned: 3, due: 8, pay: 40, status: 'open' }];
+  s.shelf = [{ uid: 'm1', good: 'milch' }, { uid: 'u1', good: 'mutschli', made: 3 }];
+  s.cellar = [{ uid: 'w1', age: 0, slot: 0, shelved: false }, { uid: 'w2', age: 3, slot: 1, shelved: false }];
+  assert.strictEqual(E.act(s, { t: 'fill', order: 'q', from: 'shelf', i: 0 }).why, 'not wanted');
+  assert.strictEqual(E.act(s, { t: 'fill', order: 'q', from: 'cellar', slot: 0 }).why, 'not wanted', 'a jung wheel is not halb');
+  assert.deepStrictEqual(E.findFill(s, 'q'), { order: 'q', from: 'shelf', ref: 1 });
+  let r = A(s, { t: 'fill', order: 'q', from: 'shelf', i: 1 }); s = r.state;
+  assert.strictEqual(r.events[0].type, 'ticked'); assert.strictEqual(s.shelf.length, 1);
+  assert.deepStrictEqual(E.findFill(s, 'q'), { order: 'q', from: 'cellar', ref: 1 });
+  r = A(s, { t: 'fill', order: 'q', from: 'cellar', slot: 1 }); s = r.state;
+  assert.ok(r.events.some(e => e.type === 'filled')); assert.strictEqual(s.cellar.length, 1); assert.strictEqual(s.orders[0].status, 'filled');
+  s = A(s, { t: 'close' }).state; const cash0 = s.cash, box = s.box;
+  r = A(s, { t: 'tip' });
+  const paid = r.events.find(e => e.type === 'orderPaid'); assert.strictEqual(paid.pay, 40);
+  assert.strictEqual(r.state.cash, cash0 + box + 40); assert.strictEqual(r.state.orders.length, 0);
+});
+t('orders: a missed deadline strikes the note for a day, ticked goods go back, no penalty', () => {
+  let s = toDay(E.newRun(3), 3); s.orders = [{ id: 'q', buyer: 'B', items: [{ good: 'mutschli', uid: null }, { good: 'jung', uid: null }, { good: 'alt', uid: null }], pinned: 3, due: 3, pay: 60, status: 'open' }];
+  s.shelf = [{ uid: 'u1', good: 'mutschli', made: 3 }]; s.cellar = [{ uid: 'w1', age: 1, slot: 0, shelved: false }];
+  s = A(s, { t: 'fill', order: 'q', from: 'shelf', i: 0 }).state; s = A(s, { t: 'fill', order: 'q', from: 'cellar', slot: 0 }).state;
+  s = evening(s); const cash = s.cash;
+  let r = A(s, { t: 'nextDay' }); s = r.state;
+  const m = r.events.find(e => e.type === 'orderMissed'); assert.ok(m); assert.strictEqual(s.orders[0].status, 'missed');
+  assert.deepStrictEqual(m.back.map(b => b.to).sort(), ['cellar', 'shelf']);
+  assert.ok(s.cellar.some(w => w.uid === 'w1')); assert.ok(s.shelf.some(i => i.uid === 'u1'));
+  assert.strictEqual(s.cash, cash, 'no penalty');
+  s = evening(s); r = A(s, { t: 'nextDay' });
+  assert.ok(r.events.some(e => e.type === 'orderGone')); assert.ok(!r.state.orders.some(o => o.id === 'q'));
+});
+t("Ätti's mark is on the end event", () => {
+  let s = E.newRun(4); s = toDay(s, 24); s.cash = 401; s = evening(s);
+  const e = A(s, { t: 'nextDay' }).events[0]; assert.strictEqual(e.target, 400); assert.strictEqual(e.beaten, true);
 });
 console.log('econ: ' + n + ' tests passed');

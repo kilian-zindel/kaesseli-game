@@ -4,6 +4,7 @@
  *   var st = Econ.newRun(seed);                   // day 1, phase 'make', the first cans already stand at the barn
  *   var r = Econ.act(st, {t:'toKettle', can:0});  // -> {ok, state, events, why?}; st is never mutated
  * Actions: toKettle{can} make{kind:'mutschli'|'laib'} toHut{can} sendMutschli{i} shelveWheel{slot} unshelve{i}
+ *          fill{order, from:'shelf'|'cellar', i|slot}   (v4 orders; helpers findFill(st, orderId), openOrders(st))
  *          close tip buy{id} nextDay
  * v3: each cow gives 1-3 cans a day (seeded per day and cow). The Kessi works overnight: make() queues the batch,
  *     Mutschli appear next morning beside the Kessi (st.ready), a Laib reserves its cellar slot now (pending) and
@@ -26,11 +27,20 @@
       halbhart: [22, 16, 10],
       alt: [34, 24, 14]
     },
-    tiers: [[0, 3, 'jung'], [4, 7, 'halbhart'], [8, 1e9, 'alt']],
+    tiers: [[0, 1, 'jung'], [2, 4, 'halbhart'], [5, 1e9, 'alt']], // v4: aging is felt from day 1
     mutschliKeeps: 2,
     kettle: [2, 4, 7], cellar: [3, 6, 10], meadow: [3, 5, 8], hutRungs: [0, 1, 2],
     costs: { kessi: [30, 80], keller: [40, 100], weide: [50, 120], huette: [35, 90] },
     cowCost: 45, cowStep: 15,
+    // v4 orders: pinned at the hut on these days, at most 2 open, deadline 4-6 days, pay 1.5x first rungs rounded to 5
+    orderDays: [3, 7, 11, 15, 19], orderOpenMax: 2, orderDue: [4, 6], orderPayK: 1.5,
+    orderBuyers: ['Hotel am See', 'Familie Caflisch', 'Skihaus Scharmoin', 'Restaurant Lai', 'Pfarrhaus Lantsch'],
+    orderPool: {
+      early: [['mutschli', 'mutschli', 'mutschli'], ['milch', 'milch', 'jung']],
+      mid: [['halbhart', 'halbhart'], ['halbhart', 'mutschli', 'mutschli']],
+      late: [['alt', 'alt'], ['alt', 'halbhart', 'mutschli', 'mutschli']]
+    },
+    target: 400, // Ätti's mark
     startCows: ['Bella', 'Nora'],
     cowNames: ['Wachtel', 'Albula', 'Wanda', 'Fiona', 'Stella', 'Nelke']
   };
@@ -54,6 +64,13 @@
     rain.sort(function (a, b) { return a - b; });
     var names = TUNE.cowNames.slice();
     for (var i = names.length - 1; i > 0; i--) { var j = Math.floor(R() * (i + 1)), t = names[i]; names[i] = names[j]; names[j] = t; }
+    // the summer's orders, seeded: rising difficulty, a buyer each, a deadline 4-6 days after pinning
+    var buyers = TUNE.orderBuyers.slice();
+    for (var bi = buyers.length - 1; bi > 0; bi--) { var bj = Math.floor(R() * (bi + 1)), bt = buyers[bi]; buyers[bi] = buyers[bj]; buyers[bj] = bt; }
+    var plan = TUNE.orderDays.map(function (d, k) {
+      var tier = k < 2 ? 'early' : k < 4 ? 'mid' : 'late', pool = TUNE.orderPool[tier], goods = pool[Math.floor(R() * pool.length)];
+      return { id: 'o' + (k + 1), day: d, buyer: buyers[k % buyers.length], goods: goods.slice(), dueIn: TUNE.orderDue[0] + Math.floor(R() * (TUNE.orderDue[1] - TUNE.orderDue[0] + 1)), pay: orderPay(goods) };
+    });
     var st = {
       v: 2, seed: seed, day: 1, phase: 'make', cash: TUNE.startCash, box: 0,
       lv: { kessi: 1, keller: 1, weide: 1, huette: 1 },
@@ -63,7 +80,8 @@
       cans: [], kettleUsed: 0, kettlePending: 0,
       shelf: [], ready: [], overnight: [],           // [{uid, good:'milch'|'mutschli'|'wheel', made?, wheel uid?}] in selling order
       cellar: [],          // [{uid, age, slot, shelved}]
-      log: [], lastSales: []
+      log: [], lastSales: [],
+      orderPlan: plan, orderQueue: [], orders: [], orderPayDue: 0
     };
     morningCans(st, []);
     return st;
@@ -123,6 +141,32 @@
   function wheelValue(age) { return TUNE.ladders[tierOf(age)][0]; }
   function cellarValue(st) { return st.cellar.reduce(function (s, w) { return s + (w.pending ? 0 : wheelValue(w.age)); }, 0); }
   function score(st) { return st.cash + st.box + cellarValue(st); }
+  function orderPay(goods) { var sum = 0; goods.forEach(function (g) { sum += TUNE.ladders[g][0]; }); return Math.round(sum * TUNE.orderPayK / 5) * 5; }
+  function openOrders(st) { return st.orders.filter(function (o) { return o.status === 'open'; }); }
+  // which good a thing is, for orders: milch, mutschli, or the wheel's tier
+  function goodOf(st, from, ref) {
+    if (from === 'shelf') { var it = st.shelf[ref]; if (!it) return null; if (it.good !== 'wheel') return { good: it.good, item: it }; var w = st.cellar.filter(function (x) { return x.uid === it.uid; })[0]; return w ? { good: tierOf(w.age), item: it, wheel: w } : null; }
+    if (from === 'cellar') { var c = st.cellar.filter(function (x) { return x.slot === ref && !x.shelved && !x.pending; })[0]; return c ? { good: tierOf(c.age), wheel: c } : null; }
+    return null;
+  }
+  // the first good at the hut that an open order still needs: {order, from, ref} or null (shelf first, then the cellar bench)
+  function findFill(st, orderId) {
+    var o = st.orders.filter(function (x) { return x.id === orderId && x.status === 'open'; })[0]; if (!o) return null;
+    var need = o.items.filter(function (it) { return !it.uid; }).map(function (it) { return it.good; });
+    for (var i = 0; i < st.shelf.length; i++) { var g = goodOf(st, 'shelf', i); if (g && need.indexOf(g.good) >= 0) return { order: o.id, from: 'shelf', ref: i }; }
+    var wheels = st.cellar.filter(function (x) { return !x.shelved && !x.pending; }).sort(function (a, b) { return a.slot - b.slot; });
+    for (var k = 0; k < wheels.length; k++) if (need.indexOf(tierOf(wheels[k].age)) >= 0) return { order: o.id, from: 'cellar', ref: wheels[k].slot };
+    return null;
+  }
+  function pinOrders(st, ev) {
+    TUNE.orderDays.forEach(function (d, k) { if (d === st.day) st.orderQueue.push(st.orderPlan[k]); });
+    while (st.orderQueue.length && openOrders(st).length < TUNE.orderOpenMax) {
+      var p = st.orderQueue.shift();
+      var o = { id: p.id, buyer: p.buyer, items: p.goods.map(function (g) { return { good: g, uid: null, ret: null }; }), pinned: st.day, due: st.day + p.dueIn, pay: p.pay, status: 'open' };
+      st.orders.push(o);
+      ev.push({ type: 'order', id: o.id, buyer: o.buyer, goods: p.goods.slice(), due: o.due, pay: o.pay });
+    }
+  }
   function freeSlot(st) { var used = {}; st.cellar.forEach(function (w) { used[w.slot] = 1; }); for (var i = 0; i < cellarCap(st); i++) if (!used[i]) return i; return -1; }
 
   // ------------------------------------------------------------ actions
@@ -172,6 +216,19 @@
         if (st.shelf.length >= TUNE.shelfCap) return fail(st0, 'shelf full');
         st.ready.splice(mi, 1); st.shelf.push({ uid: mu.uid, good: 'mutschli', made: mu.made });
         ev.push({ type: 'sent', uid: mu.uid, good: 'mutschli', shelfIdx: st.shelf.length - 1 });
+        break;
+      }
+      case 'fill': {
+        if (st.phase !== 'make') return fail(st0, 'phase');
+        var ord = st.orders.filter(function (x) { return x.id === a.order && x.status === 'open'; })[0]; if (!ord) return fail(st0, 'no order');
+        var gd = goodOf(st, a.from, a.from === 'shelf' ? a.i | 0 : a.slot | 0); if (!gd) return fail(st0, 'nothing');
+        var slotIt = ord.items.filter(function (it) { return !it.uid && it.good === gd.good; })[0]; if (!slotIt) return fail(st0, 'not wanted');
+        var uidF = gd.item ? gd.item.uid : gd.wheel.uid;
+        if (gd.item) st.shelf.splice(a.i | 0, 1);
+        if (gd.wheel) st.cellar = st.cellar.filter(function (x) { return x.uid !== gd.wheel.uid; });
+        slotIt.uid = uidF; slotIt.ret = gd.wheel ? { kind: 'wheel', age: gd.wheel.age } : { kind: gd.item.good, made: gd.item.made };
+        ev.push({ type: 'ticked', order: ord.id, k: ord.items.indexOf(slotIt), uid: uidF, good: gd.good, from: a.from });
+        if (ord.items.every(function (it) { return it.uid; })) { ord.status = 'filled'; st.orderPayDue += ord.pay; ev.push({ type: 'filled', order: ord.id, buyer: ord.buyer, pay: ord.pay }); }
         break;
       }
       case 'shelveWheel': {
@@ -231,6 +288,8 @@
       }
       case 'tip': {
         if (st.phase !== 'dusk') return fail(st0, 'phase');
+        st.orders.forEach(function (o) { if (o.status === 'filled') { st.cash += o.pay; ev.push({ type: 'orderPaid', order: o.id, buyer: o.buyer, pay: o.pay }); } });
+        st.orders = st.orders.filter(function (o) { return o.status !== 'filled'; }); st.orderPayDue = 0;
         var amt = st.box; st.cash += amt; st.box = 0;
         st.log.push({ day: st.day, take: amt });
         ev.push({ type: 'tipped', amount: amt, cashAfter: st.cash });
@@ -259,12 +318,31 @@
         st.overnight = [];
         if (st.day >= TUNE.days) {
           st.phase = 'end';
-          ev.push({ type: 'end', cash: st.cash, cellar: cellarValue(st), wheels: st.cellar.length, score: score(st) });
+          ev.push({ type: 'end', cash: st.cash, cellar: cellarValue(st), wheels: st.cellar.length, score: score(st), target: TUNE.target, beaten: score(st) > TUNE.target });
           break;
         }
         st.day++; st.kettleUsed = 0;
         ev.push({ type: 'dawn', day: st.day, kind: kindOf(st, st.day), tomorrow: st.day < TUNE.days ? kindOf(st, st.day + 1) : null });
         night.forEach(function (e) { ev.push(e); });
+        // orders: yesterday's missed notes blow away, overdue ones are struck (their goods go back), new ones are pinned
+        st.orders = st.orders.filter(function (o) { if (o.status === 'missed' && o.missedDay < st.day) { ev.push({ type: 'orderGone', order: o.id }); return false; } return true; });
+        st.orders.forEach(function (o) {
+          if (o.status !== 'open' || o.due >= st.day) return;
+          o.status = 'missed'; o.missedDay = st.day; var back = [];
+          o.items.forEach(function (it) {
+            if (!it.uid) return;
+            if (it.ret.kind === 'wheel') {
+              var fs = freeSlot(st);
+              if (fs >= 0) { st.cellar.push({ uid: it.uid, age: it.ret.age, slot: fs, shelved: false }); back.push({ uid: it.uid, to: 'cellar', slot: fs }); }
+              else back.push({ uid: it.uid, to: 'lost' }); // no cellar room: the kitchen has it
+            } else if (st.shelf.length < TUNE.shelfCap) {
+              var ret = { uid: it.uid, good: it.ret.kind }; if (it.ret.kind === 'mutschli') ret.made = st.day; // a fresh start on the shelf
+              st.shelf.push(ret); back.push({ uid: it.uid, to: 'shelf' });
+            } else back.push({ uid: it.uid, to: 'lost' });
+          });
+          ev.push({ type: 'orderMissed', order: o.id, buyer: o.buyer, back: back });
+        });
+        pinOrders(st, ev);
         st.cellar.forEach(function (w) { if (w.age > 0 && (w.age === TUNE.tiers[1][0] || w.age === TUNE.tiers[2][0])) ev.push({ type: 'aged', uid: w.uid, slot: w.slot, tier: tierOf(w.age) }); });
         st.cowsPending.forEach(function (c) { st.cows.push(c); ev.push({ type: 'heli', name: c.name, cow: st.cows.length - 1 }); });
         st.cowsPending = [];
@@ -280,7 +358,7 @@
   var API = {
     TUNE: TUNE, GOODS: GOODS, UPGRADES: UPGRADES, newRun: newRun, act: act, ladders: ladders, kindOf: kindOf, tierOf: tierOf,
     kettleCap: kettleCap, cellarCap: cellarCap, cowCap: cowCap, cost: cost, canBuy: canBuy, score: score,
-    cellarValue: cellarValue, freeSlot: freeSlot, cowsTotal: cowsTotal
+    cellarValue: cellarValue, freeSlot: freeSlot, cowsTotal: cowsTotal, findFill: findFill, openOrders: openOrders, orderPay: orderPay
   };
   if (root) root.Econ = API;
   if (typeof module !== 'undefined' && module.exports) module.exports = API;
