@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Kässeli: sprite sheet</title>
+<link rel="icon" href="data:,">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@500&display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#E3DEC5;color:#2B2626;font:500 13px 'IBM Plex Mono',monospace;padding:16px}
+a{color:#B5432E}
+canvas{display:block}
+</style>
+</head>
+<body>
+<div>KÄSSELI SPRITES. Box (dashed), anchor (cross), procedural left, PNG right if art/&lt;id&gt;.png exists. Scenes: <a href="../index.html?dev">../index.html?dev</a></div>
+<canvas id="c"></canvas>
+<script src="../assets.js"></script>
+<script>
+(function () {
+  var A = window.KAssets, ids = Object.keys(A.MANIFEST), cv = document.getElementById('c'), g = cv.getContext('2d');
+  var cell = 420, rowH = 230, cols = 3, dpr = Math.min(2, devicePixelRatio || 1);
+  var rows = Math.ceil(ids.length / cols);
+  cv.width = cols * cell * dpr; cv.height = rows * rowH * dpr; cv.style.width = cols * cell + 'px'; cv.style.height = rows * rowH + 'px';
+  var png = {}; ids.forEach(function (id) { png[id] = '../art/' + id + '.png'; });
+  function draw() {
+    g.setTransform(dpr, 0, 0, dpr, 0, 0); g.fillStyle = A.PAL.paper; g.fillRect(0, 0, cv.width, cv.height); A.setRes(dpr);
+    ids.forEach(function (id, k) {
+      var M = A.MANIFEST[id], x0 = (k % cols) * cell, y0 = Math.floor(k / cols) * rowH, s = Math.min(1.4, 170 / M.box[0], 150 / M.box[1]);
+      g.fillStyle = A.PAL.ink; g.font = "500 13px 'IBM Plex Mono'"; g.fillText(id + '  ' + M.box.join('x') + '  anchor ' + M.anchor.join(','), x0 + 10, y0 + 20);
+      [0, 1].forEach(function (side) {
+        var ax = x0 + 105 + side * 200, ay = y0 + 40 + M.anchor[1] * M.box[1] * s + (150 - M.box[1] * s) / 2;
+        g.save(); g.strokeStyle = A.PAL.stone; g.setLineDash([4, 4]); g.strokeRect(ax - M.anchor[0] * M.box[0] * s, ay - M.anchor[1] * M.box[1] * s, M.box[0] * s, M.box[1] * s); g.restore();
+        if (side === 0) { var img = M.img; M.img = null; A.drawSprite(g, id, ax, ay, { seed: 3, scale: s, variant: 1 }); M.img = img; }
+        else if (M.img) A.drawSprite(g, id, ax, ay, { seed: 3, scale: s });
+        else { g.fillStyle = A.PAL.stone; g.fillText('no PNG', ax - 24, ay - 10); }
+        g.strokeStyle = A.PAL.red; g.lineWidth = 1.5; g.beginPath(); g.moveTo(ax - 8, ay); g.lineTo(ax + 8, ay); g.moveTo(ax, ay - 8); g.lineTo(ax, ay + 8); g.stroke();
+      });
+    });
+  }
+  draw(); A.load(png, draw);
+  if (document.fonts) document.fonts.ready.then(draw);
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,10 @@
+{
+  "name": "kaesseli",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Stock the honesty hut, shut the door, tip out the box at dusk.",
+  "scripts": {
+    "test": "node test/rules.test.js",
+    "sim": "node tools/balance-sim.js"
+  }
+}

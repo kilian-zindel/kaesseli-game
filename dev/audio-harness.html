@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kässeli audio audition</title>
+<style>
+  body { font: 15px/1.4 "IBM Plex Mono", ui-monospace, monospace; margin: 16px; background: #E3DEC5; color: #2B2626; }
+  h1 { font-size: 18px; font-weight: 500; letter-spacing: .04em; }
+  h2 { font-size: 13px; font-weight: 500; margin: 18px 0 6px; letter-spacing: .08em; }
+  button { margin: 3px; padding: 7px 10px; font: inherit; font-size: 13px; cursor: pointer; background: #E3DEC5; color: #2B2626; border: 1px solid #4B3428; border-radius: 0; }
+  button.on { background: #4B3428; color: #E3DEC5; }
+  #state { white-space: pre; border-top: 1px solid #4B3428; padding: 8px 0; margin-top: 14px; font-size: 12px; }
+  p { max-width: 60em; font-size: 13px; }
+</style>
+</head>
+<body>
+<h1>KÄSSELI AUDIO AUDITION</h1>
+<p>The first click starts audio. Modes change the beds and the herd; every SFX, bell, coin and stinger has a button. Headless render: <code>?render</code> (used by tools/audio-render.py).</p>
+<div id="groups"></div>
+<div id="state">not initialised</div>
+<script>
+// headless: capture audio.js's scheduler so the render loop can step it
+var RENDER = /[?&]render\b/.test(location.search), TICKS = [];
+if (RENDER) window.setInterval = function (f) { TICKS.push(f); return 0; };
+</script>
+<script src="../audio.js"></script>
+<script>
+(function () {
+  var A = window.KAudio;
+
+  // ---- headless render: 5 channels (master, music, ambience, sfx, bells) ----
+  window.__run = async function (dur, actions) {
+    var SR = 44100, CH = 5, off = new OfflineAudioContext(CH, Math.ceil(SR * dur), SR);
+    var m = off.createChannelMerger(CH); m.connect(off.destination);
+    function tap(node, ch) { var g = off.createGain(); g.channelCount = 1; g.channelCountMode = 'explicit'; node.connect(g); g.connect(m, 0, ch); }
+    var out = off.createGain(); tap(out, 0);   // ch0 = full mix
+    A.init({ ctx: off, out: out });
+    var B = A._buses(); ['music', 'ambience', 'sfx', 'bells'].forEach(function (k, i) { tap(B[k], i + 1); });
+    actions.sort(function (a, b) { return a[0] - b[0]; });
+    var ai = 0, step = 0.025, errs = [];
+    function at(k) {
+      off.suspend(k * step).then(function () {
+        while (ai < actions.length && actions[ai][0] <= off.currentTime + 1e-9) {
+          try { new Function('KAudio', actions[ai][1])(A); } catch (e) { errs.push(String(e)); }
+          ai++;
+        }
+        TICKS.forEach(function (f) { f(); });
+        if ((k + 1) * step < dur - 0.05) at(k + 1);
+        off.resume();
+      });
+    }
+    at(1);
+    var buf = await off.startRendering(), res = { stats: [], data: [], errs: errs };
+    for (var c = 0; c < CH; c++) {
+      var x = buf.getChannelData(c), nan = 0, pk = 0, clip = 0, i16 = new Int16Array(x.length);
+      for (var i = 0; i < x.length; i++) {
+        var v = x[i];
+        if (!isFinite(v)) { nan++; v = 0; }
+        var a = Math.abs(v); if (a > pk) pk = a; if (a >= 1) clip++;
+        i16[i] = Math.max(-32767, Math.min(32767, Math.round(v * 32767)));
+      }
+      res.stats.push({ nan: nan, peak: pk, clip: clip });
+      var u = new Uint8Array(i16.buffer), s = '';
+      for (var j = 0; j < u.length; j += 8192) s += String.fromCharCode.apply(null, u.subarray(j, j + 8192));
+      res.data.push(btoa(s));
+    }
+    return res;
+  };
+  if (RENDER) return;
+
+  // ---- audition UI ----
+  function ensure() { A.init(); }
+  var ladder = 0;
+  function seq(list) { list.forEach(function (it) { setTimeout(function () { it[1](); }, it[0] * 1000); }); }
+  var groups = [
+    ['SETUP', [
+      ['init', ensure],
+      ['toggleMute', function () { console.log('muted', A.toggleMute()); }],
+      ['isMuted', function () { console.log('isMuted', A.isMuted()); }]
+    ]],
+    ['MODES (bible §6)', A.MODES.map(function (m) { return ['setMode ' + m, function () { A.setMode(m); }]; })],
+    ['COW BELLS (Bella, Nora, Wachtel, Albula, Wanda)', [0, 1, 2, 3, 4].map(function (i) { return ['bell ' + i, function () { A.bell(i); }]; })
+      .concat([0, 1, 2, 3, 4].map(function (i) { return ['bell ' + i + ' loud', function () { A.bell(i, true); }]; }))],
+    ['THE TIP', [
+      ['coin next (exact)', function () { A.coin(ladder++, 'exact'); }],
+      ['coin next (plus1, kind)', function () { A.coin(ladder++, 'plus1'); }],
+      ['coin short', function () { A.coin(ladder, 'short'); }],
+      ['coin change', function () { A.coin(ladder++, 'change'); }],
+      ['reset ladder', function () { ladder = 0; }],
+      ['a whole dusk', function () {
+        A.setMode('dusk'); A.sfx('doorOpen'); var t = 2.5, kinds = ['exact', 'exact', 'round', 'exact', 'short', 'drawing', 'exact', 'plus1', 'debt'];
+        var L = [[t, function () { A.sfx('tip'); }]]; t += 0.2;
+        kinds.forEach(function (k, i) { L.push([t, function () { A.coin(i, k); }]); t += Math.max(0.11, 0.26 * Math.pow(0.93, i)); });
+        L.push([t + 0.3, function () { A.sfx('note'); }], [t + 0.9, function () { A.dayTotal(40, 38); }]);
+        seq(L);
+      }],
+      ['ladder 0..15', function () { var L = []; for (var i = 0; i < 16; i++) (function (i) { L.push([i * 0.22, function () { A.coin(i, 'exact'); }]); })(i); seq(L); }],
+      ['dayTotal 22/21 (in dusk: phrase A)', function () { A.dayTotal(22, 21); }]
+    ]],
+    ['HELICOPTER', ['approach', 'hover', 'set', 'leave'].map(function (p) { return ['heli ' + p, function () { A.heli(p); }]; })
+      .concat([['whole delivery', function () { A.setMode('heli'); seq([[0, function () { A.heli('approach'); }], [4, function () { A.heli('hover'); }], [7, function () { A.heli('set'); }], [8.2, function () { A.bell(4, true); }], [9.5, function () { A.heli('leave'); }]]); }]])],
+    ['SUMMER', [['horn', function () { A.horn(); }], ['summer(true)', function () { A.summer(true); }], ['summer(false)', function () { A.summer(false); }]]],
+    ['SFX (bible §6)', A.SFX_NAMES.map(function (n) { return [n, function () { A.sfx(n); }]; })
+      .concat([['drop eier', function () { A.sfx('drop', 'eier'); }], ['drop kaese', function () { A.sfx('drop', 'kaese'); }],
+               ['clinkMuffled x5', function () { A.sfx('clinkMuffled', 5); }], ['nosuch (no-op)', function () { A.sfx('nosuch'); }]])]
+  ];
+  var rootEl = document.getElementById('groups');
+  groups.forEach(function (g) {
+    var h = document.createElement('h2'); h.textContent = g[0]; rootEl.appendChild(h);
+    g[1].forEach(function (b) {
+      var el = document.createElement('button'); el.textContent = b[0]; el.dataset.api = b[0];
+      el.addEventListener('click', function () { ensure(); b[1](); });
+      rootEl.appendChild(el);
+    });
+  });
+  setInterval(function () {
+    document.getElementById('state').textContent = JSON.stringify(A._state(), null, 1) + '\nlevel ' + (+A._meter()).toFixed(1) + ' dB RMS';
+  }, 250);
+})();
+</script>
+</body>
+</html>

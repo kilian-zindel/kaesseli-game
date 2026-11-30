@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#E3DEC5">
+<link rel="icon" href="data:,">
+<title>Kässeli</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@500&family=Nanum+Pen+Script&display=swap" rel="stylesheet">
+<style>
+html,body{margin:0;height:100%;background:#E3DEC5;overflow:hidden}
+canvas{display:block;touch-action:none;-webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<script src="rules.js"></script>
+<script src="profile.js"></script>
+<script src="assets.js"></script>
+<script src="audio.js"></script>
+<script src="game.js"></script>
+<script>
+(function () {
+  try {
+    if (!/[?&]dev(=|&|$)/.test(location.search)) return;
+    var s = document.createElement('script');
+    s.src = 'dev/dev.js';
+    document.body.appendChild(s);
+  } catch (e) { /* never break the game */ }
+})();
+</script>
+</body>
+</html>

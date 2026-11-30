@@ -1,0 +1,902 @@
+/* Kässeli: audio.js
+ * The herd's bells, the spruce box, the wind off the Lenzerhorn, and Gion's
+ * Ländler (clarinet, Schwyzerörgeli, plucked bass) heard only at dusk and at
+ * summer's end. Silence is the default. Pure WebAudio, no samples.
+ *
+ * window.KAudio (and module.exports under node). Every public method is a
+ * silent no-op before init() or without WebAudio, and never throws.
+ */
+(function (root) {
+  'use strict';
+
+  var STORE_KEY = 'kaesseli.mute';
+  var MASTER = 0.8;
+  var LOOK = 0.12;              // scheduler lookahead, s
+  var TICK_MS = 25;
+  var BPM = 92, BEAT = 60 / BPM;
+  var MAX_BELLS = 20;           // bell voices, oldest stolen
+  var FADE_TAU = 0.9;           // bus crossfade time constant (~2.7 s to settle)
+
+  var ctx = null, ownCtx = false, N = null, mode = 'silent', muted = false;
+  var Q = [];                   // scheduled events {t, fn, tag}
+  var bellVoices = [];
+  var listening = false, stale = false, mediaEl = null;
+  var S = { timer: null, herd: 4, herdNext: [], swellNext: 0, swellN: 0,
+            duskPlayed: false, endUntil: 0, heli: null };
+
+  try { muted = !!(root.localStorage && root.localStorage.getItem(STORE_KEY) === '1'); } catch (e) { /* private mode */ }
+
+  function warn(e) { try { if (root.console) root.console.warn('[KAudio]', e); } catch (x) { /* nothing */ } }
+
+  /* ------------------------------------------------------------------ */
+  /* Helpers                                                              */
+  /* ------------------------------------------------------------------ */
+  function mtof(m) { return 440 * Math.pow(2, (m - 69) / 12); }
+  function rnd(a, b) { return a + Math.random() * (b - a); }
+  function jit(x, p) { p = p == null ? 0.04 : p; return x * (1 + rnd(-p, p)); }
+  function hum() { return rnd(-0.006, 0.006); }
+  function now() { return ctx.currentTime + 0.01; }
+  function nyq(f) { return f < ctx.sampleRate * 0.45; }
+
+  function hash(s) {
+    var h = 2166136261 >>> 0; s = String(s);
+    for (var i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); }
+    return h >>> 0;
+  }
+  function mulberry(a) {
+    return function () {
+      a |= 0; a = a + 0x6D2B79F5 | 0;
+      var t = Math.imul(a ^ a >>> 15, 1 | a);
+      t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+      return ((t ^ t >>> 14) >>> 0) / 4294967296;
+    };
+  }
+
+  function G(v, dest) { var g = ctx.createGain(); g.gain.value = v; if (dest) g.connect(dest); return g; }
+  function F(type, f, q, dest) {
+    var b = ctx.createBiquadFilter(); b.type = type; b.frequency.value = f;
+    if (q != null) b.Q.value = q; if (dest) b.connect(dest); return b;
+  }
+  function O(type, f, t, stop, dest) {
+    var o = ctx.createOscillator();
+    if (typeof type === 'string') o.type = type; else o.setPeriodicWave(type);
+    o.frequency.setValueAtTime(f, t);
+    if (dest) o.connect(dest);
+    o.start(t); o.stop(stop);
+    return o;
+  }
+  function Nz(kind, t, stop, dest) {
+    var s = ctx.createBufferSource(); s.buffer = N.buf[kind]; s.loop = true;
+    if (dest) s.connect(dest);
+    s.start(t, Math.random() * (s.buffer.duration - 0.3)); s.stop(stop);
+    return s;
+  }
+  // percussive: exponential up in att, down over dec (never starts or ends at non-zero)
+  function perc(p, t, peak, att, dec) {
+    peak = Math.max(peak, 0.0002);
+    p.setValueAtTime(0.0001, t);
+    p.exponentialRampToValueAtTime(peak, t + att);
+    p.exponentialRampToValueAtTime(0.0001, t + att + dec);
+  }
+  function ahr(p, t, peak, att, hold, rel) {
+    peak = Math.max(peak, 0.0002);
+    p.setValueAtTime(0.0001, t);
+    p.exponentialRampToValueAtTime(peak, t + att);
+    p.setValueAtTime(peak, t + att + Math.max(hold, 0.001));
+    p.exponentialRampToValueAtTime(0.0001, t + att + Math.max(hold, 0.001) + rel);
+  }
+  // clusters of tiny attacks: gravel crunch, paper, chalk, coins tumbling
+  function grains(p, t, dur, n, peak, dec, times) {
+    p.setValueAtTime(0, t);
+    var ts = times || [];
+    if (!times) { for (var i = 0; i < n; i++) ts.push(t + Math.random() * dur); ts.sort(); }
+    var top = Math.floor(Math.random() * ts.length);   // one grain always at full level: steadier peaks
+    ts.forEach(function (ti, i) {
+      p.setTargetAtTime(peak * (i === top ? 1 : rnd(0.35, 1)), ti, 0.0006);
+      p.setTargetAtTime(0, ti + 0.0025, dec * rnd(0.6, 1.4));
+    });
+    p.setTargetAtTime(0, t + dur + dec * 3, 0.01);
+  }
+  // filtered noise voice; returns {g, f}
+  function nz(t, dur, o, dest) {
+    var g = G(0, dest || N.sfxIn);
+    var f = F(o.type || 'bandpass', o.f, o.q == null ? 1 : o.q, g);
+    if (o.fEnd) { f.frequency.setValueAtTime(o.f, t); f.frequency.exponentialRampToValueAtTime(o.fEnd, t + dur); }
+    Nz(o.kind || 'pink', t, t + dur + 0.08, f);
+    return { g: g, f: f };
+  }
+  // pitched hit
+  function tone(t, o, dest) {
+    if (!nyq(o.f)) return null;
+    var g = G(0, dest || N.sfxIn);
+    var osc = O(o.type || 'sine', o.f, t, t + (o.att || 0.003) + o.dur + 0.05, g);
+    if (o.fEnd) osc.frequency.exponentialRampToValueAtTime(o.fEnd, t + o.dur);
+    perc(g.gain, t, o.g, o.att || 0.003, o.dur);
+    return g;
+  }
+
+  function makeNoise(kind, secs) {
+    var sr = ctx.sampleRate, len = Math.floor(sr * secs);
+    var b = ctx.createBuffer(1, len, sr), d = b.getChannelData(0);
+    var i, w, last = 0, peak = 0, b0 = 0, b1 = 0, b2 = 0, b3 = 0, b4 = 0, b5 = 0, b6 = 0;
+    for (i = 0; i < len; i++) {
+      w = Math.random() * 2 - 1;
+      if (kind === 'pink') {
+        b0 = 0.99886 * b0 + w * 0.0555179; b1 = 0.99332 * b1 + w * 0.0750759;
+        b2 = 0.96900 * b2 + w * 0.1538520; b3 = 0.86650 * b3 + w * 0.3104856;
+        b4 = 0.55000 * b4 + w * 0.5329522; b5 = -0.7616 * b5 - w * 0.0168980;
+        d[i] = b0 + b1 + b2 + b3 + b4 + b5 + b6 + w * 0.5362; b6 = w * 0.115926;
+      } else { last = (last + 0.02 * w) / 1.02; d[i] = last; }
+      if (Math.abs(d[i]) > peak) peak = Math.abs(d[i]);
+    }
+    var fade = Math.floor(sr * 0.05), k;
+    for (i = 0; i < len; i++) d[i] /= (peak || 1);
+    for (i = 0; i < fade; i++) { k = i / fade; d[i] = d[i] * k + d[len - fade + i] * (1 - k); }
+    return b;
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* Graph                                                                */
+  /* ------------------------------------------------------------------ */
+  // voices -> buses (music, ambience, bells, sfx) -> mix -> compressor -> master -> out
+  function build(out) {
+    N = { buf: {} };
+    N.buf.pink = makeNoise('pink', 4);
+    N.buf.brown = makeNoise('brown', 4);
+    var t = ctx.currentTime;
+    N.master = G(muted ? 0 : MASTER, out);
+    N.comp = ctx.createDynamicsCompressor();
+    N.comp.threshold.value = -6; N.comp.knee.value = 4; N.comp.ratio.value = 6;
+    N.comp.attack.value = 0.003; N.comp.release.value = 0.25;
+    N.comp.connect(N.master);
+    N.mix = G(1, N.comp);
+    N.music = G(1, N.mix);
+    N.ambience = G(0, N.mix);
+    N.bells = G(1, N.mix);
+    N.sfx = G(1, N.mix);
+    N.door = F('lowpass', 18000, 0.5, N.sfx);     // shut door: 1.2 kHz in 'day'
+    N.sfxIn = G(1, N.door);
+    N.analyser = ctx.createAnalyser(); N.analyser.fftSize = 2048; N.master.connect(N.analyser);
+
+    // open air: a short slap off the barn, lowpassed. Not a room.
+    N.room = G(1);
+    var d1 = ctx.createDelay(1), d2 = ctx.createDelay(1), rl = F('lowpass', 2200, 0.5), fb = G(0.28), ret = G(0.55, N.mix);
+    d1.delayTime.value = 0.073; d2.delayTime.value = 0.131;
+    N.room.connect(d1); N.room.connect(d2); d1.connect(rl); d2.connect(rl); rl.connect(ret); rl.connect(fb); fb.connect(d1);
+    N.musicSend = G(0.16, N.room); N.music.connect(N.musicSend);
+    N.bellSend = G(0.22, N.room); N.bells.connect(N.bellSend);
+
+    // the mountain answers: 1.1 s echo off the Lenzerhorn
+    N.echo = G(1);
+    var ed = ctx.createDelay(3), el = F('lowpass', 1400, 0.5), ef = G(0.3), eo = G(0.42, N.mix);
+    ed.delayTime.value = 1.1; N.echo.connect(ed); ed.connect(el); el.connect(eo); el.connect(ef); ef.connect(ed);
+
+    // wind: bandpassed pink drifting 250..700 Hz, gusts on incommensurate LFOs, plus a brown floor
+    var W = 0.015;
+    var wbp = F('bandpass', 470, 0.8), wg = G(0.5 * W, N.ambience);
+    wbp.connect(wg); Nz('pink', t, t + 1e7, wbp);
+    function lfo(hz, depth, param) { var o = ctx.createOscillator(); o.frequency.value = hz; var g = G(depth); o.connect(g); g.connect(param); o.start(t); return o; }
+    lfo(1 / 11, 130, wbp.frequency); lfo(1 / 17, 100, wbp.frequency);
+    lfo(1 / 13, 0.26 * W, wg.gain); lfo(1 / 7.3, 0.12 * W, wg.gain);
+    var wlp = F('lowpass', 320, 0.5), wg2 = G(0.45 * W, N.ambience);
+    wlp.connect(wg2); Nz('brown', t, t + 1e7, wlp);
+    lfo(1 / 19, 0.18 * W, wg2.gain);
+
+    // clarinet: odd harmonics strong, evens weak
+    var im = [0, 1, 0.06, 0.5, 0.05, 0.28, 0.03, 0.14, 0.02, 0.07, 0.01, 0.035];
+    N.clarWave = ctx.createPeriodicWave(new Float32Array(im.length), new Float32Array(im));
+    // rotor blade pulse
+    var rp = [0, 1, 0.6, 0.35, 0.2, 0.1];
+    N.rotorWave = ctx.createPeriodicWave(new Float32Array(rp.length), new Float32Array(rp));
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* Bells                                                                */
+  /* ------------------------------------------------------------------ */
+  // each cow: her own seeded bell. Ranges never overlap, so she is known by ear.
+  var COW_BASE = [
+    { lo: 560, hi: 640, kind: 'glocke' },   // Bella
+    { lo: 700, hi: 780, kind: 'glocke' },   // Nora
+    { lo: 470, hi: 520, kind: 'glocke' },   // Wachtel
+    { lo: 880, hi: 980, kind: 'schelle' },  // Albula, the grey one: a forged Schelle
+    { lo: 370, hi: 400, kind: 'glocke' }    // Wanda, flown in: the deepest
+  ];
+  var cowSpecs = {};
+  function cowSpec(i) {
+    if (cowSpecs[i]) return cowSpecs[i];
+    var r = mulberry(hash('kaesseli.cow.' + i)), base = COW_BASE[i % 5] || COW_BASE[0];
+    var f0 = base.lo + r() * (base.hi - base.lo);
+    if (i >= 5) f0 *= 1 + 0.07 * Math.floor(i / 5);
+    var sch = base.kind === 'schelle', bright = 0.75 + r() * 0.5;
+    var R = [1, 1.47, 2.09, 2.56, 3.39], W = [1, 0.62, 0.5, 0.32, 0.2], D = [1.5, 1.1, 0.8, 0.5, 0.3];
+    var parts = R.map(function (ratio, k) {
+      return { r: ratio * (1 + (r() * 2 - 1) * 0.02), w: W[k] * Math.pow(bright, k) * (sch && k ? 1.2 : 1),
+               d: D[k] * (sch ? 0.6 : 1) * (0.85 + r() * 0.3) };
+    });
+    cowSpecs[i] = { f0: f0, parts: parts, clank: 2.2 + r() * 1.2 };
+    return cowSpecs[i];
+  }
+  // the Kässeli's own bell: a small brass Glocke, more harmonic so the ladder sings in tune
+  var BOX = { f0: 440, parts: [{ r: 1, w: 1, d: 1.3 }, { r: 2.0, w: 0.32, d: 0.7 }, { r: 3.01, w: 0.12, d: 0.4 }, { r: 4.18, w: 0.05, d: 0.2 }], clank: 3.1 };
+  var TREICHEL = [
+    { f0: 138, parts: [{ r: 1, w: 1, d: 2.6 }, { r: 1.52, w: 0.6, d: 1.8 }, { r: 2.13, w: 0.4, d: 1.2 }, { r: 2.7, w: 0.25, d: 0.8 }, { r: 3.6, w: 0.12, d: 0.5 }], clank: 1.6 },
+    { f0: 156, parts: [{ r: 1, w: 1, d: 2.4 }, { r: 1.49, w: 0.6, d: 1.7 }, { r: 2.18, w: 0.38, d: 1.1 }, { r: 2.74, w: 0.24, d: 0.7 }, { r: 3.55, w: 0.1, d: 0.45 }], clank: 1.6 }
+  ];
+  var CHURCH = { f0: 293.7, parts: [{ r: 0.5, w: 0.5, d: 6 }, { r: 1, w: 1, d: 4.5 }, { r: 1.2, w: 0.6, d: 3.5 }, { r: 1.5, w: 0.4, d: 3 }, { r: 2, w: 0.35, d: 2.4 }, { r: 2.5, w: 0.15, d: 1.8 }, { r: 3, w: 0.1, d: 1.2 }], clank: 1.2 };
+
+  function stealBells() {
+    var t = ctx.currentTime;
+    bellVoices = bellVoices.filter(function (v) { return v.end > t; });
+    while (bellVoices.length >= MAX_BELLS) {
+      var v = bellVoices.shift();
+      try { v.g.gain.setTargetAtTime(0, t, 0.015); v.srcs.forEach(function (s) { s.stop(t + 0.12); }); } catch (e) { /* already stopped */ }
+    }
+  }
+  // o: {vel, lp, dest, pj (pitch mult), bright (extra high partial), send}
+  function strike(spec, t, o) {
+    stealBells();
+    var dest = o.dest || N.bells, vel = o.vel, pj = o.pj || 1;
+    var g = G(1), lp = F('lowpass', o.lp || 4000, 0.5, dest); g.connect(lp);
+    if (o.send) { var s = G(o.send, o.send2 || N.echo); g.connect(s); }
+    var srcs = [], end = t, norm = 1 / 5.5;
+    spec.parts.forEach(function (p) {
+      var f = spec.f0 * p.r * pj; if (!nyq(f)) return;
+      var pg = G(0, g); perc(pg.gain, t, vel * p.w * norm, 0.002, p.d);
+      srcs.push(O('sine', f, t, t + p.d + 0.1, pg)); end = Math.max(end, t + p.d + 0.1);
+    });
+    if (o.bright) {   // kind coin: the +12 partial, brighter
+      var f2 = spec.f0 * 2 * pj;
+      if (nyq(f2)) { var bg = G(0, g); perc(bg.gain, t, vel * 0.55 * norm, 0.002, 0.9); srcs.push(O('sine', f2, t, t + 1, bg)); }
+      var f4 = spec.f0 * 4.02 * pj;
+      if (nyq(f4)) { var tg = G(0, g); perc(tg.gain, t, vel * 0.18 * norm, 0.001, 0.25); srcs.push(O('sine', f4, t, t + 0.3, tg)); }
+    }
+    // clapper clank: a few ms of bandpassed noise
+    var cg = G(0, g), cf = F('bandpass', Math.min(spec.f0 * spec.clank * pj, ctx.sampleRate * 0.4), 1.4, cg);
+    perc(cg.gain, t, vel * 0.3, 0.0015, 0.014);
+    srcs.push(Nz('pink', t, t + 0.06, cf));
+    bellVoices.push({ g: g, srcs: srcs, end: end });
+  }
+
+  function cowStrike(i, t, vel, lp, bounces, dest) {
+    var spec = cowSpec(i), pj = jit(1, 0.015);
+    strike(spec, t, { vel: vel, lp: lp, pj: pj, dest: dest });
+    var dt = 0;
+    for (var b = 1; b < bounces; b++) {   // the clapper swings back: klong, klong
+      dt += rnd(0.11, 0.22);
+      strike(spec, t + dt, { vel: vel * rnd(0.3, 0.55) / b, lp: lp, pj: pj, dest: dest });
+    }
+  }
+
+  // herd behaviour per mode: grazing strikes, Poisson-ish
+  var HERD = {
+    title:   { gap: [9, 16], lp: 1600, vel: 0.35 },
+    morning: { gap: [3, 6], lp: 3800, vel: 0.6 },
+    day:     { gap: [5, 9], lp: 2400, vel: 0.5 },
+    dusk:    { gap: [6, 11], lp: 2800, vel: 0.5 },
+    heli:    { gap: [3, 6], lp: 3800, vel: 0.6 },
+    end:     { gap: [2.2, 3.4], lp: 2600, vel: 0.4 }
+  };
+  function reseedHerd(t) {
+    var h = HERD[mode]; S.herdNext = [];
+    for (var i = 0; i < 8; i++) S.herdNext.push(h ? t + rnd(0.4, h.gap[1]) : Infinity);
+  }
+  function churchBell(t) {
+    for (var k = 0; k < 4; k++) {
+      strike(CHURCH, t + k * rnd(2.1, 2.4), { vel: 0.3, lp: 1500, pj: jit(1, 0.003), send: 0.35 });
+    }
+  }
+  function treichel(t, which, vel) {
+    var sp = TREICHEL[which % 2];
+    strike(sp, t, { vel: vel, lp: 1300, dest: N.music, pj: jit(1, 0.01) });
+    var g = G(0, N.music), f = F('lowpass', 380, 0.7, g);  // hammered sheet: a body thump
+    perc(g.gain, t, vel * 0.25, 0.004, 0.18); Nz('brown', t, t + 0.3, f);
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* The trio                                                             */
+  /* ------------------------------------------------------------------ */
+  // Schwyzerörgeli: three reeds (one at pitch, two an octave up, +4 / -3 cents), bellows envelope
+  function orgel(notes, t, dur, vel, att, rel, dest) {
+    var out = G(0, dest || N.music), l1 = F('lowpass', 2000, 0.6), l2 = F('lowpass', 2800, 0.5, out);
+    l1.connect(l2);
+    ahr(out.gain, t, vel, att, dur, rel);
+    var end = t + att + dur + rel + 0.05, n = 1 / Math.sqrt(notes.length);
+    notes.forEach(function (m) {
+      var f = mtof(m), ng = G(n * 0.5, l1);
+      O('sawtooth', f, t, end, ng);
+      var g2 = G(n * 0.22, l1);
+      O('sawtooth', 2 * f * Math.pow(2, 4 / 1200), t, end, g2);
+      O('sawtooth', 2 * f * Math.pow(2, -3 / 1200), t, end, g2);
+    });
+  }
+  function clar(m, t, dur, vel, dest) {
+    var f = mtof(m), end = t + dur + 0.15;
+    var g = G(0, dest || N.music), lp = F('lowpass', 2400, 0.5, g);
+    var o = O(N.clarWave, f, t, end, lp);
+    o.frequency.setValueAtTime(f * Math.pow(2, -12 / 1200), t);   // a small scoop into the note
+    o.frequency.exponentialRampToValueAtTime(f, t + 0.04);
+    if (dur > 0.5) {
+      var v = O('sine', jit(5.2, 0.05), t, end), vg = G(0); v.connect(vg); vg.connect(o.frequency);
+      vg.gain.setValueAtTime(0, t + 0.2); vg.gain.linearRampToValueAtTime(f * 0.0045, t + Math.min(0.7, dur * 0.7));
+    }
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(vel, t + 0.045);
+    g.gain.linearRampToValueAtTime(vel * 0.82, t + Math.max(0.06, dur * 0.75));
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur + 0.1);
+    var b = nz(t, 0.08, { f: Math.min(f * 2, 4000), q: 1.2 }, g);   // breath at the attack
+    perc(b.g.gain, t, 0.05, 0.01, 0.06);
+  }
+  function bassPluck(m, t, dur, vel) {
+    var f = mtof(m), g = G(0, N.music), lp = F('lowpass', 650, 0.6, g);
+    perc(g.gain, t, vel, 0.006, dur);
+    O('triangle', f, t, t + dur + 0.1, lp);
+    var s = G(0.7, lp); O('sine', f, t, t + dur + 0.1, s);
+  }
+
+  var CH = { A: [57, 61, 64], D: [57, 62, 66], E7: [56, 59, 62, 64] };
+  var BASS = { A: [45, 40], D: [38, 45], E7: [40, 47] };
+  // "Gion's Ländler", 3/4, A major, 16 bars AABB. [midi, beats]. Opens with the Postauto horn.
+  var TUNE = {
+    A1: { ch: ['A', 'A', 'E7', 'A'], bars: [
+      [[73, 1], [76, 1], [81, 1]],
+      [[81, 0.5], [80, 0.5], [78, 0.5], [76, 0.5], [73, 1]],
+      [[74, 0.5], [76, 0.5], [78, 0.5], [76, 0.5], [74, 0.5], [71, 0.5]],
+      [[73, 1], [69, 2]]] },
+    A2: { ch: ['A', 'A', 'E7', 'A'], bars: [
+      [[73, 1], [76, 1], [81, 1]],
+      [[83, 0.5], [81, 0.5], [80, 0.5], [78, 0.5], [76, 1]],
+      [[74, 0.5], [78, 0.5], [83, 1], [80, 1]],
+      [[81, 2], [76, 0.5], [78, 0.5]]] },
+    B1: { ch: ['D', 'D', 'A', 'E7'], bars: [
+      [[81, 1.5], [78, 0.5], [74, 1]],
+      [[76, 0.5], [78, 0.5], [74, 2]],
+      [[73, 0.5], [74, 0.5], [76, 0.5], [78, 0.5], [80, 1]],
+      [[83, 1], [80, 1], [76, 1]]] },
+    B2: { ch: ['D', 'A', 'E7', 'A'], bars: [
+      [[78, 1], [81, 1], [78, 0.5], [74, 0.5]],
+      [[76, 1], [73, 1], [69, 1]],
+      [[74, 0.5], [73, 0.5], [71, 1], [80, 1]],
+      [[81, 3]]] }
+  };
+  var AMAJ = { 9: 1, 11: 1, 1: 1, 2: 1, 4: 1, 6: 1, 8: 1 };
+  function thirdBelow(m) { return AMAJ[(m - 3) % 12] ? m - 3 : m - 4; }
+
+  var LV = { clar: 0.15, org: 0.065, orgMel: 0.045, bass: 0.26, treichel: 0.38 };
+
+  function ev(t, fn, tag) { Q.push({ t: t, fn: fn, tag: tag || 'music' }); }
+  function sortQ() { Q.sort(function (a, b) { return a.t - b.t; }); }
+
+  // o: {intro: bars, rit: bool, harm: bool (örgeli thirds in B), treichel: bool, soft: 0..1}
+  function playTune(t0, secs, o) {
+    o = o || {};
+    var bars = [], k, i;
+    for (k = 0; k < (o.intro || 0); k++) bars.push({ ch: 'A', mel: null, sec: '' });
+    secs.forEach(function (s) { TUNE[s].bars.forEach(function (mel, j) { bars.push({ ch: TUNE[s].ch[j], mel: mel, sec: s }); }); });
+    var nb = bars.length * 3, bt = [t0];
+    for (k = 0; k < nb + 3; k++) {
+      var len = BEAT;
+      if (o.rit && k >= nb - 6) len *= 1 + 0.07 * (k - (nb - 6) + 1);
+      bt.push(bt[k] + len);
+    }
+    function at(p) { var j = Math.floor(p), fr = p - j; return bt[j] + (bt[j + 1] - bt[j]) * fr; }
+    var soft = o.soft == null ? 1 : o.soft, last = bars.length - 1;
+    bars.forEach(function (b, bi) {
+      var p0 = bi * 3, isLast = bi === last;
+      var root = BASS[b.ch][bi % 2], vb = LV.bass * soft;
+      if (isLast) {
+        ev(at(p0) + hum(), function (t) { bassPluck(45, t, 2.4, vb); });
+        ev(at(p0) + 0.02, function (t) { orgel(CH.A, t, at(p0 + 3) - at(p0), LV.org * soft * 1.1, 0.12, 1.2); });
+      } else {
+        ev(at(p0) + hum(), function (t) { bassPluck(root, t, 0.75, vb * jit(1, 0.05)); });
+        [1, 2].forEach(function (beat) {   // the lazy afterbeat
+          ev(at(p0 + beat) + 0.012 + hum(), function (t) { orgel(CH[b.ch], t, BEAT * 0.36, LV.org * soft * jit(1, 0.05) * (beat === 2 ? 0.85 : 1), 0.012, 0.09); });
+        });
+      }
+      if (o.treichel) ev(at(p0) + hum(), function (t) { treichel(t, bi, LV.treichel * soft); });
+      if (b.mel) {
+        var p = p0;
+        b.mel.forEach(function (n) {
+          var st = at(p), en = at(p + n[1]), m = n[0], d = en - st - 0.02;
+          if (isLast && bi === last) d += 0.6;     // let the last note sit
+          ev(st + hum(), function (t) { clar(m, t, d, LV.clar * soft * jit(1, 0.05)); });
+          if (o.harm && b.sec.charAt(0) === 'B') {
+            ev(st + hum(), function (t) { orgel([thirdBelow(m)], t, Math.max(0.05, d - 0.05), LV.orgMel * soft, 0.025, 0.12); });
+          }
+          p += n[1];
+        });
+      }
+    });
+    sortQ();
+    return at(nb) + 1.5;
+  }
+
+  function orgSwell(t, chord, vel) {
+    orgel(CH[chord] || CH.A, t, rnd(2.6, 3.4), (vel || 1) * LV.org * 1.5, 0.35 + rnd(0, 0.1), 0.5 + rnd(0, 0.1));
+    bassPluck(45, t + 0.05, 2.5, LV.bass * 0.35);
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* SFX                                                                  */
+  /* ------------------------------------------------------------------ */
+  var WEIGHT = { eier: 0.15, mutschli: 0.35, salsiz: 0.3, birnbrot: 0.6, kaese: 0.85, honig: 0.55, konfi: 0.5 };
+
+  function step(t, v, light) {   // one boot on gravel
+    var n = nz(t, 0.08, { f: jit(light ? 2100 : 1700, 0.08), q: 0.7 });
+    grains(n.g.gain, t, light ? 0.05 : 0.07, light ? 6 : 10, v, 0.006);
+    tone(t, { f: jit(light ? 120 : 95), fEnd: 60, dur: 0.05, g: v * (light ? 0.35 : 0.6), att: 0.004 });
+  }
+  function knock(t, v, f, q, dec) {
+    var n = nz(t, dec + 0.02, { f: jit(f), q: q });
+    perc(n.g.gain, t, v, 0.0015, dec);
+    tone(t, { f: jit(f * 0.5), dur: dec * 0.9, g: v * 0.35 });
+  }
+  function click(t, v, f) { var n = nz(t, 0.02, { f: jit(f), q: 2.5 }); perc(n.g.gain, t, v, 0.0008, 0.012); }
+  function chalk(t, v) {
+    for (var s = 0; s < 4; s++) {
+      var t0 = t + s * 0.17 + rnd(0, 0.03), d = rnd(0.08, 0.14);
+      var n = nz(t0, d, { f: jit(2600, 0.1), q: 1.1 });
+      grains(n.g.gain, t0, d, 14, v, 0.004);
+    }
+  }
+
+  var SFX = {
+    pick: function (t, v) {    // paper lift
+      var n = nz(t, 0.14, { f: jit(1600), fEnd: jit(2900), q: 1.1 }); perc(n.g.gain, t, v * 0.6, 0.03, 0.1);
+      var a = nz(t, 0.14, { f: jit(450), q: 0.7 }); perc(a.g.gain, t, v * 0.4, 0.04, 0.1);
+    },
+    drop: function (t, v, good) {   // matte thunk pitched by weight
+      var w = WEIGHT[good] != null ? WEIGHT[good] : (typeof good === 'number' ? good : 0.45);
+      var f = jit(210 - 100 * w);
+      tone(t, { f: f, fEnd: f * 0.55, dur: 0.09 + 0.05 * w, g: v * (0.7 + 0.4 * w), att: 0.002 });
+      var n = nz(t, 0.06, { type: 'lowpass', f: jit(700 - 200 * w), q: 0.7 }); perc(n.g.gain, t, v * 0.55, 0.002, 0.045);
+    },
+    clink: function (t, v) {   // a glass jar beside a glass jar
+      [[0, 1], [rnd(0.025, 0.04), 0.6]].forEach(function (h) {
+        var f = jit(h[1] === 1 ? 2300 : 2650), th = t + h[0];
+        tone(th, { f: f, dur: 0.25, g: v * 0.5 * h[1] });
+        tone(th, { f: f * 2.31, dur: 0.12, g: v * 0.22 * h[1] });
+        tone(th, { f: f * 3.9, dur: 0.06, g: v * 0.1 * h[1] });
+        click(th, v * 0.3 * h[1], 5000);
+      });
+    },
+    tag: function (t, v) {   // red pencil: 7.-
+      var tt = t;
+      for (var s = 0; s < 4; s++) {
+        var d = rnd(0.025, 0.07), n = nz(tt, d, { f: jit(2200, 0.12), q: 1.4 });
+        grains(n.g.gain, tt, d, 7, v, 0.005);
+        tt += d + rnd(0.02, 0.05);
+      }
+    },
+    latch: function (t, v) {
+      click(t, v * 0.6, 3200); knock(t + 0.004, v * 0.8, 480, 4, 0.07);
+      click(t + jit(0.07), v * 0.45, 2400);
+    },
+    doorShut: function (t, v) {
+      tone(t, { f: jit(95), fEnd: 55, dur: 0.2, g: v * 0.9, att: 0.004 });
+      var b = nz(t, 0.25, { f: jit(220), q: 2.5 }); perc(b.g.gain, t, v * 0.8, 0.003, 0.2);
+      var r = nz(t + 0.01, 0.1, { f: 900, q: 1 }); grains(r.g.gain, t + 0.01, 0.08, 6, v * 0.25, 0.006);
+      click(t + jit(0.06), v * 0.4, 2600);
+    },
+    doorOpen: function (t, v) {   // the creak: stick-slip pulses through two wood resonances
+      var d = jit(0.95, 0.08), o = ctx.createOscillator(); o.type = 'sawtooth';
+      var curve = new Float32Array(32);
+      for (var i = 0; i < 32; i++) { var k = i / 31; curve[i] = (14 + 34 * Math.sin(k * Math.PI * 0.85)) * rnd(0.85, 1.15); }
+      o.frequency.setValueCurveAtTime(curve, t, d);
+      var g = G(0, N.sfxIn), b1 = F('bandpass', jit(650), 9, g), b2 = F('bandpass', jit(1300), 7, g);
+      o.connect(b1); o.connect(b2);
+      ahr(g.gain, t, v * 1.6, 0.08, d - 0.3, 0.22);
+      o.start(t); o.stop(t + d + 0.05);
+    },
+    horn: function (t, v) { horn(t, v); },
+    gravel: function (t, v) { for (var s = 0; s < 3; s++) step(t + s * jit(0.2, 0.1), v * jit(1, 0.1)); },
+    stick: function (t, v) {   // Nonna: stick, step, stick, step
+      for (var s = 0; s < 2; s++) {
+        var ts = t + s * jit(0.34, 0.08);
+        knock(ts, v * 0.8, 1300, 6, 0.035);
+        step(ts + jit(0.13), v * 0.45, true);
+      }
+    },
+    bikebell: function (t, v) {   // ring-ring, a little way off
+      [0, jit(0.2, 0.1)].forEach(function (dt, k) {
+        var f = jit(2100, 0.02), th = t + dt;
+        for (var h = 0; h < 3; h++) {
+          var tt = th + h * 0.022, a = v * (1 - h * 0.25) * (k ? 0.85 : 1);
+          tone(tt, { f: f, dur: 0.45, g: a * 0.45 });
+          tone(tt, { f: f * 1.59, dur: 0.25, g: a * 0.2 });
+          tone(tt, { f: f * 2.24, dur: 0.12, g: a * 0.1 });
+        }
+      });
+    },
+    tyre: function (t, v) {   // thin tyres passing on gravel
+      var d = jit(0.75, 0.1);
+      var n = nz(t, d, { f: jit(950), fEnd: jit(550), q: 0.8 }); ahr(n.g.gain, t, v * 0.6, 0.28, 0.05, d - 0.33);
+      var c = nz(t, d, { f: jit(2000), q: 1.2 }); grains(c.g.gain, t + 0.1, d - 0.25, 18, v * 0.35, 0.004);
+    },
+    cardoor: function (t, v) {   // far: a ZH car door, then the other
+      [0, jit(0.55, 0.1)].forEach(function (dt, k) {
+        var th = t + dt, a = v * (k ? 0.6 : 1), lp = G(1, N.sfxIn), f = F('lowpass', 700, 0.5);
+        f.connect(lp);
+        tone(th, { f: jit(80), fEnd: 48, dur: 0.16, g: a * 0.9, att: 0.004 }, f);
+        var n = nz(th, 0.14, { type: 'lowpass', f: 420, q: 0.7 }, f); perc(n.g.gain, th, a * 0.7, 0.003, 0.12);
+        var e = G(0.25, N.echo); lp.connect(e);
+      });
+    },
+    scuff: function (t, v) {   // school kids: quick light scuffs
+      [0, jit(0.13), jit(0.3)].forEach(function (dt, k) {
+        var th = t + dt, d = rnd(0.06, 0.09);
+        var n = nz(th, d, { f: jit(700), fEnd: jit(1500), q: 0.9 }); perc(n.g.gain, th, v * (k === 1 ? 0.7 : 1), 0.02, d);
+      });
+    },
+    clinkMuffled: function (t, v, coins) {   // coins dropping into a shut spruce box
+      var n = Math.max(1, Math.min(8, coins | 0 || 2)), out = G(1, N.sfxIn), lp = F('lowpass', 1800, 0.6, out), tt = t;
+      for (var c = 0; c < n; c++) {
+        var b = nz(tt, 0.04, { f: jit(3000), q: 6 }, lp); perc(b.g.gain, tt, v * 0.5, 0.001, 0.03);
+        tone(tt, { f: jit(2400, 0.06), dur: 0.06, g: v * 0.18 }, lp);
+        var w = nz(tt, 0.07, { f: jit(300), q: 3 }, lp); perc(w.g.gain, tt, v * 0.6, 0.002, 0.06);
+        tt += rnd(0.07, 0.11);
+      }
+    },
+    tip: function (t, v) {   // the box lifts, coins slide out
+      knock(t, v * 0.7, 260, 3, 0.09);
+      var s = nz(t + 0.06, 0.45, { f: jit(2200), q: 0.6 }); ahr(s.g.gain, t + 0.06, v * 0.18, 0.1, 0.1, 0.25);
+      var c = nz(t + 0.06, 0.45, { f: jit(3400), q: 3 }); grains(c.g.gain, t + 0.08, 0.42, 14, v * 0.6, 0.008);
+    },
+    note: function (t, v) {   // paper flutter, slowing
+      var d = jit(0.5, 0.1), n = nz(t, d, { f: jit(1800), q: 0.8 }), ts = [], tt = t, gap = 0.028;
+      while (tt < t + d) { ts.push(tt); tt += gap * rnd(0.85, 1.15); gap *= 1.12; }
+      n.g.gain.setValueAtTime(0, t);
+      ts.forEach(function (ti, k) {
+        var a = v * 0.7 * (1 - k / (ts.length + 1));
+        n.g.gain.setTargetAtTime(a, ti, 0.002); n.g.gain.setTargetAtTime(0, ti + 0.008, 0.008);
+      });
+      n.g.gain.setTargetAtTime(0, t + d, 0.01);
+    },
+    pin: function (t, v) {   // thumbtack into the hut wall
+      tone(t, { f: jit(3800), dur: 0.012, g: v * 0.5, att: 0.0008 });
+      tone(t + 0.012, { f: jit(650), fEnd: 500, dur: 0.035, g: v * 0.6, att: 0.002 });
+      var n = nz(t + 0.012, 0.04, { f: jit(700), q: 2 }); perc(n.g.gain, t + 0.012, v * 0.2, 0.002, 0.03);
+    },
+    nail: function (t, v) {   // two hammer taps
+      [0, jit(0.26, 0.08)].forEach(function (dt, k) {
+        var th = t + dt, a = v * (k ? 1 : 0.8);
+        click(th, a * 0.5, 3000);
+        tone(th, { f: jit(2350, 0.03), dur: 0.09, g: a * 0.25 });
+        tone(th, { f: jit(3900, 0.03), dur: 0.05, g: a * 0.12 });
+        tone(th, { f: jit(170), fEnd: 110, dur: 0.06, g: a * 0.6, att: 0.002 });
+      });
+    },
+    build: function (t, v) {   // wood knock-knock
+      knock(t, v, 420, 7, 0.09);
+      knock(t + jit(0.17, 0.08), v * 0.85, 360, 7, 0.09);
+    },
+    spoil: function (t, v) {   // soft hop, hop, off to the kitchen
+      [0, jit(0.17, 0.1)].forEach(function (dt, k) {
+        var f = jit(260) * (k ? 0.85 : 1);
+        tone(t + dt, { f: f, fEnd: f * 0.7, dur: 0.1, g: v * (k ? 0.55 : 0.9), att: 0.015 });
+        var n = nz(t + dt, 0.05, { type: 'lowpass', f: 500, q: 0.6 }); perc(n.g.gain, t + dt, v * 0.3 * (k ? 0.6 : 1), 0.003, 0.04);
+      });
+    },
+    overflow: function (t, v) {   // three soft taps, going down: no room in the basket
+      [330, 290, 250].forEach(function (f, k) {
+        tone(t + k * jit(0.1, 0.08), { type: 'triangle', f: jit(f), dur: 0.07, g: v * (1 - k * 0.2), att: 0.004 });
+      });
+    },
+    tidy: function (t, v) {   // wood scrape: Nonna slides the goods to the door
+      var d = jit(0.45, 0.1), o = ctx.createOscillator(); o.type = 'sawtooth';
+      o.frequency.setValueAtTime(jit(38), t); o.frequency.linearRampToValueAtTime(jit(52), t + d);
+      var g = G(0, N.sfxIn), b = F('bandpass', jit(700), 3, g); o.connect(b);
+      ahr(g.gain, t, v * 0.8, 0.06, d - 0.18, 0.12); o.start(t); o.stop(t + d + 0.05);
+      var n = nz(t, d, { f: jit(600), fEnd: jit(900), q: 1.2 }); ahr(n.g.gain, t, v * 0.35, 0.06, d - 0.18, 0.12);
+    },
+    skip: function (t, v) {   // steps, a pause, steps going on
+      step(t, v); step(t + jit(0.2, 0.08), v * 0.9);
+      var t2 = t + jit(0.85, 0.06);
+      step(t2, v * 0.75); step(t2 + jit(0.21, 0.08), v * 0.6); step(t2 + 0.43, v * 0.45);
+    },
+    refuse: function (t, v) {   // dry wood tock
+      knock(t, v, 800, 5, 0.05);
+      tone(t, { f: jit(300), fEnd: 250, dur: 0.05, g: v * 0.4 });
+    },
+    slip: function (t, v) {   // paper tear
+      var d = jit(0.24, 0.1), n = nz(t, d, { f: jit(2600), q: 0.9 }), ts = [], tt = t;
+      while (tt < t + d) { ts.push(tt); tt += rnd(0.004, 0.016) * (1 - 0.5 * (tt - t) / d); }
+      grains(n.g.gain, t, d, 0, v, 0.004, ts);
+      var h = nz(t, d, { f: 1500, q: 0.6 }); ahr(h.g.gain, t, v * 0.15, 0.02, d - 0.08, 0.05);
+    },
+    cowTap: function (t, v, idx) { bellNow(idx | 0, true); },
+    chalk: function (t, v) { chalk(t, v); }
+  };
+  // per-SFX level trims (measured: peaks land in -6..-12 dBFS)
+  var LEVEL = { pick: 3.34, drop: 0.43, clink: 0.6, tag: 1.55, latch: 1.41, doorShut: 0.5, doorOpen: 0.5, horn: 1,
+                gravel: 0.71, stick: 1.16, bikebell: 0.45, tyre: 1.94, cardoor: 0.42, scuff: 1.48, clinkMuffled: 2.17,
+                tip: 1.8, note: 2.21, pin: 0.6, nail: 0.5, build: 1.25, spoil: 0.5, overflow: 0.5, tidy: 0.88,
+                skip: 0.67, refuse: 0.68, slip: 1.3, cowTap: 1, chalk: 1.3 };
+
+  function horn(t, v) {   // Postauto: C#5 E5 A5, far, the Lenzerhorn answers
+    v = v == null ? 1 : v;
+    var out = G(1, N.sfxIn), lp = F('lowpass', 1500, 0.6, out), e = G(0.55, N.echo); out.connect(e);
+    [[73, 0.36], [76, 0.36], [81, 0.75]].forEach(function (n, k) {
+      var th = t + k * 0.42, f = mtof(n[0]), d = n[1];
+      var g = G(0, lp);
+      ahr(g.gain, th, v * 0.17, 0.05, d - 0.1, 0.1);
+      var o1 = O('sawtooth', f, th, th + d + 0.1, g), o2 = O('square', f * 1.002, th, th + d + 0.1, G(0.4, g));
+      [o1, o2].forEach(function (o) {
+        o.frequency.setValueAtTime(f * Math.pow(2, -25 / 1200), th);
+        o.frequency.exponentialRampToValueAtTime(f, th + 0.06);
+      });
+    });
+  }
+
+  function bellNow(i, loud) {
+    var t = now();
+    if (i === 4 && S.herd < 5) S.herd = 5;
+    cowStrike(i, t, loud ? 0.95 : 0.7, loud ? 6000 : 3800, loud ? 2 : 1, loud ? N.sfx : null);
+  }
+
+  function coinNow(step, kind) {
+    var t = now(), s = Math.max(0, step | 0);
+    var out = N.sfxIn;
+    if (kind === 'short') {   // dull wood knock, no pitch
+      var n = nz(t, 0.1, { f: jit(240), q: 2.5 }); perc(n.g.gain, t, 0.55, 0.002, 0.08);
+      tone(t, { f: jit(130), fEnd: 100, dur: 0.07, g: 0.35, att: 0.003 });
+      return;
+    }
+    var DEG = [0, 2, 4, 7, 9], c = Math.min(s, 14);
+    var m = 69 + 12 * Math.floor(c / 5) + DEG[c % 5];
+    var kindly = kind === 'round' || kind === 'drawing' || kind === 'plus1' || kind === 'debt';
+    var vel = kind === 'change' ? 0.64 : 0.85, pj = mtof(m) / BOX.f0 * jit(1, 0.006);
+    strike(BOX, t, { vel: vel, lp: kindly ? 7000 : 4200, dest: out, pj: pj, bright: kindly });
+    if (c >= 10) strike(BOX, t + 0.012, { vel: vel * 0.45, lp: 4200, dest: out, pj: pj * Math.pow(2, 7 / 12) });
+    // the coin itself landing on the pile
+    var k = nz(t, 0.03, { f: jit(3600), q: 4 }); perc(k.g.gain, t, 0.12, 0.001, 0.02);
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* Modes                                                                */
+  /* ------------------------------------------------------------------ */
+  var MODES = {
+    silent:  { music: 1,    ambience: 0,    bells: 1,    door: 18000 },
+    title:   { music: 1,    ambience: 0.65, bells: 0.55, door: 18000 },
+    morning: { music: 0,    ambience: 2,    bells: 1,    door: 18000 },
+    day:     { music: 0,    ambience: 1.6,  bells: 0.4,  door: 1200 },
+    dusk:    { music: 1,    ambience: 0.5,  bells: 0.7,  door: 18000 },
+    heli:    { music: 0.25, ambience: 1.2,  bells: 0.9,  door: 18000 },
+    end:     { music: 1,    ambience: 0.4,  bells: 0.6,  door: 18000 }
+  };
+
+  function applyMode(m, t) {
+    var M = MODES[m], prev = mode;
+    mode = m;
+    N.music.gain.setTargetAtTime(M.music, t, FADE_TAU);
+    N.ambience.gain.setTargetAtTime(M.ambience, t, FADE_TAU);
+    N.bells.gain.setTargetAtTime(M.bells, t, FADE_TAU);
+    N.door.frequency.setTargetAtTime(M.door, t, 0.25);
+    reseedHerd(t);
+    if (M.music === 0 || (prev === 'end' && m !== 'end')) Q = Q.filter(function (e) { return e.tag !== 'music'; });
+    if (m === 'title') { S.swellNext = t + 2.5; S.swellN = 0; }
+    if (m === 'morning') churchBell(t + 0.8);
+    if (m === 'dusk') { S.duskPlayed = false; orgSwell(t + 0.6, 'A', 1); }
+    if (m === 'end') {
+      S.endUntil = playTune(t + 1.0, ['A1', 'A2', 'B1', 'B2'], { intro: 2, rit: true, harm: true, treichel: true });
+    }
+  }
+
+  function tick() {
+    if (!ctx || !N) return;
+    try {
+      var t = ctx.currentTime, i;
+      if (Q.length && Q[0].t < t - 0.25) {   // the tab slept: resync, don't machine-gun
+        var d = t + 0.05 - Q[0].t; Q.forEach(function (e) { e.t += d; });
+        if (S.endUntil) S.endUntil += d;
+      }
+      var h = HERD[mode];
+      if (h) {
+        for (i = 0; i < S.herd; i++) {
+          if (S.herdNext[i] < t - 0.25) S.herdNext[i] = t + rnd(0.2, 2);
+          if (S.herdNext[i] < t + LOOK) {
+            var r = Math.random(), bounces = r < 0.5 ? 1 : (r < 0.85 ? 2 : 3);
+            cowStrike(i, Math.max(S.herdNext[i], t + 0.005), h.vel * rnd(0.7, 1.1), h.lp, bounces);
+            S.herdNext[i] += rnd(h.gap[0], h.gap[1]);
+          }
+        }
+      }
+      if (mode === 'title' && S.swellNext < t + LOOK) {
+        var chords = ['A', 'A', 'D', 'A', 'E7'];
+        orgSwell(Math.max(S.swellNext, t + 0.005), chords[S.swellN++ % chords.length], 1);
+        S.swellNext += rnd(20, 26);
+      }
+      while (Q.length && Q[0].t < t + LOOK) {
+        var e = Q.shift();
+        try { e.fn(Math.max(e.t, t + 0.002)); } catch (x) { warn(x); }
+      }
+      if (S.heli && S.heli.stopAt && t > S.heli.stopAt) S.heli = null;
+    } catch (e) { warn(e); }
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* Helicopter                                                           */
+  /* ------------------------------------------------------------------ */
+  function heliStart(t) {
+    var H = { };
+    H.level = G(0.0001, N.sfx);                 // outside: bypasses the door
+    H.lp = F('lowpass', 250, 0.7, H.level);
+    H.am = G(0.35, H.lp);
+    H.srcs = [Nz('pink', t, t + 600, H.am)];
+    H.rate = ctx.createOscillator(); H.rate.setPeriodicWave(N.rotorWave); H.rate.frequency.setValueAtTime(17, t);
+    var depth = G(0.32); H.rate.connect(depth); depth.connect(H.am.gain); H.rate.start(t); H.rate.stop(t + 600); H.srcs.push(H.rate);
+    var low = nz(t, 600, { type: 'lowpass', f: 120, q: 0.7, kind: 'brown' }, H.level); low.g.gain.value = 0.6;
+    S.heli = H;
+    return H;
+  }
+  function heliNow(phase) {
+    var t = now(), H = S.heli;
+    if (!H || H.stopAt) { if (phase === 'leave') return; H = heliStart(t); }
+    var LVL = 0.32;
+    if (phase === 'approach') {
+      H.level.gain.setTargetAtTime(LVL * 0.8, t, 2.2); H.lp.frequency.setTargetAtTime(700, t, 2.5);
+      H.rate.frequency.setTargetAtTime(18, t, 2);
+    } else if (phase === 'hover') {
+      H.level.gain.setTargetAtTime(LVL, t, 0.8); H.lp.frequency.setTargetAtTime(850, t, 0.8);
+      H.rate.frequency.setTargetAtTime(18.3, t, 0.8);
+    } else if (phase === 'set') {
+      H.level.gain.setTargetAtTime(LVL * 0.85, t, 0.6); H.lp.frequency.setTargetAtTime(750, t, 0.6);
+      H.rate.frequency.setTargetAtTime(17.8, t, 0.8);
+      if (S.herd < 5) S.herd = 5;   // Wanda joins the herd
+    } else if (phase === 'leave') {
+      H.level.gain.setTargetAtTime(0.0001, t, 1.8); H.lp.frequency.setTargetAtTime(280, t, 2);
+      H.rate.frequency.setTargetAtTime(16.5, t, 2);
+      H.stopAt = t + 12;
+      H.srcs.forEach(function (o) { try { o.stop(t + 12); } catch (e) { /* ignore */ } });
+    }
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* Unlock, resume, iOS                                                  */
+  /* ------------------------------------------------------------------ */
+  function silentTick() {
+    try { var b = ctx.createBuffer(1, 1, 22050), s = ctx.createBufferSource(); s.buffer = b; s.connect(ctx.destination); s.start(0); } catch (e) { /* ignore */ }
+  }
+  function resumeCtx() {
+    if (!ctx || !ownCtx) return;
+    try {
+      if (ctx.state !== 'running') {
+        var p = ctx.resume(); if (p && p.catch) p.catch(function () {});
+        silentTick();
+        root.setTimeout(function () { if (ctx && ctx.state !== 'running') stale = true; }, 400);
+      }
+    } catch (e) { warn(e); }
+  }
+  function rebuild() {   // iOS 17/18: context stuck 'interrupted' after backgrounding
+    var AC = root.AudioContext || root.webkitAudioContext, m = mode;
+    try { ctx.close(); } catch (e) { /* ignore */ }
+    ctx = new AC(); N = null; Q = []; bellVoices = []; S.heli = null; stale = false;
+    build(ctx.destination); mode = 'silent';
+    if (m !== 'silent') applyMode(m, ctx.currentTime);
+    silentTick();
+  }
+  function onGesture() {
+    if (!ctx || !ownCtx) return;
+    try {
+      if (stale || ctx.state === 'interrupted') { if (ctx.state !== 'running') { rebuild(); return; } stale = false; }
+      resumeCtx();
+      if (mediaEl && mediaEl.paused) { var p = mediaEl.play(); if (p && p.catch) p.catch(function () {}); }
+    } catch (e) { warn(e); }
+  }
+  function onVisibility() {
+    if (!ctx || !ownCtx) return;
+    try {
+      if (root.document.visibilityState === 'hidden') { var p = ctx.suspend(); if (p && p.catch) p.catch(function () {}); }
+      else resumeCtx();
+    } catch (e) { warn(e); }
+  }
+  function listen() {
+    if (listening || !root.addEventListener) return;
+    listening = true;
+    ['pointerup', 'touchend', 'keydown', 'pointerdown'].forEach(function (ev) { root.addEventListener(ev, onGesture, true); });
+    if (root.document) root.document.addEventListener('visibilitychange', onVisibility);
+  }
+  // iOS ringer switch mutes Web Audio unless a media element is playing: loop a silent WAV
+  function iosMedia() {
+    try {
+      var nav = root.navigator || {};
+      var ios = /iP(hone|ad|od)/.test(nav.userAgent || '') || (nav.platform === 'MacIntel' && nav.maxTouchPoints > 1);
+      if (!ios || !root.document) return;
+      var n = 800, bytes = 'RIFF' + le(36 + n, 4) + 'WAVEfmt ' + le(16, 4) + le(1, 2) + le(1, 2) + le(8000, 4) + le(8000, 4) + le(1, 2) + le(8, 2) + 'data' + le(n, 4);
+      for (var i = 0; i < n; i++) bytes += String.fromCharCode(128);
+      mediaEl = root.document.createElement('audio');
+      mediaEl.setAttribute('playsinline', ''); mediaEl.setAttribute('x-webkit-airplay', 'deny');
+      mediaEl.loop = true; mediaEl.preload = 'auto'; mediaEl.src = 'data:audio/wav;base64,' + root.btoa(bytes);
+      var p = mediaEl.play(); if (p && p.catch) p.catch(function () {});
+    } catch (e) { warn(e); }
+    function le(v, k) { var s = ''; for (var j = 0; j < k; j++) { s += String.fromCharCode(v & 255); v >>= 8; } return s; }
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* Public API                                                           */
+  /* ------------------------------------------------------------------ */
+  function guard(fn, dflt) {
+    return function () {
+      var d = typeof dflt === 'function' ? dflt() : dflt;
+      if (!ctx || !N) return d;
+      try { return fn.apply(null, arguments); } catch (e) { warn(e); return d; }
+    };
+  }
+
+  var API = {
+    init: function (opts) {
+      try {
+        opts = opts || {};
+        if (ctx) { onGesture(); return true; }
+        if (opts.ctx) { ctx = opts.ctx; ownCtx = false; }
+        else {
+          var AC = root.AudioContext || root.webkitAudioContext;
+          if (!AC) return false;
+          ctx = new AC({ latencyHint: 'interactive' }); ownCtx = true;
+        }
+        build(opts.out || ctx.destination);
+        reseedHerd(ctx.currentTime);
+        if (ownCtx) { resumeCtx(); listen(); iosMedia(); }
+        if (root.setInterval) S.timer = root.setInterval(tick, TICK_MS);
+        return true;
+      } catch (e) { warn(e); ctx = null; N = null; return false; }
+    },
+    _buses: guard(function () { return { music: N.music, ambience: N.ambience, sfx: N.sfx, bells: N.bells }; }, null),
+    _state: function () {
+      return { init: !!ctx, ctx: ctx ? ctx.state : 'none', mode: mode, muted: muted, queued: Q.length,
+               bellVoices: bellVoices.length, herd: S.herd, heli: !!S.heli };
+    },
+    _meter: guard(function () {
+      var a = new Float32Array(N.analyser.fftSize); N.analyser.getFloatTimeDomainData(a);
+      var s = 0; for (var i = 0; i < a.length; i++) s += a[i] * a[i];
+      return 10 * Math.log10(s / a.length + 1e-12);
+    }, -120),
+    toggleMute: guard(function () {
+      muted = !muted;
+      try { root.localStorage.setItem(STORE_KEY, muted ? '1' : '0'); } catch (e) { /* private mode */ }
+      N.master.gain.setTargetAtTime(muted ? 0 : MASTER, ctx.currentTime, 0.04);
+      return muted;
+    }, function () { return muted; }),
+    isMuted: function () { return muted; },
+    setMode: guard(function (m) {
+      if (!MODES[m] || m === mode) return;
+      applyMode(m, now());
+    }),
+    bell: guard(function (cowIdx, loud) { bellNow(Math.max(0, cowIdx | 0), !!loud); }),
+    horn: guard(function () { horn(now(), 1); }),
+    coin: guard(function (step, kind) { coinNow(step, kind); }),
+    dayTotal: guard(function (paid, expected) {
+      var t = now();
+      chalk(t, LEVEL.chalk);
+      if (mode === 'dusk' && !S.duskPlayed) {
+        S.duskPlayed = true;
+        var short = (+paid || 0) < (+expected || 0);
+        playTune(t + 1.1, ['A1'], { intro: 1, soft: short ? 0.8 : 1 });
+      }
+    }),
+    heli: guard(function (phase) { if (phase === 'approach' || phase === 'hover' || phase === 'set' || phase === 'leave') heliNow(phase); }),
+    summer: guard(function (beatPar) {
+      var t = Math.max(now(), S.endUntil || 0);
+      if (beatPar) {
+        ev(t, function (tt) { orgel(CH.A, tt, 2.6, LV.org * 1.1, 0.35, 1.2); bassPluck(45, tt, 2.8, LV.bass * 0.6); });
+        [[73, 0.55], [76, 0.55], [81, 2.4]].forEach(function (n, k) {   // the horn, resolved
+          ev(t + 0.4 + k * 0.6, function (tt) { clar(n[0], tt, n[1], LV.clar); });
+        });
+        ev(t + 1.65, function (tt) { strike(BOX, tt, { vel: 0.5, lp: 3500, dest: N.music, pj: 2, bright: true }); });
+      } else {
+        ev(t, function (tt) { orgel(CH.A, tt, 2.2, LV.org * 0.85, 0.45, 1.4); bassPluck(45, tt, 2.6, LV.bass * 0.45); });
+        ev(t + 0.2, function (tt) { treichel(tt, 0, LV.treichel * 0.9); });
+      }
+      sortQ();
+    }),
+    sfx: guard(function (name, arg) {
+      if (!Object.prototype.hasOwnProperty.call(SFX, name)) return;
+      if (name === 'cowTap') { bellNow(Math.max(0, arg | 0), true); return; }
+      SFX[name](now(), LEVEL[name] * jit(1, 0.05), arg);
+    }),
+    SFX_NAMES: Object.keys(SFX).filter(function (k) { return k !== 'chalk'; }),
+    MODES: Object.keys(MODES).filter(function (k) { return k !== 'silent'; })
+  };
+
+  root.KAudio = API;
+  if (typeof module !== 'undefined' && module.exports) module.exports = API;
+})(typeof window !== 'undefined' ? window : (typeof globalThis !== 'undefined' ? globalThis : this));
