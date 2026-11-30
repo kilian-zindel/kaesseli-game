@@ -1,0 +1,21 @@
+# Studio files (the harness): never published with the game
+CLAUDE.md
+CLAUDE.local.md
+.claude/
+studio/
+work/
+notes/
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.swp
+
+# Node / Python
+node_modules/
+__pycache__/
+
+# reference art from the human (kept in work/reference)
+IMG_4007.jpg
