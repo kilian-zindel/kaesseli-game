@@ -113,7 +113,7 @@ S.profile = loadProfile() || { best: 0, summers: 0, mute: false };
 
 function freshVis() {
   return { rec: {}, spawn: {}, frozen: null, cross: {}, gaps: [], coins: [], hops: [], log: {}, tipA: 0, bhop: 0,
-    cashShown: S.st ? S.st.cash : 0, tipping: false, take: null, builtT: {}, flash: {}, wig: {}, msg: null, note1: 0, note2: 0 };
+    cashShown: S.st ? S.st.cash : 0, ahops: [], madeT: {}, tipping: false, take: null, builtT: {}, flash: {}, wig: {}, msg: null, note1: 0, note2: 0 };
 }
 
 // ---------------------------------------------------------------- layout (one source of truth)
@@ -163,6 +163,7 @@ function lay() {
     rack: { x: 14, y: 530, w: 150 },
     cart: { x: 650, y: 770, w: 210, h: 126 },
     fence: { y: 584, x0: 790, ends: [1130, 1370, 1590] },
+    ready: { x: 548, y: 758 },
     slots: [[880, 650], [1050, 720], [940, 830], [1220, 640], [1280, 800], [1440, 640], [1530, 760], [1420, 850]],
     note: [750, 470]
   };
@@ -370,12 +371,15 @@ function modelShelf(st) {
     return { uid: it.uid, sprite: it.good === 'milch' ? 'kanne' : 'mutschli', good: it.good, old: it.good === 'mutschli' && it.made < st.day };
   });
 }
-function modelRack(st) { return st.cellar.filter(w => !w.shelved).map(w => ({ uid: w.uid, slot: w.slot, variant: wheelVar(w.age), age: w.age })); }
+function modelRack(st) { return st.cellar.filter(w => !w.shelved && !w.pending && !S.hideCans.has(w.uid)).map(w => ({ uid: w.uid, slot: w.slot, variant: wheelVar(w.age), age: w.age })); }
 const shelfModel = () => S.vis.frozen ? S.vis.frozen.shelf : modelShelf(S.st);
 const rackModel = () => S.vis.frozen ? S.vis.frozen.rack : modelRack(S.st);
 function spotPos(i) { const s = lay().shelf[i]; return [s.x + s.w / 2, s.y + s.h - 4]; }
 function rackPos(slot) { const r = lay().rack[slot]; return [r.x + r.w / 2, r.y + r.h - 6]; }
-function canPos(i) { const c = lay().alp.cans; return [c.x + (i % 8) * c.dx, c.y + (i >= 8 ? c.dy : 0)]; }
+function canPos(i) { const c = lay().alp.cans; return [c.x + (i % 8) * c.dx, c.y + Math.floor(i / 8) * c.dy]; }
+// ready Mutschli (and tonight's batch, dashed) stand in a row beside the Kessi
+function readyStep() { const n = S.st.ready.length + S.st.overnight.length; return Math.min(50, 300 / Math.max(1, n)); }
+function readyPos(i) { const R0 = lay().alp.ready; return [R0.x + i * readyStep(), R0.y]; }
 function alpRackRows(st) { return Math.ceil(E.cellarCap(st) / 2); }
 function alpRackPos(slot) { const r = lay().alp.rack; return [r.x + 40 + (slot % 2) * 70, r.y + 38 + Math.floor(slot / 2) * 36]; }
 function cowSlot(i) { const s = lay().alp.slots[i] || [800 + i * 40, 700]; return { x: s[0], y: s[1], s: .7 + (s[1] - 600) / 260 * .22 }; }
@@ -440,7 +444,8 @@ function drawAlpRack() {
   for (const w of st.cellar) used[w.slot] = w;
   for (let s = 0; s < cap; s++) {
     const [x, y] = alpRackPos(s), w = used[s];
-    if (w) { const f = v => clamp((gnow - (S.vis.flash[w.uid] || -1e9)) / 500, 0, 1); const sq = f() < 1 ? Math.sin(f() * Math.PI) * .12 : 0; A.drawSprite(ctx, 'laib', x, y + dy, { seed: A.strSeed(w.uid), scale: .9, variant: wheelVar(w.age), squash: sq, alpha: w.shelved ? .35 : 1 }); if (wheelVar(w.age) === 3) txt('alt', x, y + dy - 8, fHand(22), PAL.paper, { align: 'center' }); }
+    if (w && (w.pending || S.hideCans.has(w.uid))) { pline(ell(x, y + dy - 14, 26, 11, 14).concat([[x + 26, y + dy - 14]]), PAL.paper, 1.6, 3260 + s, 1, .9, [5, 4]); txt('morgen', x, y + dy - 8, fHand(20), PAL.paper, { align: 'center' }); }
+    else if (w) { const f = v => clamp((gnow - (S.vis.flash[w.uid] || -1e9)) / 500, 0, 1); const sq = f() < 1 ? Math.sin(f() * Math.PI) * .12 : 0; A.drawSprite(ctx, 'laib', x, y + dy, { seed: A.strSeed(w.uid), scale: .9, variant: wheelVar(w.age), squash: sq, alpha: w.shelved ? .35 : 1 }); if (wheelVar(w.age) === 3) txt('alt', x, y + dy - 8, fHand(22), PAL.paper, { align: 'center' }); }
     else pline(ell(x, y + dy - 14, 26, 11, 14).concat([[x + 26, y + dy - 14]]), PAL.paper, 1.4, 3230 + s, 1, .5, [5, 5]);
   }
   // cellar door(s) in the barn's stone base
@@ -489,6 +494,27 @@ function drawChoice() {
     if (c.id === 'laib' && E.freeSlot(st) < 0) { txt('Keller voll', c.x + c.w / 2, c.y + dy - 10, fHand(34), PAL.red, { align: 'center' }); strike(c.x + 30, c.y + dy + 28, c.w - 60, 3510, 1); }
   }
 }
+function drawReady() {
+  const st = S.st, v = S.vis, dy = AY();
+  st.ready.forEach((m, i) => { if (S.hideCans.has(m.uid) || (drag && drag.uid === m.uid && drag.moved)) return; const r = v.rec[m.uid]; if (r) drawRec(r, 'mutschli', 1, 0, dy, .8); });
+  const n0 = st.ready.length;
+  st.overnight.forEach((m, k) => {
+    const [x, y] = readyPos(n0 + k), w = 56, h = 40, up = clamp((gnow - (v.madeT[m.uid] || -1e9)) / 300, 0, 1);
+    pline([[x - w / 2, y + dy], [x - w / 2, y + dy - h * .7], [x - w * .3, y + dy - h], [x + w * .3, y + dy - h], [x + w / 2, y + dy - h * .7], [x + w / 2, y + dy]], PAL.ink, 1.5, 3450 + k, up, .7, [5, 4]);
+  });
+  if (st.overnight.length) { const [x, y] = readyPos(n0 + st.overnight.length - 1); txt('morgen', x + 34, y + dy - 14, fHand(26), PAL.red); }
+}
+function drawAlpHops() {
+  const v = S.vis, dy = AY();
+  for (let i = v.ahops.length - 1; i >= 0; i--) {
+    const h = v.ahops[i], p = (gnow - h.t) / h.dur; if (p >= 1) { v.ahops.splice(i, 1); continue; }
+    const x = lerp(h.x0, h.x1, easeInOut(p)), y = lerp(h.y0, h.y1, easeInOut(p)) - Math.sin(p * Math.PI) * h.arc;
+    A.drawSprite(ctx, h.sprite, x, y + dy, { seed: A.strSeed(h.uid || 'h'), scale: h.s * (1 - p * .25) });
+  }
+}
+function ahop(uid, sprite, from, to, s, arc) { S.vis.ahops.push({ uid, sprite, x0: from[0], y0: from[1], x1: to[0], y1: to[1], t: gnow, dur: 520, s: s || 1, arc: arc == null ? 70 : arc }); }
+function cartPos() { const C = lay().alp.cart; return [C.x + 80, C.y + 54]; }
+function kettleIn() { const K = lay().alp.kettle; return [K.x, K.y - 80]; }
 function drawCans() {
   const st = S.st, v = S.vis, dy = AY();
   st.cans.forEach((c, i) => {
@@ -510,7 +536,7 @@ function drawCart() {
   gfill(ctx, rectPts(x + 20, y + 52, 120, 16), tim, 3601, { amp: .8, mottle: false });
   gfill(ctx, [[x + 140, y + 56], [x + 196, y + 34], [x + 198, y + 40], [x + 142, y + 66]], tim, 3602, { amp: .5, mottle: false });
   for (const wx of [x + 44, x + 116]) { ctx.fillStyle = mix(PAL.barn, PAL.ink, .3); lumpy(ctx, ell(wx, y + 78, 16, 16, 14), 3603 + wx, .6); ctx.fill(); A.dot(ctx, wx, y + 78, 3, mix(PAL.stone, PAL.paper, .2)); }
-  const hot = drag && drag.uid && drag.moved && drag.kind === 'can' && inRect(drag.x, drag.y, { x: C.x, y: C.y + dy, w: C.w, h: C.h });
+  const hot = drag && drag.uid && drag.moved && (drag.kind === 'can' || drag.kind === 'mutschli') && inRect(drag.x, drag.y, { x: C.x, y: C.y + dy, w: C.w, h: C.h });
   arrowTo(x + 150, y + 4, x + 196, y + 112, 3610, 1);
   txt('zur Hütte', x + 4, y + 30, fHand(34), PAL.red, { alpha: hot ? 1 : .9 });
   if (hot) pline([[x, y], [x + C.w, y], [x + C.w, y + C.h], [x, y + C.h], [x, y]], PAL.red, 1.6, 3620, 1, .7, [7, 6]);
@@ -639,7 +665,7 @@ function ghosts() {
   const K = L.kettle; add('kessi', st.lv.kessi === 1 ? 'Kamin' : 'Holz, Kessi gross', { x: K.x + 40, y: K.y - 240, w: 180, h: 130 }, K.x + 150, K.y - 140);
   const rows = alpRackRows(st), r = L.rack; add('keller', 'Keller', { x: r.x, y: r.y + rows * 36 + 22, w: r.w, h: 100 }, r.x + r.w / 2, r.y + rows * 36 + 110);
   const x0 = fenceEnd(st.lv.weide), x1 = fenceEnd(st.lv.weide + 1); add('weide', 'Weide', { x: x0 + 4, y: L.fence.y - 120, w: Math.max(96, x1 - x0 - 8), h: 150 }, (x0 + x1) / 2, L.fence.y - 44);
-  add('huette', st.lv.huette === 1 ? 'Bänkli' : 'Wegweiser', { x: 460, y: 700, w: 180, h: 190 }, 550, 796);
+  add('huette', st.lv.huette === 1 ? 'Bänkli' : 'Wegweiser', { x: 250, y: 700, w: 180, h: 190 }, 340, 796);
   const n = E.cowsTotal(st);
   if (n < 8 && st.cowQueue.length) { const p = cowSlot(n); add('kuh', st.cowQueue[0], { x: p.x - 80, y: p.y - 170, w: 160, h: 180 }, p.x, p.y - 80 * p.s); }
   return out;
@@ -654,7 +680,7 @@ function drawGhosts() {
     if (g.id === 'kessi') { const K = lay().alp.kettle; if (st.lv.kessi === 1) pline([[K.x + 58, K.y - 128], [K.x + 58, K.y - 200], [K.x + 72, K.y - 200], [K.x + 72, K.y - 128]], PAL.ink, 1.6, 4001, 1, a, [7, 6]); else for (let i = 0; i < 3; i++) pline(rectPts(K.x - 86, K.y - 16 - i * 14, 46, 12).concat([[K.x - 86, K.y - 16 - i * 14]]), PAL.ink, 1.4, 4002 + i, 1, a, [5, 5]); }
     if (g.id === 'keller') { const r = lay().alp.rack, rows = alpRackRows(st), nr = Math.ceil(E.TUNE.cellar[st.lv.keller] / 2); pline(rectPts(r.x, r.y + rows * 36 + 22, r.w, (nr - rows) * 36).concat([[r.x, r.y + rows * 36 + 22]]), PAL.ink, 1.6, 4010, 1, a, [7, 6]); }
     if (g.id === 'weide') { ctx.restore(); ctx.save(); ctx.translate(wig, 0); drawFence(st.lv.weide + 1, a); ctx.translate(0, dy); }
-    if (g.id === 'huette') ghostBench(486, 820, st.lv.huette, a);
+    if (g.id === 'huette') ghostBench(276, 820, st.lv.huette, a);
     if (g.id === 'kuh') { const p = cowSlot(E.cowsTotal(st)); ctx.save(); ctx.globalAlpha = a * .8; dashedCow(p.x, p.y, p.s); ctx.restore(); }
     const full = g.id === 'kuh' && g.chk.why === 'weide voll';
     const ps = full ? 'Weide voll' : money(g.cost), w2 = Math.max(measure(ps, fHand(38)), measure(g.label, fHand(28))) + 26;
@@ -737,7 +763,7 @@ function toKettle(i) {
   const c = S.st.cans[i]; if (!c) return false;
   const r = apply({ t: 'toKettle', can: i });
   if (!r.ok) { S.vis.wig.kettle = gnow; if (S.vis.rec[c.uid]) S.vis.rec[c.uid].wig = gnow; au('sfx', 'refuse'); const K = lay().alp.kettle; say(r.why === 'kettle full' ? 'Kessi voll für heute' : r.why, K.x, K.y + 70); return false; }
-  for (const e of r.events) if (e.type === 'pour') { delete S.vis.rec[e.uid]; S.vis.pourT = gnow; S.vis.choiceT = S.vis.choiceT > gnow - 300 ? S.vis.choiceT : gnow; au('sfx', 'pour'); } else unrendered(e);
+  for (const e of r.events) if (e.type === 'pour') { const rc = S.vis.rec[e.uid]; if (rc) ahop(e.uid, 'kanne', [rc.x, rc.y], kettleIn(), 1, 60); delete S.vis.rec[e.uid]; S.vis.pourT = gnow; S.vis.choiceT = S.vis.choiceT > gnow - 300 ? S.vis.choiceT : gnow; au('sfx', 'pour'); } else unrendered(e);
   S.vis.note1Done = S.vis.note1Done || gnow;
   return true;
 }
@@ -746,18 +772,26 @@ function toHut(i) {
   const c = S.st.cans[i]; if (!c) return false;
   const r = apply({ t: 'toHut', can: i });
   if (!r.ok) { if (S.vis.rec[c.uid]) S.vis.rec[c.uid].wig = gnow; au('sfx', 'refuse'); const C = lay().alp.cart; say('Gestell voll', C.x + 100, C.y - 10); return false; }
-  for (const e of r.events) if (e.type === 'sent') { delete S.vis.rec[e.uid]; au('sfx', 'can'); } else unrendered(e);
+  for (const e of r.events) if (e.type === 'sent') { const rc = S.vis.rec[e.uid]; if (rc) ahop(e.uid, 'kanne', [rc.x, rc.y], cartPos(), 1, 90); delete S.vis.rec[e.uid]; au('sfx', 'can'); } else unrendered(e);
   S.vis.note1Done = S.vis.note1Done || gnow;
   return true;
 }
+function sendMutschli(i) {
+  if (!canMake() || S.view !== 'alp') return false;
+  const m = S.st.ready[i]; if (!m) return false;
+  const r = apply({ t: 'sendMutschli', i });
+  if (!r.ok) { if (S.vis.rec[m.uid]) S.vis.rec[m.uid].wig = gnow; au('sfx', 'refuse'); const C = lay().alp.cart; say('Gestell voll', C.x + 100, C.y - 10); return false; }
+  for (const e of r.events) if (e.type === 'sent') { const rc = S.vis.rec[e.uid]; if (rc) ahop(e.uid, 'mutschli', [rc.x, rc.y], cartPos(), .8, 90); delete S.vis.rec[e.uid]; au('sfx', 'drop'); } else unrendered(e);
+  return true;
+}
+function pullCan() { const n = S.st.cans.length; if (!n) { S.vis.wig.kettle = gnow; au('sfx', 'refuse'); return false; } return toKettle(n - 1); }
 function make(kind) {
   if (!canMake() || S.view !== 'alp') return false;
   const r = apply({ t: 'make', kind });
   if (!r.ok) { au('sfx', 'refuse'); const c = lay().alp.choice[kind === 'laib' ? 1 : 0]; say(r.why === 'need 2' ? '2 Kannen' : r.why === 'keller voll' ? 'Keller voll' : r.why === 'shelf full' ? 'Gestell voll' : r.why, c.x + c.w / 2, c.y - 50); return false; }
   for (const e of r.events) {
     if (e.type === 'made') {
-      if (e.kind === 'laib') { S.vis.flash[e.uid] = gnow; au('sfx', 'press'); }
-      else { au('sfx', 'press'); }
+      S.vis.madeT[e.uid] = gnow; au('sfx', 'press');
       S.vis.pourT = gnow;
     } else unrendered(e);
   }
@@ -791,12 +825,24 @@ function hopOut(uid, to) {
 async function closeDay() {
   if (!canMake() || S.view !== 'hut') return false;
   const pre = S.st, res = E.act(pre, { t: 'close' }); if (!res.ok) return false;
+  // the reveal can never hang the game: a real-time watchdog speeds it up, then finishes it from the events
+  const tok = { done: false, res };
+  setTimeout(() => { if (!tok.done) S.boost = 40; }, 9000);
+  setTimeout(() => { if (!tok.done) { console.warn('reveal watchdog: finishing the day'); finishReveal(tok); } }, 15000);
+  try { await revealRun(pre, res, tok); }
+  catch (e) { if (e !== STOP) console.error(e); }
+  finally { if (!tok.done) finishReveal(tok); }
+  return true;
+}
+const STOP = { stop: 1 };
+async function revealRun(pre, res, tok) {
+  const W = async ms => { await sleep(ms); if (tok.done) throw STOP; };
   const v = S.vis;
   S.busy = true; S.boost = 1; S.lastInput = gnow; v.note2Done = gnow;
   v.frozen = { shelf: modelShelf(pre), rack: modelRack(pre) }; v.cross = {}; v.gaps = []; v.log = {}; v.take = null;
   S.st = res.state; S.phase = 'day';
   au('sfx', 'latch'); au('setMode', 'day');
-  await sleep(300);
+  await W(300);
   const sales = res.events.filter(e => e.type === 'sale'), per = clamp(4200 / Math.max(1, sales.length), 170, 600);
   let k = 0;
   for (const e of res.events) {
@@ -808,17 +854,17 @@ async function closeDay() {
         (v.cross[e.good] = v.cross[e.good] || []).push(gnow + 120);
         v.bhop = gnow; S.dusk = clamp(++k / sales.length, 0, 1) * .55;
         au('sfx', 'gravel'); au('sfx', 'clinkMuffled', 1); setTimeoutG(120, () => au('sfx', 'chalk'));
-        await sleep(per); break;
+        await W(per); break;
       }
-      case 'unsold': { const it = v.frozen.shelf[e.shelfIdx]; if (it && v.rec[it.uid]) v.rec[it.uid].wig = gnow; logAdd('unsold'); await sleep(140); break; }
-      case 'sour': hopOut(e.uid, 'pigs'); logAdd('sour'); au('sfx', 'spoil'); await sleep(220); break;
-      case 'kitchen': hopOut(e.uid, 'barn'); logAdd('kitchen'); au('sfx', 'spoil'); await sleep(220); break;
+      case 'unsold': { const it = v.frozen.shelf[e.shelfIdx]; if (it && v.rec[it.uid]) v.rec[it.uid].wig = gnow; logAdd('unsold'); await W(140); break; }
+      case 'sour': hopOut(e.uid, 'pigs'); logAdd('sour'); au('sfx', 'spoil'); await W(220); break;
+      case 'kitchen': if (e.from !== 'kessi') hopOut(e.uid, 'barn'); logAdd('kitchen'); au('sfx', 'spoil'); await W(220); break;
       case 'back': {
         const fr = v.frozen, i = fr.shelf.findIndex(x => x && x.uid === e.uid), it = i >= 0 ? fr.shelf[i] : null;
         if (i >= 0) fr.shelf[i] = null;
-        fr.rack.push({ uid: e.uid, slot: e.slot, variant: it ? it.variant : 1 }); logAdd('back'); au('sfx', 'wheel'); await sleep(260); break;
+        fr.rack.push({ uid: e.uid, slot: e.slot, variant: it ? it.variant : 1 }); logAdd('back'); au('sfx', 'wheel'); await W(260); break;
       }
-      case 'spilled': logAdd('spilled', e.n || 1); await sleep(60); break;
+      case 'spilled': logAdd('spilled', e.n || 1); await W(60); break;
       case 'dusk': v.take = { amount: e.box, t: gnow }; break;
       default: unrendered(e);
     }
@@ -826,9 +872,19 @@ async function closeDay() {
   if (v.log.unsold) delete v.log.unsold; // the consequences say it better
   au('setMode', 'dusk');
   await tween(700, t => { S.dusk = lerp(.55, 1, t); });
-  v.frozen = null; v.gaps.forEach(g => g.keep = 1);
-  S.phase = 'dusk'; S.busy = false; S.boost = 1; S.lastInput = gnow;
-  return true;
+  if (tok.done) throw STOP;
+  finishReveal(tok);
+}
+function finishReveal(tok) {
+  if (tok.done) return; tok.done = true;
+  const v = S.vis, res = tok.res;
+  // make sure every event of the day is on the board, even if the animation was cut short
+  const cross = {}; for (const e of res.events) if (e.type === 'sale') (cross[e.good] = cross[e.good] || []).push(-1e9);
+  for (const g in cross) if (!v.cross[g] || v.cross[g].length < cross[g].length) v.cross[g] = cross[g];
+  const d = res.events.find(e => e.type === 'dusk'); if (d && !v.take) v.take = { amount: d.box, t: gnow };
+  v.frozen = null; v.hops = []; v.gaps.forEach(g => g.keep = 1);
+  S.dusk = 1; S.door = 1; S.phase = 'dusk'; S.busy = false; S.boost = 1; S.lastInput = gnow;
+  au('setMode', 'dusk');
 }
 function setTimeoutG(ms, fn) { sleep(ms).then(fn); }
 
@@ -884,7 +940,7 @@ async function nextDay() {
   const v = S.vis;
   if (S.view !== 'alp') await slide('alp');
   S.hideCows = new Set(res.events.filter(e => e.type === 'heli').map(e => e.name));
-  S.hideCans = new Set(res.events.filter(e => e.type === 'can').map(e => e.uid));
+  S.hideCans = new Set(res.events.filter(e => e.type === 'can' || e.type === 'ready' || e.type === 'cured').map(e => e.uid));
   S.st = res.state; syncCows();
   v.cross = {}; v.gaps = []; v.log = {}; v.take = null;
   const cans = [];
@@ -892,6 +948,8 @@ async function nextDay() {
     switch (e.type) {
       case 'dawn': S.dayInfo = { kind: e.kind }; au('setMode', 'morning'); au('sfx', 'slip'); await tween(900, t => { S.dusk = 1 - t; }); break;
       case 'aged': v.flash[e.uid] = gnow; au('sfx', 'wheel'); await sleep(260); break;
+      case 'cured': S.hideCans.delete(e.uid); v.flash[e.uid] = gnow; au('sfx', 'wheel'); await sleep(260); break;
+      case 'ready': S.hideCans.delete(e.uid); v.spawn[e.uid] = kettleIn(); delete v.rec[e.uid]; au('sfx', 'drop'); await sleep(200); break;
       case 'heli': await heliSeq(e); break;
       case 'can': cans.push(e); break;
       case 'end': await summerSeq(e); break;
@@ -992,6 +1050,8 @@ function targets() {
     if (ph === 'make') {
       st.cans.forEach((c, i) => { if (S.hideCans.has(c.uid)) return; const [x, y] = canPos(i); out.push({ id: 'can' + i, kind: 'can', i, uid: c.uid, x: x - 23, y: y + dyA - 66, w: 46, h: 70 }); });
       if (st.kettlePending) for (const c of L.alp.choice) out.push(Object.assign({ id: 'make-' + c.id, kind: 'make', make: c.id }, mv(c)));
+      st.ready.forEach((m, i) => { if (S.hideCans.has(m.uid)) return; const [x, y] = readyPos(i), w = Math.max(44, readyStep()); out.push({ id: 'ready' + i, kind: 'ready', i, uid: m.uid, x: x - w / 2, y: y + dyA - 56, w, h: 60 }); });
+      out.push(Object.assign({ id: 'kettle', kind: 'kettle' }, mv(L.alp.kettleDrop)));
     }
     if (ph === 'evening') {
       out.push(Object.assign({ id: 'next', kind: 'next' }, L.slipH));
@@ -1028,7 +1088,7 @@ function onDown(ev) {
   if (S.phase === 'day') { S.boost = 6; return; } // tap to skip the reveal
   if (S.busy && S.phase !== 'title') { S.boost = 4; return; }
   const t = hitTarget(x, y); if (!t) return;
-  const kind = t.kind === 'can' ? 'can' : (t.kind === 'rack' || t.kind === 'shelfWheel') ? 'wheel' : null;
+  const kind = t.kind === 'can' ? 'can' : t.kind === 'ready' ? 'mutschli' : (t.kind === 'rack' || t.kind === 'shelfWheel') ? 'wheel' : null;
   drag = { t, x0: x, y0: y, x, y, moved: false, uid: kind ? t.uid : null, kind };
 }
 function onMove(ev) {
@@ -1049,6 +1109,9 @@ function dropItem(d, x, y) {
     if (inRect(x, y, mv(L.alp.kettleDrop))) toKettle(i);
     else if (inRect(x, y, mv(L.alp.cart))) toHut(i);
     else au('sfx', 'can');
+  } else if (d.kind === 'mutschli') {
+    const i = S.st.ready.findIndex(m => m.uid === d.uid);
+    if (i >= 0 && inRect(x, y, mv(L.alp.cart))) sendMutschli(i);
   } else if (d.kind === 'wheel') {
     const onShelf = inRect(x, y, L.open);
     if (d.t.kind === 'rack' && onShelf) shelveWheel(d.t.slot);
@@ -1059,7 +1122,9 @@ function dropItem(d, x, y) {
 function activate(t) {
   switch (t.kind) {
     case 'start': begin(); break;
-    case 'can': if (S.vis.rec[t.uid]) S.vis.rec[t.uid].wig = gnow; au('sfx', 'can'); break; // cans are dragged
+    case 'can': toHut(t.i); break;          // tap: it rides to the wagon
+    case 'kettle': pullCan(); break;       // tap the Kessi: it pulls in the next can
+    case 'ready': sendMutschli(t.i); break; // tap a ready Mutschli: off to the wagon
     case 'make': make(t.make); break;
     case 'down': if (!S.busy && (S.phase === 'make' || S.phase === 'evening')) slide('hut'); break;
     case 'up': if (!S.busy) slide('alp'); break;
@@ -1083,12 +1148,22 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) au('
 
 // ---------------------------------------------------------------- update + draw
 function frame(t) {
-  const dt = Math.min(.05, (t - (last || t)) / 1000); last = t; now = t;
-  gnow += dt * 1000 * eff();
-  try { stepClock(); update(dt * eff()); draw(); }
-  catch (e) { console.error(e); if (!frame.thrown) { frame.thrown = true; setTimeout(() => { throw e; }); } }
+  tick(performance.now(), true);
   requestAnimationFrame(frame);
 }
+// One clock for rAF and the backup timer: if rAF stalls (hidden tab, throttled headless), sleeps and tweens still finish.
+let lastReal = 0, lastRAF = 0;
+function tick(t, drawIt) {
+  const dt = Math.min(.05, (t - (lastReal || t)) / 1000); lastReal = t; now = t;
+  if (drawIt) lastRAF = t;
+  gnow += dt * 1000 * eff();
+  try { stepClock(); update(dt * eff()); if (drawIt) draw(); }
+  catch (e) { console.error(e); if (!frame.thrown) { frame.thrown = true; setTimeout(() => { throw e; }); } }
+}
+setInterval(() => {
+  const t = performance.now();
+  if (t - lastRAF > 250 && lastRAF) tick(t, false);
+}, 100);
 function update(dt) {
   updateCows(dt);
   const v = S.vis, st = S.st; if (!v || !st) return;
@@ -1097,6 +1172,7 @@ function update(dt) {
   // targets for every visible good: cans (alp space), shelf and cellar bench (hut space)
   const tg = {};
   st.cans.forEach((c, i) => { if (!S.hideCans.has(c.uid)) tg[c.uid] = canPos(i); });
+  st.ready.forEach((m, i) => { if (!S.hideCans.has(m.uid)) tg[m.uid] = readyPos(i); });
   shelfModel().forEach((it, i) => { if (it) tg[it.uid] = spotPos(i); });
   for (const w of rackModel()) tg[w.uid] = rackPos(w.slot);
   for (const u in v.rec) if (!tg[u]) delete v.rec[u];
@@ -1120,7 +1196,7 @@ function draw() {
   if (S.phase === 'title') { drawFence(st.lv.weide); drawCows(); drawTitle(); return; }
   // the alp
   drawFence(st.lv.weide); drawAlpRack(); drawKettle(); drawGauge();
-  drawCows(); drawCans(); if (S.phase !== 'end') drawCart();
+  drawCows(); drawReady(); drawCans(); if (S.phase !== 'end') drawCart(); drawAlpHops();
   if (S.phase === 'evening' && S.view === 'alp' && !S.sliding) drawGhosts();
   if (S.view === 'alp' || S.sliding) drawChoice();
   if (S.phase === 'end') drawEnd();
@@ -1147,7 +1223,7 @@ function drawHops() {
   }
 }
 function drawDragged() {
-  const sprite = drag.kind === 'can' ? 'kanne' : 'laib', it = drag.kind === 'wheel' ? (rackModel().concat(shelfModel().filter(Boolean))).find(w => w.uid === drag.uid) : null;
+  const sprite = drag.kind === 'can' ? 'kanne' : drag.kind === 'mutschli' ? 'mutschli' : 'laib', it = drag.kind === 'wheel' ? (rackModel().concat(shelfModel().filter(Boolean))).find(w => w.uid === drag.uid) : null;
   A.drawSprite(ctx, sprite, drag.x, drag.y + 24, { seed: A.strSeed(drag.uid), scale: 1.08, rot: .04, variant: it ? it.variant : 1 });
 }
 
@@ -1169,6 +1245,8 @@ function act() {
     if (S.view === 'alp') {
       if (st.kettlePending >= 2 && E.freeSlot(st) >= 0) { make('laib'); return 'laib'; }
       if (st.kettlePending >= 1 && (st.kettleUsed >= E.kettleCap(st) || !st.cans.length)) { make('mutschli'); return 'mutschli'; }
+      if (st.kettlePending >= 1 && st.kettleUsed >= E.kettleCap(st)) { make('mutschli'); return 'mutschli'; }
+      if (st.ready.length) { sendMutschli(0); return 'send'; }
       if (st.cans.length) { if (st.kettleUsed < E.kettleCap(st)) toKettle(0); else toHut(0); return 'can'; }
       slide('hut'); return 'down';
     }
@@ -1186,7 +1264,7 @@ window.__GAME = {
   act, targets, devState, get unrendered() { return S.unrendered; },
   get speed() { return S.speed; }, set speed(x) { S.speed = clamp(+x || 1, .25, 16); },
   get seed() { return S.seed; }, get busy() { return S.busy || S.sliding; },
-  begin, toKettle, toHut, make, shelveWheel, unshelve, closeDay, tip, buy, nextDay, slide, restart,
+  begin, toKettle, toHut, sendMutschli, pullCan, make, shelveWheel, unshelve, closeDay, tip, buy, nextDay, slide, restart,
   toScreen: (x, y) => [x * scale + offX, y * scale + offY], layout: () => lay(),
   _dbg: () => ({ waits: waits.length, tws: tws.length, gnow, phase: S.phase, busy: S.busy, sliding: S.sliding, boost: S.boost })
 };
