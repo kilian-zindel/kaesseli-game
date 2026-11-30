@@ -2,9 +2,8 @@
   "name": "kaesseli",
   "version": "1.0.0",
   "private": true,
-  "description": "Stock the honesty hut, shut the door, tip out the box at dusk.",
+  "description": "A calm Swiss alp economy game: milk, cheese, an honesty hut and cows delivered by helicopter.",
   "scripts": {
-    "test": "node test/rules.test.js",
-    "sim": "node tools/balance-sim.js"
+    "test": "node test/econ.test.js"
   }
 }
