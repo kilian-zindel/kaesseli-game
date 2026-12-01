@@ -10,7 +10,8 @@
  *          fill{order, from:'shelf'|'wagon'|'cellar', i|slot}  close  tip  buy{id}  nextDay
  * Goods: milch mutschli jung halbhart alt berg ('reift' = a Bergkäse under 4 days: unsellable).
  * One Kessi (v6). A wheel out of the cellar (wagon, shelf) holds no slot (slot -1); coming back it takes any free slot or stays on the wagon.
- * Heu: at the tip every cow on the alp eats (heuPer by day); short of cash -> cash 0 and the newest cow leaves next morning.
+ * Heu (v6.1): bales bought one per buy{id:'heu'} in the evening (heuPer by day), stacked up to hayMax. Each night every cow on the alp eats one,
+ *   oldest first ('ate'). An unfed cow gives no milk next morning ('hungry'); unfed two nights running she leaves ('cowLeft'; never the last cow).
  * Score (v6 §C): Einkommen (sales + orders) + Hof (price paid for upgrades and cows still owned) + Ruf% x 3. Stars by TUNE.stars.
  * Helpers: ladders kindOf tierOf goodOf stacks kettleCap cellarCap cowCap shelfCap cost canBuy score tally stars heuPer cellarValue findFill openOrders orderPay TUNE
  */
@@ -42,7 +43,8 @@
       brett: { lv0: 0, max: 1, costs: [30] },
       kuehl: { lv0: 0, max: 1, costs: [20] }
     },
-    heu: [[8, 2], [16, 3], [1e9, 4]], // feed per cow at the tip: up to day 8 2.-, up to 16 3.-, then 4.-
+    heu: [[8, 2], [16, 3], [1e9, 4]], // price of a bale: up to day 8 2.-, up to 16 3.-, then 4.-
+    startHay: 2, hayMax: 12, hungryLeave: 2,
     stars: [400, 1050, 1650], rufK: 3, // star thresholds (1 = Ätti's mark); below shake = Ätti shakes his head
     shake: 250,
     cowCost: 25, cowStep: 5,
@@ -91,7 +93,7 @@
       cellar: [],                                       // wheels {uid, age, slot (-1 when out), at:'cellar'|'wagon'|'shelf', pending?, berg?}
       log: [], lastSales: [],
       buyers: buyers, trust: trust, orderSeq: 0, orderQueue: [], orders: [], orderPayDue: 0,
-      earned: 0, heuPaid: 0, posted: 0, filledN: 0, missedN: 0
+      hay: TUNE.startHay, earned: 0, heuPaid: 0, posted: 0, filledN: 0, missedN: 0
     };
     if (tut) { st.buyers = TUNE.orderBuyers.slice(); for (var k = 0; k < 2; k++) st.ready.push({ uid: nid(st, 'm'), made: 1 }); }
     var ev = []; morningCans(st, ev); pinOrders(st, ev);
@@ -106,6 +108,7 @@
   }
   function morningCans(st, ev) {
     st.cows.forEach(function (c, ci) {
+      if (c.hungry) { ev.push({ type: 'hungry', cow: ci, name: c.name, nights: c.hungry }); return; } // not fed last night: no milk
       var n = cansFor(st, ci);
       for (var k = 0; k < n; k++) { var can = { uid: nid(st, 'c'), cow: ci, made: st.day }; st.cans.push(can); ev.push({ type: 'can', uid: can.uid, cow: ci, name: c.name, idx: st.cans.length - 1 }); }
       if (!n) ev.push({ type: 'dry', cow: ci, name: c.name }); // no milk from her today
@@ -142,6 +145,7 @@
     return out;
   }
   function cost(st, id) {
+    if (id === 'heu') return heuPer(st.day);
     if (id === 'kuh') return TUNE.cowCost + TUNE.cowStep * st.cowsBought;
     var u = TUNE.ups[id]; if (!u) return null;
     var lv = st.lv[id]; if (lv >= u.max) return null;
@@ -150,7 +154,8 @@
   function cowsTotal(st) { return st.cows.length + st.cowsPending.length - (st.cowLeaves ? 1 : 0); }
   function canBuy(st, id) {
     if (st.phase !== 'evening') return { ok: false, why: 'phase' };
-    if (UPGRADES.indexOf(id) < 0) return { ok: false, why: 'unknown' };
+    if (UPGRADES.indexOf(id) < 0 && id !== 'heu') return { ok: false, why: 'unknown' };
+    if (id === 'heu' && st.hay >= TUNE.hayMax) return { ok: false, why: 'max' };
     var c = cost(st, id); if (c == null) return { ok: false, why: 'max' };
     var u = TUNE.ups[id]; if (u && u.req && st.lv[u.req[0]] < u.req[1]) return { ok: false, why: 'req', cost: c };
     if (id === 'kuh') { if (cowsTotal(st) >= cowCap(st)) return { ok: false, why: 'weide voll', cost: c }; if (!st.cowQueue.length) return { ok: false, why: 'max' }; }
@@ -391,19 +396,16 @@
         var amt = st.box; st.cash += amt; st.earned += amt; st.box = 0;
         st.log.push({ day: st.day, take: amt });
         ev.push({ type: 'tipped', amount: amt, cashAfter: st.cash });
-        // Heu: every cow on the alp eats tonight. Short of cash: the tin is emptied and the newest cow leaves in the morning (never the last one).
-        var per = heuPer(st.day), nc = st.cows.length, due = per * nc, short = st.cash < due, paid = short ? st.cash : due;
-        st.cash -= paid; st.heuPaid += paid;
-        var he = { type: 'heu', cows: nc, per: per, amount: due, paid: paid, short: short, cashAfter: st.cash, leaves: null };
-        if (short && nc > 1) { st.cowLeaves = st.cows[nc - 1].name; he.leaves = st.cowLeaves; }
-        ev.push(he);
         st.phase = 'evening';
         break;
       }
       case 'buy': {
         var chk = canBuy(st, a.id); if (!chk.ok) return fail(st0, chk.why);
         st.cash -= chk.cost;
-        if (a.id === 'kuh') {
+        if (a.id === 'heu') {
+          st.hay++; st.heuPaid += chk.cost;
+          ev.push({ type: 'bought', id: 'heu', hay: st.hay, cost: chk.cost, cashAfter: st.cash });
+        } else if (a.id === 'kuh') {
           var name = st.cowQueue.shift(); st.cowsPending.push({ name: name, paid: chk.cost }); st.cowsBought++;
           ev.push({ type: 'bought', id: 'kuh', name: name, cost: chk.cost, cashAfter: st.cash });
         } else {
@@ -427,6 +429,13 @@
           ev.push({ type: 'end', cash: st.cash, cellar: cellarValue(st), wheels: st.cellar.length, score: ta.score, tally: ta, stars: ta.stars, target: st.target, beaten: ta.score >= st.target });
           break;
         }
+        // the night: every cow on the alp eats a bale, oldest first; the rest go hungry
+        var fed = 0, hungryN = [], leave = [];
+        st.cows.forEach(function (c) {
+          if (st.hay > 0) { st.hay--; fed++; c.hungry = 0; }
+          else { c.hungry = (c.hungry || 0) + 1; hungryN.push(c.name); if (c.hungry >= TUNE.hungryLeave) leave.push(c.name); }
+        });
+        night.unshift({ type: 'ate', fed: fed, hungry: hungryN, left: st.hay });
         st.day++; st.kettles.forEach(function (K3) { K3.used = 0; K3.pending = 0; });
         ev.push({ type: 'dawn', day: st.day, kind: kindOf(st, st.day), tomorrow: st.day < TUNE.days ? kindOf(st, st.day + 1) : null });
         night.forEach(function (e) { ev.push(e); });
@@ -454,11 +463,11 @@
           if (w.berg) { if (w.age === TUNE.bergAge) ev.push({ type: 'aged', uid: w.uid, slot: w.slot, tier: 'berg' }); }
           else if (w.age > 0 && (w.age === TUNE.tiers[1][0] || w.age === TUNE.tiers[2][0])) ev.push({ type: 'aged', uid: w.uid, slot: w.slot, tier: tierOf(w.age) });
         });
-        if (st.cowLeaves) { // she leaves on the helicopter; her place on the meadow can be bought again
-          var li = -1; st.cows.forEach(function (c, i) { if (c.name === st.cowLeaves) li = i; });
-          if (li >= 0) { st.cows.splice(li, 1); st.cowQueue.push(st.cowLeaves); ev.push({ type: 'cowLeft', name: st.cowLeaves, cow: li }); }
-          st.cowLeaves = null;
-        }
+        leave.forEach(function (nm) { // two hungry nights: she leaves on the helicopter; her place on the meadow can be bought again (the last cow stays)
+          if (st.cows.length <= 1) return;
+          var li = -1; st.cows.forEach(function (c, i) { if (c.name === nm) li = i; });
+          if (li >= 0) { st.cows.splice(li, 1); st.cowQueue.push(nm); ev.push({ type: 'cowLeft', name: nm, cow: li }); }
+        });
         st.cowsPending.forEach(function (c) { st.cows.push(c); ev.push({ type: 'heli', name: c.name, cow: st.cows.length - 1 }); });
         st.cowsPending = [];
         st.phase = 'dawn';

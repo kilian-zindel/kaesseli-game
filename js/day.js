@@ -48,7 +48,8 @@ function buy(id) {
   const r = apply({ t: 'buy', id });
   if (!r.ok) { S.vis.wig['g' + id] = gnow; au('sfx', 'refuse'); return false; }
   for (const e of r.events) {
-    if (e.type === 'bought') {
+    if (e.type === 'bought' && e.id === 'heu') { S.vis.hayT[e.hay - 1] = gnow; au('sfx', 'drop'); }
+    else if (e.type === 'bought') {
       au('sfx', 'build');
       if (id === 'kessi') S.vis.builtT[e.level === 2 ? 'kessi2' : 'kessi3'] = gnow;
       else if (id === 'schild') S.vis.builtT['schild' + e.level] = gnow;
@@ -70,22 +71,28 @@ async function nextDay() {
     await summerSeq(end);
     S.busy = false; S.lastInput = gnow; return true;
   }
-  if (S.view !== 'hut') await slide('hut');
+  // the night falls where you are; on the alp the cows eat their bales one by one, then down to the hut for the dawn
+  const ate = res.events.find(e => e.type === 'ate');
   S.phase = 'night'; au('setMode', 'night');
   await tween(500, t => { S.wash = .45 * t; });
-  await sleep(700);
+  v.hayShown = S.st.hay;
+  let eaten = false;
+  if (S.view === 'alp' && ate) { await hayNight(ate); eaten = true; await sleep(300); }
+  if (S.view !== 'hut') await slide('hut');
+  await sleep(400);
   S.hideCows = new Set(res.events.filter(e => e.type === 'heli').map(e => e.name));
   S.hideCans = new Set(res.events.filter(e => e.type === 'can' || e.type === 'ready' || e.type === 'cured').map(e => e.uid));
   const leaving = res.events.find(e => e.type === 'cowLeft');
   if (leaving) { const c = cows.find(k => k.name === leaving.name); S.leavingCow = c ? Object.assign({}, c) : null; }
   S.st = res.state; syncCows();
-  v.cross = {}; v.gaps = []; v.log = {}; v.take = null; v.paid = []; v.alpQ = []; v.msg = null; v.heu = null; v.dry = {};
+  const hs = v.hayShown; v.cross = {}; v.gaps = []; v.log = {}; v.take = null; v.paid = []; v.alpQ = []; v.msg = null; v.heu = null; v.dry = {}; v.hungry = {}; v.hayShown = eaten ? null : hs;
   S.dusk = 0; S.sign = 0; S.dawnTint = 1;
   const hutEv = [];
   for (const e of res.events) {
     if (e.type === 'dawn') S.dayInfo = { kind: e.kind };
     else if (e.type === 'order' || e.type === 'orderMissed' || e.type === 'orderGone') hutEv.push(e);
-    else if (e.type === 'aged' || e.type === 'cured' || e.type === 'ready' || e.type === 'heli' || e.type === 'can' || e.type === 'dry') v.alpQ.push(e);
+    else if (e.type === 'aged' || e.type === 'cured' || e.type === 'ready' || e.type === 'heli' || e.type === 'can' || e.type === 'dry' || e.type === 'hungry') v.alpQ.push(e);
+    else if (e.type === 'ate') { if (!eaten) v.alpQ.unshift(e); } // not eaten in view yet: the bales go when you come up
     else if (e.type === 'cowLeft') v.alpQ.unshift(e); // she goes first, before the cans come
     else unrendered(e);
   }
@@ -121,6 +128,12 @@ async function heliSeq(e) {
   const x1 = H.x, y1 = H.y;
   await tween(2400, t => { H.x = lerp(x1, -420, easeInOut(t)); H.y = lerp(y1, -60, easeInOut(t)); });
   S.heli = null; S.phase = prev; au('setMode', 'morning');
+}
+// the bales eaten tonight vanish one by one from the top of the stack (event 'ate')
+async function hayNight(e) {
+  const v = S.vis; let n = v.hayShown != null ? v.hayShown : e.left + e.fed;
+  for (let k = 0; k < e.fed; k++) { n--; v.hayGone.push({ i: n, t: gnow }); v.hayShown = n; au('sfx', 'drop'); await sleep(260); }
+  v.hayGone = v.hayGone.filter(g => gnow - g.t < 500);
 }
 // a cow without hay: the helicopter takes her away the next morning, with a pencil note and a low moo
 async function heliLeaveSeq(e) {

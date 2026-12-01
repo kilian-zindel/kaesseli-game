@@ -91,7 +91,7 @@ t('ladder selling, unsold milk sours on shelf and wagon, cans spill', () => {
   assert.strictEqual(r.events.filter(e => e.type === 'sour').length, 3, '1 from the shelf, 2 from the wagon');
   assert.strictEqual(r.events.filter(e => e.type === 'spilled').length, 1);
   assert.strictEqual(r.state.box, 18); assert.strictEqual(r.state.wagon.length, 0);
-  assert.strictEqual(A(r.state, { t: 'tip' }).state.cash, 48 - 4, 'minus Heu for 2 cows');
+  assert.strictEqual(A(r.state, { t: 'tip' }).state.cash, 48);
 });
 t('Kühlschrank: milk keeps one night, Mutschli two more days, on shelf and wagon', () => {
   let s = withCans(E.newRun(5), 0); s.lv.kuehl = 1;
@@ -161,24 +161,31 @@ t('Weide: one expansion, 3 then 5 cows; a cow arrives by helicopter at dawn', ()
   assert.strictEqual(r.events.filter(e => e.type === 'heli').length, 3); assert.strictEqual(r.state.cows.length, 5);
   assert.deepStrictEqual(r.state.cows.map(c => c.paid), [0, 0, 25, 30, 35]);
 });
-t('Heu: 2.- / 3.- / 4.- per cow at the tip, one event', () => {
+t('Heu: bales at 2.- / 3.- / 4.-, one per buy, in the evening, up to 12; the tip charges nothing', () => {
   assert.deepStrictEqual([1, 8, 9, 16, 17, 24].map(E.heuPer), [2, 2, 3, 3, 4, 4]);
   let s = withCans(E.newRun(2), 0); s.cash = 50; s.day = 12;
-  const r = A(A(s, { t: 'close' }).state, { t: 'tip' }), h = r.events.find(e => e.type === 'heu');
-  assert.deepStrictEqual([h.cows, h.per, h.amount, h.paid, h.short, h.leaves], [2, 3, 6, 6, false, null]);
-  assert.strictEqual(r.state.cash, 44); assert.strictEqual(r.state.heuPaid, 6);
+  assert.strictEqual(s.hay, E.TUNE.startHay); assert.strictEqual(E.act(s, { t: 'buy', id: 'heu' }).why, 'phase');
+  let r = A(A(s, { t: 'close' }).state, { t: 'tip' }); assert.ok(!r.events.some(e => e.type === 'heu')); s = r.state; assert.strictEqual(s.cash, 50);
+  r = A(s, { t: 'buy', id: 'heu' }); assert.deepStrictEqual([r.events[0].id, r.events[0].cost, r.events[0].hay], ['heu', 3, 3]); s = r.state;
+  assert.strictEqual(s.cash, 47); assert.strictEqual(s.heuPaid, 3); assert.strictEqual(E.hof(s), 0, 'hay is not on the Hof');
+  s.hay = 12; assert.strictEqual(E.act(s, { t: 'buy', id: 'heu' }).why, 'max');
+  s.hay = 0; s.cash = 2; assert.strictEqual(E.act(s, { t: 'buy', id: 'heu' }).why, 'cash');
 });
-t('Heu short: cash goes to 0, the newest cow leaves next morning, her place can be bought again; the last cow stays', () => {
-  let s = withCans(E.newRun(2), 0); s.cows.push({ name: 'Fiona', paid: 25 }); s.cowsBought = 1; s.cash = 3; s.day = 20;
-  let r = A(A(s, { t: 'close' }).state, { t: 'tip' }); const h = r.events.find(e => e.type === 'heu');
-  assert.strictEqual(h.amount, 12); assert.strictEqual(h.paid, 3); assert.ok(h.short); assert.strictEqual(h.leaves, 'Fiona');
-  s = r.state; assert.strictEqual(s.cash, 0); assert.strictEqual(E.cowsTotal(s), 2); assert.strictEqual(E.hof(s), 0, 'a leaving cow is not on the Hof');
-  s.cash = 100; assert.ok(E.canBuy(s, 'kuh').ok, 'her slot can be bought again'); s.cash = 0;
-  r = A(s, { t: 'nextDay' }); const left = r.events.find(e => e.type === 'cowLeft');
-  assert.strictEqual(left.name, 'Fiona'); assert.strictEqual(r.state.cows.length, 2); assert.ok(r.state.cowQueue.includes('Fiona'));
-  assert.ok(!r.state.cans.some(c => c.cow === 2), 'she gives no milk that morning');
-  let one = withCans(E.newRun(2), 0); one.cows = [one.cows[0]]; one.cash = 0;
-  const h1 = A(A(one, { t: 'close' }).state, { t: 'tip' }).events.find(e => e.type === 'heu'); assert.ok(h1.short); assert.strictEqual(h1.leaves, null);
+t('night: each cow eats a bale, oldest first; unfed = no milk ("hungry"); two hungry nights = she leaves; the last cow stays', () => {
+  let s = E.newRun(2); s.cows.push({ name: 'Fiona', paid: 25 }); s.cowsBought = 1; s.hay = 2;
+  s = evening(s); let r = A(s, { t: 'nextDay' }); s = r.state;
+  const ate = r.events.find(e => e.type === 'ate'); assert.deepStrictEqual([ate.fed, ate.hungry, ate.left], [2, ['Fiona'], 0]);
+  const h = r.events.find(e => e.type === 'hungry'); assert.deepStrictEqual([h.name, h.nights], ['Fiona', 1]);
+  assert.ok(!s.cans.some(c => c.cow === 2), 'no milk from the hungry cow'); assert.ok(!r.events.some(e => e.type === 'dry' && e.cow === 2));
+  s.hay = 2; s = evening(s); r = A(s, { t: 'nextDay' }); s = r.state;
+  const left = r.events.find(e => e.type === 'cowLeft'); assert.strictEqual(left.name, 'Fiona'); assert.strictEqual(s.cows.length, 2);
+  assert.ok(s.cowQueue.includes('Fiona')); s.phase = 'evening'; s.cash = 100; assert.ok(E.canBuy(s, 'kuh').ok, 'her place can be bought again');
+  // fed again: the count resets
+  let f = E.newRun(2); f.hay = 0; f = A(evening(f), { t: 'nextDay' }).state; assert.strictEqual(f.cows[0].hungry, 1);
+  f.hay = 5; f = A(evening(f), { t: 'nextDay' }).state; assert.strictEqual(f.cows[0].hungry, 0); assert.strictEqual(f.cows.length, 2);
+  let one = E.newRun(2); one.cows = [one.cows[0]]; one.hay = 0;
+  for (let k = 0; k < 3; k++) one = A(evening(one), { t: 'nextDay' }).state;
+  assert.strictEqual(one.cows.length, 1);
 });
 t('regulars pile up: every 2 days from day 2, daily from 10, one or two from 16, none after 22; at most 4 open, the rest queue', () => {
   const counts = {}; let twos = 0;
@@ -234,7 +241,7 @@ t('orders: pay grows with trust; trust +1 on fill, -1 on miss; trust 2 asks one 
   const r = A(s, { t: 'fill', order: o.id, from: 'cellar', slot: 1 }); s = r.state;
   assert.strictEqual(r.events.find(e => e.type === 'filled').trust, 1); assert.strictEqual(s.trust[b], 1);
   s = A(s, { t: 'close' }).state; const c0 = s.cash + s.box;
-  assert.strictEqual(A(s, { t: 'tip' }).state.cash, c0 + 40 - E.heuPer(s.day) * s.cows.length);
+  assert.strictEqual(A(s, { t: 'tip' }).state.cash, c0 + 40);
   // trust 2: one good bigger
   const q = E.newRun(3); q.trust[q.buyers[0]] = 2; const qs = toDay(q, 2);
   const big = qs.orders[0]; assert.ok(big.items.length >= 4, JSON.stringify(big.items));
@@ -275,11 +282,11 @@ t('Einkommen counts sales and orders; a filled order counts for Ruf', () => {
   const e0 = s.earned; s = A(A(s, { t: 'close' }).state, { t: 'tip' }).state;
   assert.strictEqual(s.earned - e0, 15 + E.TUNE.ladders.milch[0]); assert.strictEqual(s.filledN, 1); assert.strictEqual(E.ruf(s), 100);
 });
-t('tutorial run: fixed seed and cans, two of Ättis Mutschli ready, the day-2 order, no rain early', () => {
+t('tutorial run: fixed seed and cans, two of Kilians Mutschli ready, the day-2 order, no rain early', () => {
   const s = E.newRun(77, { tutorial: true });
   assert.strictEqual(s.seed, E.TUNE.tutSeed); assert.strictEqual(s.cans.length, 4); assert.strictEqual(s.ready.length, 2); assert.ok(s.rain.every(d => d >= 5));
   assert.deepStrictEqual(E.newRun(5, { tutorial: true }), s);
-  let t = go(s); t.cash = 100; t = evening(t); t = A(t, { t: 'buy', id: 'kuh' }).state;
+  let t = go(s); t.cash = 100; t = evening(t); t = A(t, { t: 'buy', id: 'kuh' }).state; for (let k = 0; k < 3; k++) t = A(t, { t: 'buy', id: 'heu' }).state;
   const r = A(t, { t: 'nextDay' }); t = r.state;
   assert.strictEqual(t.cans.length, 3); assert.deepStrictEqual(r.events.find(e => e.type === 'order').goods, ['mutschli', 'mutschli', 'jung']);
   t = skipDay(t); assert.strictEqual(t.cans.length, 4);

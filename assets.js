@@ -460,8 +460,9 @@
   var HAIR = mix(PAL.ink, PAL.stone, 0.36), GREY = mix(PAL.paper, PAL.stone, 0.38), GREY_D = mix(PAL.stone, PAL.paper, 0.25), BROW = mix(PAL.ink, PAL.stone, 0.4);
   var HAT = mix(PAL.ink, PAL.barn, 0.32), HATBAND = mix(PAL.ink, PAL.barn, 0.08);
   // the dark chocolate fine-knit sweater (barn browns): ribbed cuffs and hem a shade darker, a placket and a grid of tiny buttons
-  var KNIT = mix(PAL.barn, PAL.ink, 0.12), KNIT_D = mix(PAL.barn, PAL.ink, 0.42), RIB = mix(PAL.barn, PAL.ink, 0.34), ARM = mix(PAL.barn, PAL.paper, 0.05), BTN = mix(PAL.barn, PAL.paper, 0.34);
-  var TROUS = mix(PAL.stone, PAL.ink, 0.6), TROUS_D = mix(PAL.stone, PAL.ink, 0.78), BOOT = PAL.ink;
+  // v6.1: the hut's timber brown and the barn's stone greys, full strength
+  var KNIT = PAL.barn, KNIT_D = mix(PAL.barn, PAL.ink, 0.32), RIB = mix(PAL.barn, PAL.ink, 0.24), ARM = mix(PAL.barn, PAL.paper, 0.09), BTN = mix(PAL.barn, PAL.paper, 0.4);
+  var TROUS = mix(PAL.stone, PAL.ink, 0.3), TROUS_D = mix(PAL.stone, PAL.ink, 0.5), BOOT = mix(PAL.ink, PAL.barn, 0.25);
   // placket + 3x4 button grid; (x, y) = the top of the placket, u = unit size
   function knitButtons(ctx, x, y, u, seed) {
     sfill(ctx, [[x - 1.4 * u, y], [x + 1.4 * u, y], [x + 1.4 * u, y + 15 * u], [x - 1.4 * u, y + 15 * u]], KNIT_D, seed, { mottle: false, brush: false, amp: 0.2, per: 2 });
@@ -520,7 +521,11 @@
     // a neat small grey moustache bar under the nose, a small red-pencil smile under it
     sfill(ctx, [[83, 90], [92, 88.5], [99, 89], [99, 93], [91, 94], [83, 94]], GREY, seed + 14, { mottle: false, brush: false, amp: 0.25, per: 3 });
     stroke(ctx, [[86, 98.5], [90, 100.5], [95, 99]], PAL.red, 1.8, seed + 15);
-    // the dark felt hat: soft pinched crown, a band, a gentle brim
+    attiHat(ctx, seed, o);
+    ctx.restore();
+  }
+  // the dark felt hat: soft pinched crown, a band, a gentle brim (head-box coords; lifts and tilts with o.hatLift / o.hatRot)
+  function attiHat(ctx, seed, o) {
     ctx.save();
     var lift = o.hatLift || 0;
     ctx.translate(58, 44 - lift); ctx.rotate(o.hatRot || 0); ctx.translate(-58, -44);
@@ -528,7 +533,6 @@
     sfill(ctx, crown, HAT, seed + 16, { blobs: 4 });
     sfill(ctx, [[29, 36], [88, 35], [88, 43], [29, 44]], HATBAND, seed + 17, { mottle: false, brush: false });
     sfill(ctx, [[10, 46], [30, 43], [58, 44], [90, 43], [106, 41], [109, 45], [98, 49], [58, 50], [24, 50], [10, 50]], HAT, seed + 18, { mottle: false });
-    ctx.restore();
     ctx.restore();
   }
   // portrait: the head on sweater shoulders, 120x150 box
@@ -546,6 +550,8 @@
     // full rounded back, a soft wave lifted over the forehead that curls a little forward; ear free below
     var hair = [[24, 78], [16, 62], [15, 42], [23, 25], [37, 13], [56, 7], [74, 8], [88, 12], [95, 18], [96, 24], [91, 24], [86, 22],
       [81, 25], [74, 29], [63, 30], [53, 35], [47, 45], [47, 57], [43, 61], [40, 56], [35, 61], [29, 70]];
+    var under = o.hat && !o.hatLift; // hat on: only the hair below the brim shows
+    if (under) { ctx.save(); ctx.beginPath(); ctx.rect(0, 46, 130, 90); ctx.clip(); }
     sfill(ctx, hair, YHAIR, seed + 1, { mottle: false });
     ctx.save(); pathOf(ctx, lumpyPts(soft(hair), seed + 1, 0.5, true, 4), true); ctx.clip();
     // flat tonal layers: a lighter brown sweep over the wave and round the back, a deeper shade at the nape
@@ -553,6 +559,7 @@
     sfill(ctx, [[19, 48], [24, 32], [34, 22], [30, 36], [25, 54]], YHAIR2, seed + 4, { mottle: false, brush: false, per: 3 });
     sfill(ctx, [[18, 62], [26, 56], [34, 58], [28, 70], [22, 74]], mix(YHAIR, PAL.ink, 0.5), seed + 5, { mottle: false, brush: false, per: 3 });
     ctx.restore();
+    if (under) ctx.restore();
     // a small flat ear at the front edge of the hair
     sfill(ctx, [[37, 64], [43, 63], [45, 71], [42, 79], [37, 78]], SKIN_D, seed + 6, { mottle: false, brush: false, per: 3 });
     dot(ctx, 79, 62, 2.4, PAL.ink);
@@ -560,15 +567,16 @@
     // a wide soft bar from under the nose forward to above the lip corner, ends drooping a little
     sfill(ctx, [[79, 93.5], [84, 89], [93, 88], [100, 88.5], [103, 91.5], [102, 94.5], [94, 94.5], [86, 94.8], [81, 96]], YMOUS, seed + 14, { mottle: false, brush: false, amp: 0.25, per: 3 });
     stroke(ctx, [[86, 98.5], [90, 100.5], [95, 99]], PAL.red, 1.8, seed + 15);
+    if (o.hat) attiHat(ctx, seed, o);
     ctx.restore();
   }
-  function attiBust(ctx, seed, young) {
+  function attiBust(ctx, seed, young, hat) {
     var sh = [[16, 150], [20, 134], [32, 121], [50, 115], [72, 116], [90, 124], [100, 138], [102, 150]];
     sfill(ctx, sh, KNIT, seed + 40, { blobs: 2 });
     sfill(ctx, [[42, 104], [70, 104], [72, 118], [42, 120]], SKIN_D, seed + 41, { mottle: false, brush: false });
     sfill(ctx, [[50, 117], [62, 114], [75, 116], [77, 121], [62, 119], [52, 121]], RIB, seed + 42, { mottle: false, brush: false, per: 3 });
     knitButtons(ctx, 78, 122, 1.8, seed + 43);
-    (young ? attiHeadYoung : attiHead)(ctx, seed, {});
+    (young ? attiHeadYoung : attiHead)(ctx, seed, { hat: hat });
   }
   // full figure in a 100x180 box, feet on y 176. pose 0 stand, 1 walk, 2 tip; frame 0..3
   var ATTI_POSES = ['stand', 'walk', 'tip'];
@@ -596,9 +604,9 @@
     var el = [sh[0] + ux * a - uy * h * side, sh[1] + uy * a + ux * h * side];
     seg(ctx, sh, el, 12, 11, color, seed); seg(ctx, el, hd, 11, 9, color, seed + 1); cuff(ctx, el, hd, 9, RIB, seed + 2);
   }
-  function drawAttiBody(ctx, seed, poseIdx, frame, young) {
-    frame = frame & 3;
-    var walk = poseIdx === 1, wave = poseIdx === 2 && young, tip = poseIdx === 2 && !young;
+  function drawAttiBody(ctx, seed, poseIdx, frame, young, hat) {
+    frame = frame & 3; if (!young) hat = true;
+    var walk = poseIdx === 1, wave = poseIdx === 2 && !hat, tip = poseIdx === 2 && hat;
     var sw = walk ? [0.36, 0.03, -0.36, -0.03][frame] : 0;
     var bob = walk ? [1.6, -0.8, 1.6, -0.8][frame] : 0;
     var hipX = 50, hipY = 122 + bob, legL = 48, hs = 0.46;
@@ -631,6 +639,7 @@
     if (wave) arm(ctx, fSh, [wv[0] - Math.sin(wv[2]) * 6, wv[1] + 7], frame ? 27 : 24, frame ? 26 : 22, 1, KNIT_D, seed + 3);
     // head
     ctx.save(); ctx.translate(neck[0], neck[1]); ctx.scale(hs, hs); ctx.translate(-58, -118);
+    hop.hat = hat;
     (young ? attiHeadYoung : attiHead)(ctx, seed + 20, hop); ctx.restore();
     if (wave) { // open palm, four short fingers, a thumb
       ctx.save(); ctx.translate(wv[0], wv[1]); ctx.rotate(wv[2]);
@@ -700,6 +709,73 @@
     pencilPath(g, p, PAL.red, 2.6, sd + 1, t, 0.9);
   }
 
+  // ---- v6.1: Kessi picture tags, the stirring paddle, steam, hay bales
+  var GOODS_IDX = { mutschli: 0, laib: 1, berg: 2 }, TAGC = mix(PAL.paper, PAL.barn, 0.07);
+  function drawKessiTagBody(ctx, seed, gi, cans, st) {
+    // short string loop over the hole
+    stroke(ctx, [[44, 14], [47, 2], [53, 2], [56, 14]], mix(PAL.barn, PAL.paper, 0.35), 1.3, seed + 1);
+    var tag = [[28, 10], [72, 10], [92, 28], [92, 96], [8, 96], [8, 28]];
+    ctx.save(); ctx.globalAlpha = 0.45; ctx.fillStyle = PAL.shade; lumpy(ctx, tag.map(function (p) { return [p[0] + 3, p[1] + 3]; }), seed + 2, 0.8); ctx.fill(); ctx.restore();
+    gfill(ctx, tag, TAGC, seed + 3, { amp: 0.8, blobs: 3 });
+    dot(ctx, 50, 18, 4.6, mix(PAL.paper, PAL.barn, 0.3)); dot(ctx, 50, 18, 2.4, mix(PAL.paper, PAL.stone, 0.15));
+    // the good itself, standing on an invisible line at y 68
+    ctx.save();
+    if (st === 2) ctx.globalAlpha = 0.45;
+    if (gi === 0) { ctx.translate(22, 26); drawMutschli(ctx, seed + 10, null, 56, 40); }
+    else { ctx.translate(18, 36); drawLaib(ctx, seed + 10, null, 64, 33, gi === 2 ? 4 : 1); }
+    ctx.restore();
+    // its cost: n tiny cans
+    var n = Math.max(0, Math.min(6, cans | 0)), w = 13, gap = 3, x0 = 50 - (n * w + (n - 1) * gap) / 2;
+    for (var i = 0; i < n; i++) { ctx.save(); ctx.translate(x0 + i * (w + gap), 73); drawKanne(ctx, seed + 20 + i, null, w, 19); ctx.restore(); }
+  }
+  var KESSITAG = { box: [100, 100], hole: [50, 4], hit: { x: -50, y: 4, w: 100, h: 96 } };
+  function drawPaddle(g, x, y, scale, t) {
+    var sc = scale || 1, a = ((t || 0) % 1) * Math.PI * 2, px = Math.sin(a) * 22, dz = Math.cos(a);
+    var wood = mix(PAL.barn, PAL.paper, 0.32 + 0.06 * dz), gx = px * 0.35 + 16, gy = -92;
+    g.save(); g.translate(x, y); g.scale(sc, sc);
+    // the shaft out of the milk, a rounded grip on top
+    var ux = gx - px, uy = gy - 2, l = Math.hypot(ux, uy), nx = -uy / l * 2.6, ny = ux / l * 2.6;
+    g.fillStyle = wood; pathOf(g, [[px - nx, 2 - ny], [px + nx, 2 + ny], [gx + nx * 0.8, gy + ny * 0.8], [gx - nx * 0.8, gy - ny * 0.8]], true); g.fill();
+    g.fillStyle = mix(wood, PAL.ink, 0.15); lumpy(g, ellipsePts(gx + ux / l * 4, gy + uy / l * 4, 4.6, 6, 12), 6301, 0.3); g.fill();
+    // a small ring of milk where it enters
+    g.fillStyle = PAL.paper; lumpy(g, ellipsePts(px, 3, 9, 2.6, 14), 6302, 0.3); g.fill();
+    g.restore();
+  }
+  var STEAM = mix(PAL.paper, '#FFFFFF', 0.55);
+  function drawSteam(g, x, y, scale, t) {
+    var sc = scale || 1; t = (t || 0) % 1;
+    g.save(); g.translate(x, y); g.scale(sc, sc); g.fillStyle = STEAM;
+    for (var i = 0; i < 3; i++) {
+      var p = (t + i / 3) % 1, r = 7 + p * 13, px = (i - 1) * 14 + Math.sin(p * 3.2 + i * 2) * 8, py = -8 - p * 92;
+      var al = Math.sin(Math.min(1, p * 1.25) * Math.PI); if (al <= 0.02) continue;
+      g.globalAlpha = 0.85 * al;
+      g.beginPath();
+      [[0, 0, 1], [-0.7, 0.25, 0.7], [0.65, 0.3, 0.65]].forEach(function (b, k) {
+        var pts = lumpyPts(ellipsePts(px + b[0] * r, py + b[1] * r, r * b[2], r * b[2] * 0.82, 14), 6400 + i * 3 + k, r * 0.06, true, 6);
+        for (var j = 0; j < pts.length; j++) j ? g.lineTo(pts[j][0], pts[j][1]) : g.moveTo(pts[j][0], pts[j][1]);
+        g.closePath();
+      });
+      g.fill('nonzero');
+    }
+    g.restore();
+  }
+  var STRAW = mix(PAL.sage, PAL.ochre, 0.55);
+  function drawBaleBody(ctx, seed) {
+    var top = mix(STRAW, PAL.paper, 0.22), side = mix(STRAW, PAL.barn, 0.28), tw = mix(PAL.barn, PAL.paper, 0.15);
+    var front = [[2, 9], [36, 9], [36, 28], [2, 28]];
+    gfill(ctx, front, STRAW, seed + 1, { amp: 0.7, blobs: 3 });
+    gfill(ctx, [[36, 9], [42, 4], [42, 23], [36, 28]], side, seed + 2, { amp: 0.4, mottle: false });
+    gfill(ctx, [[2, 9], [8, 4], [42, 4], [36, 9]], top, seed + 3, { amp: 0.4, mottle: false });
+    [12, 26].forEach(function (bx, i) { stroke(ctx, [[bx + 3, 4], [bx, 9], [bx, 28]], tw, 1.4, seed + 4 + i); });
+    ctx.save(); ctx.globalAlpha = 0.3; for (var k = 0; k < 4; k++) stroke(ctx, [[4 + hsh(seed, k, 5) * 28, 14 + k * 3.5], [8 + hsh(seed, k, 6) * 26, 14 + k * 3.5]], side, 0.9, seed + 10 + k); ctx.restore();
+  }
+  var BALES = { box: [176, 104], rows: [4, 4, 3, 1], w: 44, h: 26,
+    slot: function (i, sc) {
+      sc = sc || 1; var r = 0, k = i; while (r < 3 && k >= BALES.rows[r]) { k -= BALES.rows[r]; r++; }
+      var n = BALES.rows[r], dx = (k - (n - 1) / 2) * BALES.w + (hsh(i, 7, 6500) - 0.5) * 2 + (r === 1 ? 2 : 0);
+      return [dx * sc, -r * BALES.h * sc];
+    } };
+
   var MANIFEST = {};
   function add(id, box, anchor, draw) { MANIFEST[id] = { id: id, box: box, anchor: anchor, src: null, img: null, draw: draw }; }
   add('cow', [160, 110], [0.5, 0.95], function (c, s, p) { drawCow(c, s, p, 160, 110, false); });
@@ -729,8 +805,25 @@
   add('wegweiser2', [170, 200], [0.5, 1], function (c, s) { drawWegweiser2Body(c, s); });
   // v6: variant = 1 + pose * 4 + frame (pose 0 stand, 1 walk, 2 tip)
   // variant = 1 + young * 12 + pose * 4 + frame
-  add('atti', [100, 180], [0.5, 176 / 180], function (c, s, p, v) { var k = (v || 1) - 1, y = k >= 12; k %= 12; drawAttiBody(c, s, (k / 4) | 0, k % 4, y); });
-  add('atti-head', [120, 150], [0.5, 0.5], function (c, s, p, v) { attiBust(c, s, v === 2); });
+  // v6.1: tag variant = 1 + good + cans*4 + state*32 (state 0 ok, 1 poor, 2 locked)
+  add('kessitag', [100, 100], [0.5, 0.04], function (c, s, p, v) {
+    var k = (v || 1) - 1, st = (k / 32) | 0; drawKessiTagBody(c, s, k % 4, ((k / 4) | 0) % 8, st);
+    fadeBox(c, 100, 100, st === 2 ? 0.5 : st === 1 ? 0.38 : 0);
+    if (st === 2) { // locked: a small red-pencil padlock over the corner of the sprite
+      var lx = 70, ly = 44;
+      stroke(c, [[lx - 5, ly - 2], [lx - 5, ly - 8], [lx - 3, ly - 12], [lx + 3, ly - 12], [lx + 5, ly - 8], [lx + 5, ly - 2]], PAL.red, 1.8, s + 50);
+      stroke(c, [[lx - 9, ly - 2], [lx + 9, ly - 2.5], [lx + 9, ly + 10], [lx - 9, ly + 10.5], [lx - 9, ly - 2]], PAL.red, 1.8, s + 51);
+      dot(c, lx, ly + 3.5, 1.6, PAL.red);
+    }
+  });
+  add('bale', [44, 28], [0.5, 1], function (c, s) { drawBaleBody(c, s); });
+  // figure variant = 1 + frame + pose*4 + young*12 + hat*24 + fadeStep*48 (fade = step / 20)
+  add('atti', [100, 180], [0.5, 176 / 180], function (c, s, p, v) {
+    var k = (v || 1) - 1, f = ((k / 48) | 0) / 20;
+    warmSkin(f, function () { drawAttiBody(c, s, ((k / 4) | 0) % 3, k % 4, ((k / 12) | 0) % 2 === 1, ((k / 24) | 0) % 2 === 1); });
+  });
+  // head variant = 1 + young + hat*2 + fadeStep*4
+  add('atti-head', [120, 150], [0.5, 0.5], function (c, s, p, v) { var k = (v || 1) - 1, f = ((k / 4) | 0) / 20; warmSkin(f, function () { attiBust(c, s, k % 2 === 1, ((k / 2) | 0) % 2 === 1); }); });
 
   // ------------------------------------------------------------ cache + drawSprite
   var RES = 2, cache = {}, cacheN = 0;
@@ -819,18 +912,42 @@
     [x + 22, x + w - 34].forEach(function (bx, i) { gfill(g, [[bx, y + 11], [bx + 12, y + 11], [bx + 12, y + 34]], br, 242 + i, { amp: 0.3, mottle: false }); });
   }
 
-  // v6 wrappers. o: {pose:'stand'|'walk'|'tip', frame:0..3, facing:1|-1}; (x, y) = his feet
+  // Kilian (code name atti). o: {pose:'stand'|'walk'|'tip', frame:0..3, facing:1|-1, variant:'young'|'old', hat, fade}; (x, y) = his feet
+  // v6.1 fade (the human's call): clothes, hair and hat keep their full hut browns and barn greys; only the skin is
+  // softened, by half the fade (~9% at the default 0.18), with a touch more warmth
+  function warmSkin(f, draw) {
+    var s0 = SKIN, s1 = SKIN_D;
+    if (f > 0) { SKIN = mix(mix(s0, PAL.ochre, 0.07), PAL.paper, f * 0.5); SKIN_D = mix(mix(s1, PAL.ochre, 0.07), PAL.paper, f * 0.5); }
+    try { draw(); } finally { SKIN = s0; SKIN_D = s1; }
+  }
+  function fadeStep(f) { return Math.max(0, Math.min(8, Math.round((f == null ? 0.18 : f) * 20))); }
+  function fadeBox(c, w, h, f) { // mix the whole sprite toward the paper, keeping its alpha
+    if (!(f > 0)) return;
+    c.save(); c.globalCompositeOperation = 'source-atop'; c.globalAlpha = f; c.fillStyle = PAL.paper; c.fillRect(-8, -8, w + 16, h + 16); c.restore();
+  }
   function drawAtti(g, x, y, scale, o) {
     o = o || {}; var sc = scale || 1, pi = Math.max(0, ATTI_POSES.indexOf(o.pose || 'stand'));
     var fr = pi === 0 ? 0 : ((o.frame == null ? (pi === 2 ? 2 : 0) : o.frame) | 0) & 3;
     shadow(g, x + 2 * sc * (o.facing < 0 ? -1 : 1), y - 1, 30 * sc, Math.max(2, 4.5 * sc), 6199);
-    var yg = (o.variant || API.ATTI_VARIANT) === 'young' ? 1 : 0;
-    return drawSprite(g, 'atti', x, y, { seed: 6100, scale: sc, variant: 1 + yg * 12 + pi * 4 + fr, flip: o.facing < 0 });
+    var yg = (o.variant || API.ATTI_VARIANT) === 'young' ? 1 : 0, hat = o.hat == null ? !yg : !!o.hat;
+    return drawSprite(g, 'atti', x, y, { seed: 6100, scale: sc, variant: 1 + fr + pi * 4 + yg * 12 + (hat ? 24 : 0) + fadeStep(o.fade) * 48, flip: o.facing < 0 });
   }
-  // variant: 'old' | 'young' (default A.ATTI_VARIANT)
+  function drawKessiTag(g, x, y, scale, o) {
+    o = o || {}; var gi = GOODS_IDX[o.good] || 0, st = o.state === 'locked' ? 2 : o.state === 'poor' ? 1 : 0;
+    var v = 1 + gi + Math.max(0, Math.min(7, o.cans | 0)) * 4 + st * 32;
+    return drawSprite(g, 'kessitag', x, y, { seed: 6600 + gi * 10, scale: scale || 1, variant: v });
+  }
+  function drawBale(g, x, y, scale, seed) { return drawSprite(g, 'bale', x, y, { seed: seed == null ? 6700 : seed, scale: scale || 1 }); }
+  function drawBaleStack(g, x, y, scale, n) {
+    var sc = scale || 1; n = Math.max(0, Math.min(12, n | 0)); if (!n) return;
+    var base = Math.min(4, n); shadow(g, x, y - 1, (base * 22 + 8) * sc, 5 * sc, 6799);
+    for (var i = 0; i < n; i++) { var p = BALES.slot(i, sc); drawBale(g, x + p[0], y + p[1], sc, 6700 + (i % 5)); }
+  }
+  // drawAttiHead(g, x, y, scale, {facing, variant, hat, fade}); the v6 form (g, x, y, scale, facing, variant) still works
   function drawAttiHead(g, x, y, scale, facing, variant) {
-    var yg = (variant || API.ATTI_VARIANT) === 'young';
-    return drawSprite(g, 'atti-head', x, y, { seed: 6100, scale: scale || 1, flip: facing < 0, variant: yg ? 2 : 1 });
+    var o = typeof facing === 'object' && facing ? facing : { facing: facing, variant: variant };
+    var yg = (o.variant || API.ATTI_VARIANT) === 'young' ? 1 : 0, hat = o.hat == null ? !yg : !!o.hat;
+    return drawSprite(g, 'atti-head', x, y, { seed: 6100, scale: scale || 1, flip: o.facing < 0, variant: 1 + yg + (hat ? 2 : 0) + fadeStep(o.fade) * 4 });
   }
 
   // PNG override: srcMap {cow:'art/cow.png', 'cow-graze':'art/cow-graze.png', 'drawing-2':'art/drawing-2.png'}
@@ -878,7 +995,8 @@
     hsh: hsh, jit: jit, strSeed: strSeed, mix: mix, lumpyPts: lumpyPts, lumpy: lumpy, pathOf: pathOf, gfill: gfill, plane: plane,
     ellipsePts: ellipsePts, shadow: shadow, stroke: stroke, dot: dot, grainTile: grainTile,
     OFFEN: OFFEN, WAGON: WAGON, drawOffen: drawOffen, drawWagon: drawWagon, drawBrett: drawBrett, drawKuehl: drawKuehl, drawWegweiser2: drawWegweiser2,
-    ATTI: ATTI, drawAtti: drawAtti, drawAttiHead: drawAttiHead, drawStar: drawStar, drawHighlight: drawHighlight
+    ATTI: ATTI, drawAtti: drawAtti, drawAttiHead: drawAttiHead,
+    KESSITAG: KESSITAG, drawKessiTag: drawKessiTag, drawPaddle: drawPaddle, drawSteam: drawSteam, BALES: BALES, drawBale: drawBale, drawBaleStack: drawBaleStack, drawStar: drawStar, drawHighlight: drawHighlight
   };
   // ?atti=young picks the young Ätti everywhere (the client can also set A.ATTI_VARIANT)
   API.ATTI_VARIANT = (function () { try { return new URLSearchParams(location.search).get('atti') === 'young' ? 'young' : 'old'; } catch (e) { return 'old'; } })();

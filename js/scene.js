@@ -49,6 +49,7 @@ function syncCows() {
     keep.push(o);
   });
   cows = keep;
+  if (typeof attiResolve === 'function') attiResolve(); // Kilian never stands where a cow now is
 }
 function updateCows(dt) {
   for (const c of cows) {
@@ -69,7 +70,9 @@ function drawCows() {
   for (const c of list) A.drawSprite(ctx, c.grey ? 'cow-grey' : 'cow', c.x, c.y + dy, { seed: c.seed, scale: c.s, flip: c.flip, shadow: true, pose: { head: c.head, tail: c.tail, ear: c.ear, tag: c.tag } });
   // a cow that gave no milk this morning: '0' in pencil over her back, for the morning (event 'dry')
   const dry = S.vis && S.vis.dry;
-  if (dry && S.phase === 'make') for (const c of list) { const t = dry[c.name]; if (t != null && gnow > t) txt(T('noMilk'), c.x, c.y + dy - 150 * c.s, fHand(26), PAL.red, { align: 'center', upto: clamp((gnow - t) / 400, 0, 1), alpha: .85 }); }
+  const hun = S.vis && S.vis.hungry;
+  if (hun && (S.phase === 'make' || S.phase === 'heli')) for (const c of list) { const t = hun[c.name]; if (t != null && gnow > t) txt(T('hungry'), c.x - 78 * c.s, c.y + dy - 46 * c.s, fHand(30), PAL.red, { align: 'right', upto: clamp((gnow - t) / 400, 0, 1) }); }
+  if (dry && S.phase === 'make') for (const c of list) { const t = dry[c.name]; if (t != null && gnow > t) txt(T('noMilk'), c.x - 78 * c.s, c.y + dy - 46 * c.s, fHand(26), PAL.red, { align: 'right', upto: clamp((gnow - t) / 400, 0, 1), alpha: .85 }); }
 }
 function tapCow(i) { const c = cows[i]; if (!c) return false; c.look = gnow; c.earT = gnow; c.tailT = gnow + 200; au('sfx', 'cowTap', i); return true; }
 
@@ -147,17 +150,55 @@ function choiceOk(st, id) {
   return id === 'mutschli' ? P >= 1 : id === 'laib' ? P >= 2 && E.freeSlot(st) >= 0 : E.bergOk(st) && P >= 3 && E.freeSlot(st) >= 0;
 }
 function choicesFor(st) { return lay().alp.kettles[0].choice.filter(c => c.id !== 'berg' || E.bergOk(st)); }
+// v6.1: picture tags (the good's sprite and its can cost as pencil cans), faded when it can't be made now
+const TAG_SPRITE = { mutschli: ['mutschli', 1, .9], laib: ['laib', 1, .95], berg: ['berg', 4, .95] };
 function drawChoice() {
   const st = S.st; if (S.phase !== 'make' || !st.kettles[0].pending) return;
   const dy = AY(), app = clamp((gnow - (S.vis.choiceT0 || -1e9)) / 300, 0, 1);
-  for (const c of choicesFor(st)) {
-    const ok = choiceOk(st, c.id), need = c.id === 'mutschli' ? 1 : c.id === 'laib' ? 2 : 3;
-    gfill(ctx, rectPts(c.x, c.y + dy, c.w, c.h), mix(PAL.stone, PAL.ink, .42), 3500 + (c.id === 'laib' ? 1 : c.id === 'berg' ? 2 : 0), { amp: 1, mottle: false });
-    const a = ok ? 1 : .4, name = T(c.id);
-    txt(name, c.x + c.w / 2, c.y + dy + 36, fHand(fitFont(name, fHand, 34, c.w - 12)), PAL.paper, { align: 'center', alpha: a, upto: app });
-    txt(need === 1 ? T('oneCan') : T('nCans', need), c.x + c.w / 2, c.y + dy + 62, fHand(24), PAL.paper, { align: 'center', alpha: a * .8, upto: app });
+  choicesFor(st).forEach((c, k) => {
+    const ok = choiceOk(st, c.id), need = c.id === 'mutschli' ? 1 : c.id === 'laib' ? 2 : 3, a = (ok ? 1 : .38) * app, y = c.y + dy + (1 - easeBack(app)) * 14;
+    ctx.save(); ctx.globalAlpha *= a;
+    if (A.drawKessiTag) A.drawKessiTag(ctx, c.hx, y - 4, 1, { good: c.id, cans: need, state: ok ? 'ok' : 'poor' });
+    else {
+      noteCard(c.x + 6, y + 6, c.w - 12, c.h - 12, 5600 + k * 3, (k - 1) * .02, PAL.paper);
+      const sp = TAG_SPRITE[c.id]; A.drawSprite(ctx, sp[0], c.x + c.w / 2, y + 66, { seed: 5610 + k, scale: sp[2], variant: sp[1] });
+      for (let n = 0; n < need; n++) { const cx = c.x + c.w / 2 + (n - (need - 1) / 2) * 20, cy = y + 88; pline([[cx - 5, cy + 6], [cx - 5, cy - 4], [cx - 2, cy - 8], [cx + 2, cy - 8], [cx + 5, cy - 4], [cx + 5, cy + 6], [cx - 5, cy + 6]], PAL.ink, 1.6, 5620 + n + k * 5); }
+      ctx.restore();
+    }
+    ctx.restore();
+  });
+  if (E.freeSlot(st) < 0 && st.kettles[0].pending >= 2) { const c = lay().alp.kettles[0].choice[1]; txt(T('kellerFull'), c.x + c.w / 2, c.y + c.h + dy + 24, fHand(30), PAL.red, { align: 'center' }); }
+}
+// v6.1: while a batch is made, a wooden paddle stirs in the kettle and a few flat steam puffs rise (~1 s); a faint puff while milk waits
+function drawStir() {
+  const v = S.vis, K = lay().alp.kettles[0], dy = AY(), st = S.st; if (S.phase === 'title') return;
+  const sc = st.lv.kessi >= 3 ? 1.12 : 1, p = (gnow - (v.stirT || -1e9)) / 1200, x = K.x, y = K.y + dy - 14 - 76 * sc;
+  if (p >= 0 && p < 1) {
+    const ang = Math.sin(p * Math.PI * 4) * .35;
+    if (A.drawPaddle) A.drawPaddle(ctx, x, y, sc, p);
+    else { ctx.save(); ctx.translate(x, y); ctx.rotate(ang); gfill(ctx, rectPts(-4, -70, 8, 70), mix(PAL.barn, PAL.paper, .25), 5650, { amp: .4, mottle: false }); gfill(ctx, rectPts(-10, -6, 20, 16), mix(PAL.barn, PAL.paper, .25), 5651, { amp: .4, mottle: false }); ctx.restore(); }
   }
-  if (E.freeSlot(st) < 0 && st.kettles[0].pending >= 2) { const c = lay().alp.kettles[0].choice[1]; txt(T('kellerFull'), c.x + c.w / 2, c.y + c.h + dy + 30, fHand(30), PAL.red, { align: 'center' }); }
+  const puffs = p >= 0 && p < 1.4 ? 3 : st.kettles[0].pending ? 1 : 0;
+  if (A.drawSteam && puffs) { ctx.save(); ctx.globalAlpha *= puffs > 1 ? 1 : .5; A.drawSteam(ctx, x, y - 8, sc, (gnow / 2000) % 1); ctx.restore(); return; }
+  for (let i = 0; i < puffs; i++) {
+    const q = ((gnow / 1400) + i / 3) % 1, px = x - 20 + i * 20 + Math.sin(q * 5 + i) * 6, py = y - 70 - q * 70, a = Math.sin(q * Math.PI) * (puffs > 1 ? .8 : .45);
+    if (A.drawSteam) A.drawSteam(ctx, px, py, 1 + q * .6, a, 5660 + i);
+    else { ctx.save(); ctx.globalAlpha *= a; ctx.fillStyle = PAL.paper; lumpy(ctx, ell(px, py, 14 + q * 10, 8 + q * 6, 12), 5660 + i, 1); ctx.fill(); ctx.restore(); }
+  }
+}
+// v6.1: the hay stack beside the barn, one bale per bale (up to 12); during the night bales vanish one by one (S.vis.hayShown)
+function hayPos(i) { const H = lay().alp.hay; if (A.BALES && A.BALES.slot) { const p = A.BALES.slot(i, H.s); return [H.x + p[0], H.y + p[1]]; } const r = Math.floor(i / H.per), c = i % H.per; return [H.x + (c - (H.per - 1) / 2) * H.bw, H.y - r * H.bh]; }
+function drawHay() {
+  const st = S.st, v = S.vis, dy = AY(), n = v.hayShown != null ? v.hayShown : st.hay;
+  const H = lay().alp.hay, pops = Object.keys(v.hayT || {}).filter(i => gnow - v.hayT[i] < 350 && +i < n).map(Number);
+  if (A.drawBaleStack && !pops.length) A.drawBaleStack(ctx, H.x, H.y + dy, H.s, Math.min(E.TUNE.hayMax, n));
+  else for (let i = 0; i < Math.min(E.TUNE.hayMax, n); i++) {
+    const [x, y] = hayPos(i), pop = clamp((gnow - ((v.hayT || {})[i] || -1e9)) / 350, 0, 1), sc = pop < 1 ? easeBack(pop) : 1;
+    if (A.drawBale) A.drawBale(ctx, x, y + dy, sc * H.s, 6700 + (i % 5));
+    else { ctx.save(); ctx.translate(x, y + dy); ctx.scale(sc, sc); gfill(ctx, rectPts(-17, -21, 34, 21), mix(PAL.ochre, PAL.paper, .25), 5700 + i, { amp: .6, mottle: false }); pline([[-17, -11], [17, -11]], mix(PAL.ochre, PAL.barn, .4), 1.2, 5720 + i); ctx.restore(); }
+  }
+  const go = v.hayGone || []; // bales eaten tonight: fade out where they stood
+  for (const g of go) { const p = clamp((gnow - g.t) / 400, 0, 1); if (p >= 1) continue; const [x, y] = hayPos(g.i); ctx.save(); ctx.globalAlpha *= 1 - p; ctx.translate(x, y + dy - p * 12); if (A.drawBale) A.drawBale(ctx, 0, 0, H.s, 6700 + (g.i % 5)); else gfill(ctx, rectPts(-17, -21, 34, 21), mix(PAL.ochre, PAL.paper, .25), 5700 + g.i, { amp: .6, mottle: false }); ctx.restore(); }
 }
 function drawReady() {
   const st = S.st, v = S.vis, dy = AY();

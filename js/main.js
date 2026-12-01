@@ -49,7 +49,8 @@ function act() {
     closeDay(); return 'close';
   }
   if (ph === 'dusk') { tip(); return 'tip'; }
-  if (ph === 'evening') { for (const id of ACT_BUY) if (E.canBuy(st, id).ok && st.cash - E.cost(st, id) >= 4 * (st.cows.length + 1) * 2) { buy(id); return 'buy'; } nextDay(); return 'next'; }
+  if (ph === 'evening' && !window.__noHay && st.hay < st.cows.length && E.canBuy(st, 'heu').ok) { buy('heu'); return 'hay'; }
+  if (ph === 'evening') { for (const id of ACT_BUY) if (E.canBuy(st, id).ok && st.cash - E.cost(st, id) >= E.heuPer(st.day) * (st.cows.length + 1) * 2) { buy(id); return 'buy'; } nextDay(); return 'next'; }
   if (ph === 'end') { if (S.summer && S.summer.doneT) { restart(); return 'restart'; } return 'wait'; }
   return 'wait';
 }
@@ -59,14 +60,15 @@ window.__GAME = {
   get speed() { return S.speed; }, set speed(x) { S.speed = clamp(+x || 1, .25, 16); },
   get seed() { return S.seed; }, get busy() { return S.busy || S.sliding; },
   get tut() { return S.tut ? { step: S.tut.i, id: tutStep() && tutStep().id, target: tutTarget() } : null; },
-  tutSkip: () => tutSkip(), attiTap: () => attiTap(), atti: () => ATTI_S,
+  tutSkip: () => tutSkip(), attiTap: () => attiTap(), atti: () => ATTI_S, attiOverlap: () => attiOverlapsCow(),
   begin, goUp, goDown, toKettle, pullCan, make, loadCan, loadReady, loadWheel, tapStack, dragStack, unstock, fillOrder, pullForOrder, closeDay, tip, buy, nextDay, slide, restart, setLang,
   toScreen: (x, y) => [x * scale + offX, y * scale + offY], layout: () => lay(),
   _dbg: () => ({ waits: waits.length, tws: tws.length, gnow, phase: S.phase, busy: S.busy, sliding: S.sliding, boost: S.boost })
 };
 
 // ---------------------------------------------------------------- start after fonts
-function start() { if (start.done) return; start.done = true; try { boot(); } catch (e) { console.error(e); setTimeout(() => { throw e; }); } }
+function start() { if (start.done) return; start.done = true; try { A.ATTI_VARIANT = 'young'; } catch (e) { } // v6.1: Kilian, young
+  try { boot(); } catch (e) { console.error(e); setTimeout(() => { throw e; }); } }
 try {
   Promise.race([
     Promise.all([document.fonts.load(fHand(40)), document.fonts.load(fMono(20))]).then(() => document.fonts.ready),

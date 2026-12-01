@@ -126,13 +126,12 @@ function drawSlipHud() {
   txt(label, s.x + s.w / 2, s.y + 52, fMono(fitFont(label, fMono, 28, s.w - 20)), PAL.ink, { align: 'center', upto: clamp((gnow - (S.vis.eveT || 0)) / 400, 0, 1) });
   if (!end) txt(T('dayDone', st.day), s.x + s.w / 2, s.y + s.h - 14, fMono(13), PAL.ink, { align: 'center', alpha: .7 });
 }
-// the Heu line on the evening slip (v6 §B): one pencil line; when the tin was short, who leaves tomorrow
+// the hay line on the evening slip (v6.1 §C): 'Heu: 3 Ballen übrig', red when it won't feed every cow tonight
 function drawHeuSlip() {
-  const h = S.vis && S.vis.heu; if (!h || (S.phase !== 'dusk' && S.phase !== 'evening') || S.view !== 'hut' || S.sliding) return;
-  const e = h.e, s = lay().slipH, x = s.x, y = s.y + s.h + 14, w = 322, lines = e.short ? [T('heuShort', money(e.paid))].concat(e.leaves ? [T('cowGoes', e.leaves)] : []) : [], hh = 50 + lines.length * 32;
-  noteCard(x, y, w, hh, 4400, -.008, PAL.paper);
-  const up = clamp((gnow - h.t) / 500, 0, 1);
-  txt(T('heu', e.cows, money(e.amount)), x + 16, y + 38, fHand(34), PAL.red, { upto: up });
-  lines.forEach((ln, i) => txt(ln, x + 16, y + 72 + i * 32, fHand(fitFont(ln, fHand, 30, w - 28)), PAL.ink, { upto: clamp((gnow - h.t - 600 - i * 400) / 500, 0, 1) }));
+  if (S.phase !== 'evening' || S.sliding || !S.st) return;
+  const st = S.st, s = lay().slipH, x = s.x, y = s.y + s.h + 12, w = 224, h = 50, short = st.hay < st.cows.length;
+  noteCard(x, y, w, h, 4400, -.008, PAL.paper);
+  const ln = T('heuLeft', st.hay);
+  txt(ln, x + w / 2, y + 36, fHand(fitFont(ln, fHand, 32, w - 20)), short ? PAL.red : PAL.ink, { align: 'center', upto: clamp((gnow - (S.vis.eveT || 0)) / 500, 0, 1) });
   ctx.restore();
 }

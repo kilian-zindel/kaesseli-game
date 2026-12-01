@@ -125,7 +125,7 @@ S.profile = loadProfile() || { best: 0, summers: 0, mute: false, lang: 'de', mar
 function freshVis() {
   return { rec: {}, spawn: {}, frozen: null, cross: {}, gaps: [], coins: [], hops: [], log: {}, tipA: 0, bhop: 0,
     cashShown: S.st ? S.st.cash : 0, ahops: [], madeT: {}, orderT: {}, foldT: {}, missT: {}, tickT: {}, paid: [], tipping: false, take: null, builtT: {}, flash: {}, wig: {}, msg: null, note1: 0, note2: 0,
-    alpQ: [], alpSeen: 0, stackT: {}, whops: [], heu: null, dry: {}, leftNote: null };
+    alpQ: [], alpSeen: 0, stackT: {}, whops: [], heu: null, dry: {}, hungry: {}, leftNote: null, hayShown: null, hayT: {}, hayGone: [], stirT: -1e9 };
 }
 
 // ---------------------------------------------------------------- layout (one source of truth)
@@ -177,12 +177,14 @@ function lay() {
     fence: { y: 584, x0: 990, ends: [1220, 1410, 1590] },
     ready: { x: 540, y: 800, w: 400 },
     slots: [[1070, 660], [1150, 770], [1050, 860], [1300, 670], [1320, 820], [1470, 650], [1500, 770], [1440, 870]],
-    note: [990, 450]
+    note: [990, 450],
+    hay: { x: 858, y: 660, s: .85, bw: 37, bh: 24, per: 4 } // the bale stack on the open ground right of the Kessi (A.drawBaleStack anchor, bottom centre), up to 12
   };
   L.alp.kettles.forEach(K => {
     K.drop = { x: K.x - 110, y: K.y - 190, w: 220, h: 200 };
     K.gauge = { x: K.x, y: K.y + 38 };
-    K.choice = [{ id: 'mutschli', x: K.x - 120, y: 380, w: 116, h: 72 }, { id: 'laib', x: K.x + 4, y: 380, w: 116, h: 72 }, { id: 'berg', x: K.x - 58, y: 300, w: 116, h: 72 }];
+    // v6.1: picture tags in one row above the kettle, hung from y 334 (hit = A.KESSITAG.hit: 100 x 96 under the hole)
+    K.choice = [['mutschli', -120], ['laib', 0], ['berg', 120]].map(([id, dx]) => ({ id, x: K.x + dx - 50, y: 338, w: 100, h: 96, hx: K.x + dx, hy: 334 }));
   });
   return LY;
 }

@@ -62,6 +62,7 @@ const HORN = [[-1, 1], [-.86, .9], [-.7, .78], [-.58, .66], [-.47, .56], [-.37, 
   [.03, .025], [.07, .09], [.1, .08], [.135, .15], [.18, .2], [.22, .19], [.26, .27], [.34, .38], [.44, .47], [.56, .58], [.7, .7], [.84, .8], [1, .92], [1.1, 1.8], [-1.1, 1.8]];
 function drawHorn(g) {
   if (ART_MTN === 'b') return drawHornB(g);
+  if (ART_MTN !== 'old') return drawHornC(g);
   const L = lay(), h = L.horn, P = HORN.map(p => [h.x + p[0] * h.w, h.y + p[1] * h.h]);
   const rock = mix(PAL.stone, PAL.paper, .18), face = mix(PAL.stone, PAL.ink, .14);
   gfill(g, P, rock, 21, { amp: 1.6, blobs: 10 });
@@ -112,6 +113,50 @@ function drawHornB(g) {
   g.restore();
   A.stroke(g, [[h.x, h.y - 2], [h.x, h.y - 16]], PAL.ink, 1.6, 41); A.stroke(g, [[h.x - 5, h.y - 11], [h.x + 5, h.y - 11]], PAL.ink, 1.4, 42);
 }
+// v6.1 default: a broad rocky massif, summit left of centre, steep left face, long stepped shoulder to the right.
+// Snow lies in the gullies (flat streaks down the fall lines) and on the ledges of the shoulder. ?mtn=old = the v1 horn.
+const HORN_C = [[-.8, 1.02], [-.66, .84], [-.53, .64], [-.41, .45], [-.3, .3], [-.2, .17], [-.11, .07], [-.045, .015], [0, 0], [.05, .012],
+  [.12, .055], [.19, .106], [.225, .112], [.24, .158], [.27, .14], [.34, .145], [.37, .168], [.405, .162], [.43, .2], [.48, .245], [.55, .258],
+  [.585, .246], [.6, .29], [.66, .29], [.7, .315], [.76, .36], [.8, .35], [.82, .39], [.88, .385], [.97, .435], [1.1, .57], [1.27, .78], [1.48, 1.02]];
+function drawHornC(g) {
+  const L = lay(), h = L.horn, at = p => [h.x + p[0] * h.w, h.y + p[1] * h.h];
+  const ridge = smoothRidge(HORN_C, 8).map(at), P = ridge.concat([at([1.6, 1.8]), at([-.9, 1.8])]);
+  const rock = mix(PAL.stone, PAL.paper, .18), face = mix(PAL.stone, PAL.ink, .14);
+  gfill(g, P, rock, 21, { amp: 1.2, blobs: 10 });
+  // the one shadow plane: the east flank under the summit rib and the shoulder
+  A.plane(g, P, [[h.x, h.y], [h.x + h.w * .05, h.y + h.h * .02], [h.x + h.w * .3, h.y + h.h * .33], [h.x + h.w * .62, h.y + h.h * .5], [h.x + h.w * 1.7, h.y + h.h * 1.1],
+    [h.x + h.w * 1.7, h.y + h.h * 1.9], [h.x + h.w * .12, h.y + h.h * 1.9], [h.x + h.w * .06, h.y + h.h * .6]], face, 22);
+  const ridgeY = x => { for (let i = 1; i < ridge.length; i++) if (ridge[i][0] >= x) { const a = ridge[i - 1], b = ridge[i]; return lerp(a[1], b[1], (x - a[0]) / ((b[0] - a[0]) || 1)); } return ridge[ridge.length - 1][1]; };
+  g.save(); A.pathOf(g, A.lumpyPts(P, 21, 1.2, true), true); g.clip();
+  // late-summer snowfields: lying in the gullies, wide at the top, tapering irregularly downhill; some broken in two;
+  // a few flat patches on the ledges. Paper-white with a slightly grey shaded east side.
+  const snow = mix(PAL.paper, PAL.stone, .05), snowSh = mix(PAL.paper, PAL.stone, .3);
+  // [x (horn widths), drop below the ridge px, top width px, length px, lean (dx per dy), gap [from, to] (0..1) or null]
+  const fields = [[-.04, 8, 30, 96, -.14, [.56, .66]], [-.22, 12, 18, 58, -.34, null], [.15, 9, 26, 84, .18, [.6, .7]], [.42, 8, 16, 44, .28, null],
+    [.66, 6, 18, 34, .34, null], [.3, 3, 34, 8, .03, null], [.74, 3, 26, 7, .04, null], [.012, 2, 12, 5, 0, null]];
+  fields.forEach(([gx, drop, tw, len, lean, gap], i) => {
+    const x0 = h.x + gx * h.w, y0 = ridgeY(x0) + drop, N = 9, sd = 300 + i * 13;
+    const edge = (f0, f1) => {
+      const L = [], R = [];
+      for (let k = 0; k <= N; k++) { const f = f0 + (f1 - f0) * k / N, flat = len < 12;
+        const wd = flat ? tw * (.35 + .65 * Math.sin(k / N * Math.PI)) * (.85 + .3 * (A.jit(sd, 1, k * .5) + .5))
+          : tw * (1 - f * .68) * (.78 + .44 * (A.jit(sd, 1, f * 2.6) + .5)) * (k === 0 || k === N ? .82 : 1) + 2;
+        const cx = x0 + lean * len * f + A.jit(sd, 2, f * 1.6) * 6, yy = y0 + len * f + (flat ? A.jit(sd, 4, k * .4) * 3 : (k === 0 ? -2 : 0));
+        L.push([cx - wd * (.5 + .12 * (A.jit(sd, 3, f * 2) + .5)), yy]); R.push([cx + wd * .5, yy + (flat ? 2 : 1)]); }
+      return L.concat(R.reverse());
+    };
+    const parts = gap ? [edge(0, gap[0]), edge(gap[1], 1)] : [edge(0, 1)];
+    parts.forEach((pts, j) => {
+      const lp = gfill(g, pts, snow, sd + j, { amp: .9, mottle: false });
+      // the shaded side: the east third of the field
+      g.save(); A.pathOf(g, lp, true); g.clip();
+      const sh = pts.map(p => [p[0] + Math.max(4, tw * .45), p[1] + 1]); gfill(g, sh, snowSh, sd + 7 + j, { amp: .6, mottle: false, brush: false });
+      g.restore();
+    });
+  });
+  g.restore();
+  A.stroke(g, [[h.x, h.y - 2], [h.x, h.y - 16]], PAL.ink, 1.6, 41); A.stroke(g, [[h.x - 5, h.y - 11], [h.x + 5, h.y - 11]], PAL.ink, 1.4, 42);
+}
 function drawMid(g) {
   const L = lay(), y = L.midY, c = mix(PAL.sage, PAL.paper, .45), c2 = mix(PAL.sage, PAL.paper, .25);
   const pts = [[-20, y - 14]]; for (let x = 0; x <= LW + 40; x += 80) pts.push([x, y - 18 + Math.sin(x / 170) * 10 + (hsh(x, 3, 3) - .5) * 8]);
@@ -138,10 +183,12 @@ function drawHill(g) {
 }
 function drawBarn(g, x, y, s) {
   g.save(); g.translate(x, y); g.scale(s, s);
-  A.shadow(g, 10, 2, 150, 12, 71);
+  // v6.1: the ground shadow follows the whole footprint, the base and its side face
+  A.shadow(g, 30, 1, 168, 10, 71);
   const tim = PAL.barn, base = mix(PAL.stone, PAL.paper, .3), roof = mix(PAL.stone, PAL.ink, .2);
-  // stone base
+  // stone base and its side face (the right side, at the timber side's angle, a darker stone)
   gfill(g, rectPts(-120, -40, 240, 42), base, 72, { amp: 1.4 });
+  gfill(g, [[118, -40], [176, -40], [176, -6], [118, 2]], mix(PAL.stone, PAL.ink, .32), 70, { amp: 1.1 });
   // timber body with gable front
   const body = [[-116, -40], [-116, -132], [0, -196], [116, -132], [116, -40]];
   gfill(g, body, tim, 73, { amp: 1.4 });

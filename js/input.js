@@ -183,7 +183,7 @@ function draw() {
   if (S.phase === 'title') { drawFence(st.lv.weide); drawCows(); drawTitle(); drawTitleV5(); drawLang(); return; }
   // the alp (skipped when it is off screen)
   if (S.cam < 1) {
-    drawFence(st.lv.weide); drawAlpRack(); drawKettles(); drawGauges();
+    drawFence(st.lv.weide); drawAlpRack(); drawHay(); drawKettles(); drawStir(); drawGauges();
     drawCows(); drawLeaving(); drawAtti('alp'); drawReady(); drawCans(); drawAlpHops();
     if (S.phase === 'evening' && S.view === 'alp' && !S.sliding) drawGhosts();
     if (S.view === 'alp' || S.sliding) drawChoice();
@@ -194,7 +194,7 @@ function draw() {
   if (S.cam > 0 && dyG < LH) {
     blitLayer(Ls.ground, dyG);
     ctx.save(); ctx.translate(0, dyG);
-    drawHutBuilds(); drawBoard(); drawOrders(); drawShelf(); drawSign(); drawBox(); drawAtti('hut'); drawChalkTake(); drawCoins(); drawPaidSlips(); drawLog();
+    drawHutBuilds(); drawBoard(); drawOrders(); drawShelf(); drawSign(); drawBox(); drawChalkTake(); drawCoins(); drawPaidSlips(); drawLog();
     if (S.phase === 'evening' && S.view === 'hut' && !S.sliding) drawGhosts();
     drawHops();
     ctx.restore();

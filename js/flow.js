@@ -16,6 +16,7 @@ function ghosts(view) {
     const r = Al.rack, rows = alpRackRows(st); add('keller', T('up_keller'), { x: r.x, y: r.y - 110, w: r.w, h: rows * 36 + 132 }, r.x + r.w / 2, r.y - 30);
     const x0 = fenceEnd(st.lv.weide), x1 = fenceEnd(st.lv.weide + 1); add('weide', T('up_weide'), { x: x0 + 4, y: Al.fence.y - 120, w: Math.max(96, x1 - x0 - 8), h: 150 }, (x0 + x1) / 2, Al.fence.y - 44);
     const n = E.cowsTotal(st);
+    { const H = Al.hay, chk = E.canBuy(st, 'heu'); out.push({ id: 'heu', label: T('up_heu'), cost: E.cost(st, 'heu'), chk, hit: { x: H.x - 80, y: H.y - 110, w: 160, h: 122 }, px: H.x + 10, py: H.y + 84, heu: true }); }
     if (n < 5 && st.cowQueue.length) { const p = cowSlot(n); add('kuh', st.cowQueue[0], { x: p.x - 80, y: p.y - 170, w: 160, h: 180 }, p.x, p.y - 80 * p.s); }
   } else {
     const o = L.open, B = L.builds;
@@ -26,7 +27,7 @@ function ghosts(view) {
   }
   return out;
 }
-function otherViewGhost(view) { return ghosts(view).some(g => g.chk.ok); }
+function otherViewGhost(view) { return ghosts(view).some(g => g.chk.ok && (g.id !== 'heu' || S.st.hay < S.st.cows.length)); }
 function drawGhosts() {
   const dy = S.view === 'alp' ? AY() : 0, st = S.st, L = lay();
   if (S.view === 'alp') st.cowsPending.forEach((c, k) => { const p = cowSlot(st.cows.length + k); ctx.save(); ctx.globalAlpha = .5; dashedCow(p.x, p.y + dy, p.s); ctx.restore(); txt(T('cowTomorrow', c.name), p.x, p.y + dy - 100 * p.s, fHand(28), PAL.red, { align: 'center' }); });
@@ -36,6 +37,7 @@ function drawGhosts() {
     if (g.id === 'kessi') { const K = L.alp.kettles[0]; if (st.lv.kessi === 1) pline([[K.x + 58, K.y - 128], [K.x + 58, K.y - 200], [K.x + 72, K.y - 200], [K.x + 72, K.y - 128]], PAL.ink, 1.6, 4001, 1, a, [7, 6]); else for (let i = 0; i < 3; i++) pline(rectPts(K.x - 86, K.y - 16 - i * 14, 46, 12).concat([[K.x - 86, K.y - 16 - i * 14]]), PAL.ink, 1.4, 4002 + i, 1, a, [5, 5]); }
     if (g.id === 'keller') { const r = L.alp.rack, rows = alpRackRows(st), nr = Math.ceil(E.TUNE.cellar[st.lv.keller] / 2); pline(rectPts(r.x, r.y + rows * 36 + 22, r.w, (nr - rows) * 36).concat([[r.x, r.y + rows * 36 + 22]]), PAL.ink, 1.6, 4010, 1, a, [7, 6]); }
     if (g.id === 'weide') { ctx.restore(); ctx.save(); ctx.translate(wig, 0); drawFence(st.lv.weide + 1, a); ctx.translate(0, dy); }
+    if (g.id === 'heu' && st.hay < E.TUNE.hayMax) { const [hx, hy] = hayPos(st.hay), H = L.alp.hay, bw = 44 * H.s, bh = 28 * H.s; pline(rectPts(hx - bw / 2, hy - bh, bw, bh).concat([[hx - bw / 2, hy - bh]]), PAL.ink, 1.4, 4030, 1, a, [5, 4]); }
     if (g.id === 'kuh') { const p = cowSlot(E.cowsTotal(st)); ctx.save(); ctx.globalAlpha = a * .8; dashedCow(p.x, p.y, p.s); ctx.restore(); }
     if (g.id === 'brett') { const y = L.shelf[6].y + L.shelf[6].h - 6; pline(rectPts(L.open.x, y, L.open.w, 12).concat([[L.open.x, y]]), PAL.paper, 1.8, 4020, 1, a + .1, [8, 6]); }
     if (g.id === 'kuehl') { const r = L.builds.kuehl; pline(rectPts(r.x - 45, r.y - 117, 90, 117).concat([[r.x - 45, r.y - 117]]), PAL.ink, 1.6, 4021, 1, a, [7, 6]); }
@@ -43,8 +45,8 @@ function drawGhosts() {
       if (st.lv.schild === 1) { const r = L.builds.schild; pline([[r.x + 40, r.y + r.h], [r.x + 40, r.y + 10]], PAL.ink, 1.6, 4022, 1, a, [7, 6]); pline(rectPts(r.x, r.y + 14, r.w, 32).concat([[r.x, r.y + 14]]), PAL.ink, 1.6, 4023, 1, a, [7, 6]); }
       else { const r = L.builds.wegweiser2; pline([[r.x, r.y], [r.x, r.y - 140]], PAL.ink, 1.6, 4024, 1, a, [7, 6]); pline([[r.x - 60, r.y - 120], [r.x + 50, r.y - 120], [r.x + 62, r.y - 108], [r.x + 50, r.y - 96], [r.x - 60, r.y - 96], [r.x - 60, r.y - 120]], PAL.ink, 1.6, 4025, 1, a, [7, 6]); }
     }
-    const full = g.id === 'kuh' && g.chk.why === 'weide voll';
-    const ps = full ? T('weideFull') : money(g.cost), w2 = Math.max(measure(ps, fHand(38)), measure(g.label, fHand(28))) + 26, px = clamp(g.px, w2 / 2 + 6, LW - w2 / 2 - 6);
+    const full = (g.id === 'kuh' && g.chk.why === 'weide voll') || (g.id === 'heu' && g.chk.why === 'max');
+    const ps = full ? (g.id === 'heu' ? T('heuFull') : T('weideFull')) : money(g.cost), w2 = Math.max(measure(ps, fHand(38)), measure(g.label, fHand(28))) + 26, px = clamp(g.px, w2 / 2 + 6, LW - w2 / 2 - 6);
     gfill(ctx, rectPts(px - w2 / 2, g.py - 74, w2, 80), PAL.paper, 4050 + g.id.length, { amp: .8, mottle: false, brush: false });
     txt(g.label, px, g.py - 46, fHand(fitFont(g.label, fHand, 28, w2 - 10)), PAL.ink, { align: 'center', alpha: ok ? .9 : .6 });
     txt(ps, px, g.py - 8, fHand(38), PAL.red, { align: 'center', alpha: ok || full ? 1 : .55 });
@@ -166,6 +168,8 @@ async function playAlpQ() {
       case 'heli': await heliSeq(e); break;
       case 'cowLeft': await heliLeaveSeq(e); break;
       case 'dry': v.dry[e.name] = gnow + 600; break;
+      case 'hungry': v.hungry[e.name] = gnow; { const ci = cows.findIndex(c => c.name === e.name); if (ci >= 0) cows[ci].look = gnow; } au('sfx', 'cowLeave'); await sleep(500); break;
+      case 'ate': if (v.hayShown != null) { await hayNight(e); v.hayShown = null; } break;
       case 'can': cans.push(e); break;
     }
   }
@@ -194,7 +198,7 @@ function make(kind, k) {
   k = 0;
   const r = apply({ t: 'make', kind });
   if (!r.ok) { au('sfx', 'refuse'); const c = lay().alp.kettles[k].choice.find(x => x.id === kind) || lay().alp.kettles[k].choice[0]; say(/^need/.test(r.why) ? T('nCans', +r.why.split(' ')[1]) : r.why === 'keller voll' ? T('kellerFull') : r.why === 'locked' ? T('locked') : r.why, c.x + c.w / 2, c.y - 40); return false; }
-  for (const e of r.events) if (e.type === 'made') { S.vis.madeT[e.uid] = gnow; au('sfx', 'press'); S.vis.pourT0 = gnow; } else unrendered(e);
+  for (const e of r.events) if (e.type === 'made') { S.vis.madeT[e.uid] = gnow; au('sfx', 'press'); S.vis.pourT0 = gnow; S.vis.stirT = gnow; } else unrendered(e);
   return true;
 }
 

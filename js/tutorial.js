@@ -8,6 +8,7 @@
 const ON_HUT = () => S.view === 'hut' && !S.sliding && !S.busy;
 const ON_ALP = () => S.view === 'alp' && !S.sliding && !S.busy;
 const UP = '^(up|wagon)$', DOWN = '^(down|wagon)$';
+// every can is used or sold: the milk goes on the shelf before the sign is flipped (v6.1 §D)
 const orderGot = good => { const o = S.st.orders.find(x => x.status !== 'missed'); return o ? o.items.filter(it => it.uid && (!good || it.good === good)).length : 0; };
 const orderDone = () => !S.st.orders.some(o => o.status === 'open');
 // one row per step: id, allow (regex on target ids), hl (what to circle, default = allow), text (T key, or null = silent), done ()
@@ -23,6 +24,7 @@ const TUT_STEPS = [
   { id: 'box', allow: '^box$', text: 't_box', done: () => S.phase === 'evening' && !S.busy },
   { id: 'toCow', allow: UP, hl: '^up$', text: 't_cow', done: () => ON_ALP() },
   { id: 'cow', allow: '^buy-kuh$', text: 't_cow', done: () => S.st.cowsPending.length > 0 },
+  { id: 'hay', allow: '^buy-heu$', text: 't_hay', done: () => S.st.hay >= E.TUNE.startHay + 3 },
   { id: 'night1', allow: '^next$', text: 't_night', done: () => S.st.day === 2 && S.phase === 'dawn' && ON_HUT() },
   { id: 'order', allow: '^(up|wagon|order-.*)$', hl: () => (gnow - S.tut.t < 3500 ? '^order-' : '^up$'), text: 't_order', done: () => S.phase === 'make' && ON_ALP() },
   { id: 'kessi2', allow: '^kettle$', text: 't_laib', done: () => S.st.kettles[0].used >= 2 },
@@ -30,17 +32,23 @@ const TUT_STEPS = [
   { id: 'load2', allow: '^(ready|can)\\d+$', text: 't_load2', done: () => !S.st.ready.length && !S.st.cans.length },
   { id: 'wagon2', allow: DOWN, hl: '^wagon$', text: 't_wagon', done: () => ON_HUT() },
   { id: 'fill', allow: '^order-', text: 't_fill', done: () => orderGot('mutschli') >= 2 },
-  { id: 'sell2', allow: '^(stack-|sign$)', hl: '^(stack-|sign$)', text: null, done: () => S.phase !== 'make' },
+  { id: 'stock2', allow: '^stack-', text: 't_shelf', done: () => !S.st.wagon.some(it => it.good !== 'wheel') },
+  { id: 'sell2', allow: '^sign$', text: null, done: () => S.phase !== 'make' },
   { id: 'box2', allow: '^box$', text: null, done: () => S.phase === 'evening' && !S.busy },
   { id: 'night2', allow: '^next$', text: null, done: () => S.st.day === 3 && S.phase === 'dawn' && ON_HUT() },
   { id: 'up3', allow: UP, hl: '^up$', text: null, done: () => S.phase === 'make' && ON_ALP() },
   { id: 'alt', allow: '^wheel\\d+$', text: 't_alt', done: () => S.st.wagon.some(it => it.good === 'wheel') },
-  { id: 'free', allow: '^(kettle|make-|can|ready|wheel|stack-|wagon|down|cow)', hl: '^wagon$', text: 't_free', done: () => ON_HUT() },
+  { id: 'kessi3', allow: '^kettle$', text: 't_kessi3', done: () => S.st.kettles[0].used >= E.kettleCap(S.st, 0) || !S.st.cans.length },
+  { id: 'make3', allow: '^make-(mutschli|laib)$', text: 't_make3', done: () => !S.st.kettles[0].pending },
+  { id: 'load3', allow: '^(ready|can)\\d+$', text: 't_load3', done: () => !S.st.ready.length && !S.st.cans.length },
+  { id: 'wagon3', allow: DOWN, hl: '^wagon$', text: 't_wagon', done: () => ON_HUT() },
   { id: 'fill3', allow: '^order-', text: 't_fill', done: () => orderDone() },
-  { id: 'sell3', allow: '^(stack-|shelf|sign$)', hl: '^sign$', text: 't_done', done: () => S.phase !== 'make' },
+  { id: 'stock3', allow: '^stack-', text: 't_done', done: () => !S.st.wagon.some(it => it.good !== 'wheel') },
+  { id: 'sell3', allow: '^sign$', text: 't_done', done: () => S.phase !== 'make' },
   { id: 'box3', allow: '^box$', text: null, done: () => S.phase === 'evening' && !S.busy },
   { id: 'toKessi', allow: UP, hl: '^up$', text: 't_kessi2', done: () => ON_ALP() },
   { id: 'buyKessi', allow: '^buy-kessi$', text: 't_kessi2', done: () => S.st.lv.kessi >= 2 },
+  { id: 'hay3', allow: '^buy-heu$', text: 't_hay3', done: () => S.st.hay >= S.st.cows.length + S.st.cowsPending.length },
   { id: 'end', allow: '.', hl: '^next$', text: 't_end', done: () => S.st.day >= 4 }
 ];
 const hlOf = s => (typeof s.hl === 'function' ? s.hl() : s.hl || s.allow);
@@ -92,7 +100,7 @@ function drawTutorial() {
   if (s.text && !S.sliding) {
     const lines = T(s.text), w = clamp(Math.max(...lines.map(l => measure(l.replace('Ä', 'A'), fHand(38)))) + 160, 380, 640), x = LW / 2 - w / 2, y = 60, h = lines.length > 1 ? 112 : 84, up = clamp((gnow - S.tut.t) / 700, 0, 1);
     noteCard(x, y, w, h, 4500 + S.tut.i, -.006, PAL.paper);
-    if (A.drawAttiHead) A.drawAttiHead(ctx, x + 58, y + h / 2 + 4, h > 90 ? .62 : .5, 1); else A.dot(ctx, x + 58, y + h / 2, 22, PAL.barn);
+    if (A.drawAttiHead) A.drawAttiHead(ctx, x + 58, y + h / 2 + 4, h > 90 ? .62 : .5, { facing: 1, variant: 'young', hat: false, fade: .18 }); else A.dot(ctx, x + 58, y + h / 2, 22, PAL.barn);
     lines.slice(0, 2).forEach((ln, i) => txtA(ln, x + 118, y + (h > 90 ? 48 : 54) + i * 40, fitFont(ln.replace('Ä', 'A'), fHand, 38, w - 140), PAL.ink, { upto: clamp(up * 2 - i, 0, 1) }));
     ctx.restore();
   }

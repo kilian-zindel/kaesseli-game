@@ -14,7 +14,8 @@ const N = +(process.argv.find(a => /^\d+$/.test(a)) || 50), VERBOSE = process.ar
 const T = E.TUNE;
 if (process.env.TUNE) { const o = JSON.parse(process.env.TUNE); for (const k in o) { if (k === 'ups') for (const u in o.ups) Object.assign(T.ups[u], o.ups[u]); else T[k] = o[k]; } } // try tunings without editing econ.js
 let INPLACE = false, inRoll = false;
-function A(s, a) { const r = E.act(s, a, INPLACE); if (!r.ok) throw new Error(JSON.stringify(a) + ' ' + r.why + ' day ' + s.day + ' ' + s.phase); return r.state; }
+let HUN = 0, GONE = 0;
+function A(s, a) { const r = E.act(s, a, INPLACE); if (!r.ok) throw new Error(JSON.stringify(a) + ' ' + r.why + ' day ' + s.day + ' ' + s.phase); if (!inRoll && a.t === 'nextDay') for (const e of r.events) { if (e.type === 'hungry') HUN++; if (e.type === 'cowLeft') GONE++; } return r.state; }
 
 // ---------------------------------------------------------------- orders
 function fillOrders(s, only) {
@@ -135,11 +136,18 @@ function playMake(s, pol) {
 
 // ---------------------------------------------------------------- buying
 const left = s => T.days - s.day;
-const heuReserve = s => E.heuPer(Math.min(T.days, s.day + 1)) * (E.cowsTotal(s) + 1) * 2;
+// hay (v6.1): every evening, enough bales for tonight; the planner stocks up before the price steps up (days 8 and 16)
+function buyHay(s, stock) {
+  const want = Math.min(T.hayMax, stock && (s.day === 8 || s.day === 16) ? E.cowsTotal(s) * 3 : s.cows.length);
+  while (s.hay < want && E.canBuy(s, 'heu').ok) s = A(s, { t: 'buy', id: 'heu' });
+  return s;
+}
+const heuReserve = s => E.heuPer(Math.min(T.days, s.day + 1)) * (E.cowsTotal(s) + 1);
 const GREEDY_ORDER = ['kuh', 'kessi', 'keller', 'weide', 'schild', 'brett', 'kuehl'];
-function buyGreedy(s) { for (let g = 0; g < 20; g++) { const id = GREEDY_ORDER.find(i => E.canBuy(s, i).ok); if (!id) break; s = A(s, { t: 'buy', id }); } return s; }
+function buyGreedy(s) { s = buyHay(s); for (let g = 0; g < 20; g++) { const id = GREEDY_ORDER.find(i => E.canBuy(s, i).ok); if (!id) break; s = A(s, { t: 'buy', id }); } return s; }
 // the Mutschli player: more cows, a bigger Kessi; it keeps a little for the Heu
 function buyMutschli(s) {
+  s = buyHay(s);
   for (let g = 0; g < 6; g++) {
     const ok = i => E.canBuy(s, i).ok && s.cash - E.cost(s, i) >= heuReserve(s);
     const id = ['kuh', 'kessi', 'weide'].find(ok); if (!id) break; s = A(s, { t: 'buy', id });
@@ -148,6 +156,7 @@ function buyMutschli(s) {
 }
 // the planner's cheap inner buyer for rollouts: buys capacity where it binds, while enough summer is left
 function buyHeur(s) {
+  s = buyHay(s, true);
   for (let g = 0; g < 10; g++) {
     const cans = E.cowsTotal(s) * 1.05, kcap = E.kettleCap(s, 0), ok = i => E.canBuy(s, i).ok && s.cash - E.cost(s, i) >= heuReserve(s);
     let id = null;
@@ -181,6 +190,7 @@ function playSummer(s, pol, buyer) {
 // rollout buyer: each evening try every affordable purchase, play the rest out with the heuristic, keep the best if it beats waiting
 function buyPlanner(s) {
   if (left(s) === 0) return buyHeur(s);
+  s = buyHay(s, true);
   const roll = (st) => { rolls++; inRoll = true; const c = A(st, { t: 'nextDay' }); INPLACE = true; let v; try { v = E.score(playSummer(c, 'planner', buyHeur)); } finally { INPLACE = false; inRoll = false; } return v; };
   for (let g = 0; g < 3; g++) {
     if (rolls >= ROLL_MAX) return buyHeur(s);
@@ -206,19 +216,19 @@ const pol = { mutschli: buyMutschli, greedy: buyGreedy, planner: buyPlanner };
 if (process.env.POL) for (const k of Object.keys(pol)) if (!process.env.POL.split(',').includes(k)) delete pol[k];
 const out = {}, t0 = Date.now();
 for (const name in pol) {
-  const scores = [], starsL = [], fills = [], buys = {}, sum = { ein: 0, hof: 0, heu: 0, left: 0, kessi: 0 };
+  const scores = [], starsL = [], fills = [], buys = {}, sum = { ein: 0, hof: 0, heu: 0, left: 0, kessi: 0, hun: 0, gone: 0 };
   for (let seed = 1; seed <= N; seed++) {
-    rolls = 0;
+    rolls = 0; HUN = 0; GONE = 0;
     const end = playSummer(E.newRun(seed * 7919), name, pol[name]), ta = E.tally(end);
     scores.push(ta.score); starsL.push(ta.stars); fills.push(ta.posted ? ta.filled / ta.posted : 0);
-    sum.ein += ta.einkommen; sum.hof += ta.hof; sum.heu += end.heuPaid; sum.kessi += ta.kessi; sum.left += end.cowQueue.length;
+    sum.ein += ta.einkommen; sum.hof += ta.hof; sum.heu += end.heuPaid; sum.kessi += ta.kessi; sum.left += end.cowQueue.length; sum.hun += HUN; sum.gone += GONE;
     for (const k in bought(end)) buys[k] = (buys[k] || 0) + 1;
     if (VERBOSE) console.log(name, seed, ta.score, '★' + ta.stars, 'ein', ta.einkommen, 'hof', ta.hof, 'ruf', ta.ruf + '%', ta.filled + '/' + ta.posted, JSON.stringify(end.lv), 'cows', end.cows.length);
   }
   const srt = a => a.slice().sort((x, y) => x - y), q = (a, p) => srt(a)[Math.floor(p * (a.length - 1))];
   const fm = fills.reduce((a, b) => a + b, 0) / N;
   out[name] = { median: q(scores, .5), s50: q(starsL, .5), s90: q(starsL, .9), fill: fm, buys };
-  console.log(`${name.padEnd(8)} score median ${q(scores, .5)}  p10 ${q(scores, .1)}  p90 ${q(scores, .9)} | stars median ${q(starsL, .5)} p90 ${q(starsL, .9)} [0:${starsL.filter(x => !x).length} 1:${starsL.filter(x => x === 1).length} 2:${starsL.filter(x => x === 2).length} 3:${starsL.filter(x => x === 3).length}] | fill ${(fm * 100).toFixed(1)}% | Einkommen ${(sum.ein / N).toFixed(0)} Hof ${(sum.hof / N).toFixed(0)} Heu ${(sum.heu / N).toFixed(0)} Kessi ${(sum.kessi / N).toFixed(1)}`);
+  console.log(`${name.padEnd(8)} score median ${q(scores, .5)}  p10 ${q(scores, .1)}  p90 ${q(scores, .9)} | stars median ${q(starsL, .5)} p90 ${q(starsL, .9)} [0:${starsL.filter(x => !x).length} 1:${starsL.filter(x => x === 1).length} 2:${starsL.filter(x => x === 2).length} 3:${starsL.filter(x => x === 3).length}] | fill ${(fm * 100).toFixed(1)}% | Einkommen ${(sum.ein / N).toFixed(0)} Hof ${(sum.hof / N).toFixed(0)} Heu ${(sum.heu / N).toFixed(0)} hungry ${(sum.hun / N).toFixed(1)} left ${(sum.gone / N).toFixed(2)} Kessi ${(sum.kessi / N).toFixed(1)}`);
   console.log('  bought in % of runs: ' + Object.keys(buys).sort().map(k => k + ' ' + Math.round(buys[k] / N * 100)).join(', '));
 }
 const M = out.mutschli, G = out.greedy, P = out.planner;
