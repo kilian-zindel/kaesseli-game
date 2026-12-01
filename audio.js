@@ -700,13 +700,58 @@
       knock(t + 0.015, v * 0.5, 520, 4, 0.08);
       var r = nz(t + 0.1, 0.25, { f: jit(260), q: 1.5 }); ahr(r.g.gain, t + 0.1, v * 0.2, 0.05, 0.08, 0.12);
       tone(t + jit(0.3, 0.1), { f: jit(70), fEnd: 55, dur: 0.1, g: v * 0.35, att: 0.004 });
+    },
+    attiHum: function (t, v) {   // Ätti whistles through his teeth: 4 or 5 legato notes in A, ~1 s, soft
+      var P = [[[69, 0.15], [73, 0.15], [76, 0.2], [73, 0.42]],
+               [[76, 0.17], [74, 0.13], [73, 0.17], [69, 0.48]],
+               [[73, 0.13], [76, 0.13], [78, 0.18], [76, 0.12], [73, 0.4]]][Math.floor(Math.random() * 3)];
+      var tr = jit(1, 0.01), dur = 0, i;
+      for (i = 0; i < P.length; i++) dur += P[i][1];
+      var end = t + dur + 0.25;
+      var out = G(0, N.sfxIn), lp = F('lowpass', 2600, 0.5, out);
+      var o = O('sine', mtof(P[0][0]) * tr * Math.pow(2, -40 / 1200), t, end, lp);
+      var o2 = O('sine', mtof(P[0][0]) * tr * 2, t, end, G(0.06, lp));   // a faint octave: lip edge
+      var vib = O('sine', jit(5, 0.1), t, end), vg = G(0); vib.connect(vg); vg.connect(o.frequency);
+      vg.gain.setValueAtTime(0, t); vg.gain.linearRampToValueAtTime(mtof(P[0][0]) * 0.008, t + dur);
+      // breath: pink noise in a narrow band riding the pitch
+      var bg = G(0, out), bf = F('bandpass', mtof(P[0][0]) * tr, 9, bg); Nz('pink', t, end, bf);
+      var th = t;
+      out.gain.setValueAtTime(0.0001, t);
+      for (i = 0; i < P.length; i++) {
+        var f = mtof(P[i][0]) * tr, d = P[i][1], last = i === P.length - 1;
+        o.frequency.setTargetAtTime(f, th, i === 0 ? 0.025 : 0.018);
+        o2.frequency.setTargetAtTime(f * 2, th, i === 0 ? 0.025 : 0.018);
+        bf.frequency.setTargetAtTime(f, th, 0.02);
+        var pk = v * (i === 0 ? 0.85 : 1) * jit(1, 0.06);
+        out.gain.setTargetAtTime(pk, th, 0.02);                          // tongue lets the air through
+        if (!last) out.gain.setTargetAtTime(pk * 0.55, th + d - 0.04, 0.015);   // a small dip between notes
+        else out.gain.setTargetAtTime(0, th + d * 0.45, d * 0.25);
+        th += d;
+      }
+      bg.gain.setValueAtTime(0, t); bg.gain.setTargetAtTime(v * 0.35, t, 0.03); bg.gain.setTargetAtTime(0, th - 0.15, 0.06);
+      out.gain.setValueAtTime(0, end - 0.02);
+    },
+    starTick: function (t, v, k) {   // a pencil tick on the tally board, a little higher per star
+      k = Math.max(0, Math.min(2, k | 0));
+      var r = Math.pow(2, (2 * k) / 12);
+      knock(t, v * 0.9, 1500 * r, 6, 0.03);
+      click(t, v * 0.35, 3200 * r);
+    },
+    starBell: function (t, v) {   // the third star: one small hand bell, after the tick, the mountain answers
+      var t0 = t + 0.12;
+      strike(BOX, t0, { vel: v, lp: 4500, dest: N.sfx, pj: 2 * jit(1, 0.003), bright: true, send: 0.35 });
+      strike(BOX, t0 + 0.09, { vel: v * 0.35, lp: 3500, dest: N.sfx, pj: 2 * Math.pow(2, 4 / 12) * jit(1, 0.003), send: 0.2 });
+    },
+    cowLeave: function (t, v) {   // one low, long moo, falling at the end
+      moo(t, 4, { pitch: 0.82, len: 1.45, v: v });
     }
   };
   // per-SFX level trims (measured: peaks land in -6..-12 dBFS)
   var LEVEL = { pick: 3.34, drop: 0.43, clink: 0.6, tag: 1.55, latch: 1.41, doorShut: 0.5, doorOpen: 0.5, horn: 1,
                 gravel: 0.71, stick: 1.16, bikebell: 0.45, tyre: 1.94, cardoor: 0.42, scuff: 1.48, clinkMuffled: 2.17,
                 tip: 1.8, note: 2.21, pin: 0.6, nail: 0.5, build: 1.25, spoil: 0.5, overflow: 0.5, tidy: 0.88,
-                skip: 0.67, refuse: 0.68, slip: 1.3, cowTap: 1, chalk: 1.3, can: 2.4, dawnBell: 1.0, signFlip: 2.4, wagon: 1.4, pour: 1.0, press: 0.8, wheel: 1.6 };
+                skip: 0.67, refuse: 0.68, slip: 1.3, cowTap: 1, chalk: 1.3, can: 2.4, dawnBell: 1.0, signFlip: 2.4, wagon: 1.4, pour: 1.0, press: 0.8, wheel: 1.6,
+                attiHum: 0.13, starTick: 5.0, starBell: 0.8, cowLeave: 0.5 };
 
   function horn(t, v) {   // Postauto: C#5 E5 A5, far, the Lenzerhorn answers
     v = v == null ? 1 : v;
@@ -724,10 +769,11 @@
   }
 
   // a moo: sawtooth glottis through two gliding formants ("m" nasal, "oo", then closing). Per-cow pitch.
-  function moo(t, i) {
+  function moo(t, i, x) {
     var r = mulberry(hash('kaesseli.moo.' + i)), f0 = (78 + r() * 45) * 0.9, d = 1.0 + r() * 0.5;
     if (i === 4) { f0 *= 0.85; d += 0.15; }   // Wanda, the deepest
-    f0 = jit(f0, 0.02); d = jit(d, 0.04);
+    x = x || {}; var mv = x.v == null ? 1 : x.v;
+    f0 = jit(f0 * (x.pitch || 1), 0.02); d = jit(d * (x.len || 1), 0.04);
     var out = G(0, N.sfxIn), nas = F('lowpass', 2200, 0.5, out);
     var f1 = F('bandpass', 250, 4, nas), f2 = F('bandpass', 750, 5, nas), f3 = G(0.3, nas), th = F('lowpass', 500, 0.7, f3);
     var o = ctx.createOscillator(); o.type = 'sawtooth';
@@ -740,12 +786,12 @@
     f1.frequency.setValueAtTime(260, t); f1.frequency.linearRampToValueAtTime(520, t + d * 0.3); f1.frequency.linearRampToValueAtTime(340, t + d);
     f2.frequency.setValueAtTime(620, t); f2.frequency.linearRampToValueAtTime(940, t + d * 0.3); f2.frequency.linearRampToValueAtTime(700, t + d);
     nas.frequency.setValueAtTime(420, t); nas.frequency.setValueAtTime(420, t + 0.16); nas.frequency.linearRampToValueAtTime(2000, t + 0.16 + d * 0.25); nas.frequency.linearRampToValueAtTime(900, t + d);
-    ahr(out.gain, t, 1.7, 0.14, d * 0.6, d * 0.3);
+    ahr(out.gain, t, 1.7 * mv, 0.14, d * 0.6, d * 0.3);
     // breath: pink noise through a wide band, swelling with the voice
     var bg = G(0, N.sfxIn), bb = F('bandpass', jit(700, 0.1), 0.9, bg); Nz('pink', t, t + d + 0.3, bb);
-    ahr(bg.gain, t + 0.1, 0.5, 0.2, d * 0.5, d * 0.35);
+    ahr(bg.gain, t + 0.1, 0.5 * mv, 0.2, d * 0.5, d * 0.35);
     // nasal "mmm": a low hum an octave down under the onset
-    var hm = G(0, N.sfxIn); O('sine', f0 * 0.5 * 1.8, t, t + 0.5, hm); ahr(hm.gain, t, 0.28, 0.06, 0.15, 0.25);
+    var hm = G(0, N.sfxIn); O('sine', f0 * 0.5 * 1.8, t, t + 0.5, hm); ahr(hm.gain, t, 0.28 * mv, 0.06, 0.15, 0.25);
     o.start(t); o.stop(t + d + 0.15); vib.start(t); vib.stop(t + d + 0.15);
   }
   // a cricket: a train of 3 to 4 short pulses of a high sine, amplitude shaped like a tiny valve
