@@ -356,14 +356,96 @@
     if (fill > 0) gfill(ctx, ellipsePts(60, 20, 48, 4 + fill * 3, 18), PAL.paper, seed + 4, { amp: 0.5, mottle: false, brush: false });
     ctx.restore();
   }
-  var RIND = [PAL.ochre, mix(PAL.ochre, PAL.barn, 0.3), mix(PAL.ochre, PAL.barn, 0.6)];
+  // variant 4 = Bergkäse: the darkest barn rind
+  var RIND = [PAL.ochre, mix(PAL.ochre, PAL.barn, 0.3), mix(PAL.ochre, PAL.barn, 0.6), mix(PAL.ochre, PAL.barn, 0.86)];
   function drawLaib(ctx, seed, pose, w, h, variant) {
     var s = goodsBox(w, h, [64, 34]); ctx.save(); ctx.scale(s[0], s[1]);
-    var r = RIND[Math.max(0, Math.min(2, (variant || 1) - 1))];
+    var r = RIND[Math.max(0, Math.min(3, (variant || 1) - 1))];
     var side = [[2, 10], [62, 10], [62, 28], [56, 33], [8, 33], [2, 28]];
     gfill(ctx, side, r, seed + 1, { amp: 0.8 });
     plane(ctx, side, [[0, 24], [64, 24], [64, 40], [0, 40]], mix(r, PAL.ink, 0.2), seed + 2);
     gfill(ctx, ellipsePts(32, 10, 30, 7, 18), mix(r, PAL.paper, 0.25), seed + 3, { amp: 0.6, mottle: false });
+    if (variant === 4) { // the paper casein mark: a small cross on the side
+      ctx.fillStyle = mix(PAL.paper, r, 0.08);
+      lumpy(ctx, [[20, 19.6], [28, 19.4], [28, 22.2], [20, 22.4]], seed + 4, 0.25); ctx.fill();
+      lumpy(ctx, [[22.6, 17], [25.4, 17], [25.4, 25], [22.6, 25]], seed + 5, 0.25); ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  // ---- v5: OFFEN sign, wagon, bottom shelf, cool box, road sign
+  var HANDF = "'Nanum Pen Script', cursive", MONOF = "'IBM Plex Mono', monospace";
+  function fontsReady() { try { return typeof document === 'undefined' || !document.fonts || (document.fonts.check('40px ' + HANDF) && document.fonts.check('500 14px ' + MONOF)); } catch (e) { return true; } }
+  function fitText(ctx, str, font, size, maxW) { ctx.font = font(size); var w = ctx.measureText(str).width; if (w > maxW) { size = Math.max(8, Math.floor(size * maxW / w)); ctx.font = font(size); } return size; }
+  function rectPts(x, y, w, h) { return [[x, y], [x + w, y], [x + w, y + h], [x, y + h]]; }
+  var hand = function (s) { return s + 'px ' + HANDF; }, mono = function (s) { return '500 ' + s + 'px ' + MONOF; };
+  var BOARD = mix(PAL.paper, PAL.barn, 0.06);
+  // the hanging board alone (no strings), box 160x130, face 1 = OFFEN?, 2 = GESCHLOSSEN
+  function drawOffenFace(ctx, seed, pose, variant) {
+    var b = [[10, 36], [150, 34], [151, 120], [9, 122]];
+    gfill(ctx, b, BOARD, seed + 1, { amp: 1, blobs: 4 });
+    plane(ctx, b, [[0, 110], [160, 108], [160, 130], [0, 130]], mix(BOARD, PAL.barn, 0.16), seed + 2);
+    dot(ctx, 26, 44, 2.2, mix(PAL.barn, PAL.ink, 0.3)); dot(ctx, 134, 43, 2.2, mix(PAL.barn, PAL.ink, 0.3));
+    ctx.save(); ctx.textAlign = 'center'; ctx.textBaseline = 'alphabetic';
+    if (variant === 2) { fitText(ctx, 'GESCHLOSSEN', hand, 40, 126); ctx.fillStyle = PAL.ink; ctx.fillText('GESCHLOSSEN', 80, 92); }
+    else { fitText(ctx, 'OFFEN?', hand, 62, 126); ctx.fillStyle = PAL.red; ctx.translate(80, 98); ctx.rotate(-0.03); ctx.fillText('OFFEN?', 0, 0); }
+    ctx.restore();
+  }
+  var WAGON = { box: [480, 140], deck: { x: 36, y: 0, w: 428, h: 78 }, standY: 78 };
+  function drawWagonBody(ctx, seed) {
+    var tim = mix(PAL.barn, PAL.paper, 0.15), dark = mix(PAL.barn, PAL.ink, 0.3), hub = mix(PAL.stone, PAL.paper, 0.2);
+    shadow(ctx, 246, 138, 220, 6, seed + 1);
+    // draw bar and its T handle, left
+    gfill(ctx, [[40, 88], [44, 94], [6, 110], [2, 104]], dark, seed + 2, { amp: 0.4, mottle: false });
+    gfill(ctx, [[0, 96], [7, 95], [9, 116], [2, 117]], dark, seed + 3, { amp: 0.3, mottle: false });
+    // under-frame beams over the axles
+    gfill(ctx, rectPts(80, 90, 48, 12), dark, seed + 4, { amp: 0.4, mottle: false });
+    gfill(ctx, rectPts(364, 90, 48, 12), dark, seed + 5, { amp: 0.4, mottle: false });
+    // end stakes
+    gfill(ctx, rectPts(24, 40, 8, 42), tim, seed + 6, { amp: 0.4, mottle: false });
+    gfill(ctx, rectPts(468, 40, 8, 42), tim, seed + 7, { amp: 0.4, mottle: false });
+    // the deck: one long plank, its front edge the shadow plane
+    var deck = rectPts(20, 76, 460, 18);
+    gfill(ctx, deck, tim, seed + 8, { amp: 0.8, blobs: 6 });
+    plane(ctx, deck, rectPts(10, 87, 480, 12), mix(tim, PAL.ink, 0.22), seed + 9);
+    ctx.save(); ctx.globalAlpha = 0.3; for (var i = 1; i < 5; i++) stroke(ctx, [[20 + i * 92, 78], [20 + i * 92, 86]], dark, 1.1, seed + 20 + i); ctx.restore();
+    // wheels: the cart's wheels, a size up
+    [104, 388].forEach(function (wx, i) {
+      ctx.fillStyle = dark; lumpy(ctx, ellipsePts(wx, 112, 28, 28, 18), seed + 30 + i, 0.7); ctx.fill();
+      ctx.save(); ctx.globalAlpha = 0.35; stroke(ctx, [[wx - 18, 112], [wx + 18, 112]], mix(PAL.barn, PAL.paper, 0.2), 1.4, seed + 34 + i); stroke(ctx, [[wx, 94], [wx, 130]], mix(PAL.barn, PAL.paper, 0.2), 1.4, seed + 36 + i); ctx.restore();
+      dot(ctx, wx, 112, 4, hub);
+    });
+  }
+  function drawKuehlBox(ctx, seed) {
+    var body = mix(PAL.barn, PAL.ink, 0.12), lid = mix(PAL.barn, PAL.ink, 0.3), door = mix(PAL.barn, PAL.paper, 0.08);
+    shadow(ctx, 52, 127, 50, 5, seed + 1);
+    [[16, 112], [78, 112]].forEach(function (p, i) { gfill(ctx, rectPts(p[0], p[1], 8, 15), lid, seed + 2 + i, { amp: 0.3, mottle: false }); });
+    var bp = rectPts(8, 20, 84, 94);
+    gfill(ctx, bp, body, seed + 4, { amp: 1 });
+    plane(ctx, bp, [[70, 10], [100, 10], [100, 120], [70, 120]], mix(body, PAL.ink, 0.25), seed + 5);
+    gfill(ctx, [[4, 12], [96, 12], [97, 24], [3, 24]], lid, seed + 6, { amp: 0.6, mottle: false });
+    gfill(ctx, rectPts(16, 32, 52, 72), door, seed + 7, { amp: 0.6, mottle: false });
+    ctx.save(); ctx.globalAlpha = 0.25; stroke(ctx, [[19, 68], [65, 68]], mix(PAL.barn, PAL.paper, 0.35), 1, seed + 8); ctx.restore();
+    gfill(ctx, rectPts(58, 52, 6, 30), PAL.ochre, seed + 9, { amp: 0.3, mottle: false, brush: false });
+  }
+  function drawWegweiser2Body(ctx, seed) {
+    var pole = mix(PAL.stone, PAL.paper, 0.3), edge = mix(PAL.ochre, PAL.barn, 0.25);
+    shadow(ctx, 85, 198, 22, 4, seed + 1);
+    gfill(ctx, rectPts(80, 10, 10, 190), pole, seed + 2, { amp: 0.5, mottle: false });
+    gfill(ctx, rectPts(78, 4, 14, 8), mix(pole, PAL.ink, 0.2), seed + 3, { amp: 0.3, mottle: false });
+    // finger 1 points right: HOFLADEN
+    var f1 = [[10, 30], [146, 30], [166, 48], [146, 66], [10, 66]];
+    gfill(ctx, f1, PAL.ochre, seed + 4, { amp: 0.7, mottle: false });
+    plane(ctx, f1, rectPts(0, 60, 170, 10), edge, seed + 5);
+    // finger 2 points left: LANTSCH
+    var f2 = [[24, 78], [160, 78], [160, 114], [24, 114], [4, 96]];
+    gfill(ctx, f2, PAL.ochre, seed + 6, { amp: 0.7, mottle: false });
+    plane(ctx, f2, rectPts(0, 108, 170, 10), edge, seed + 7);
+    ctx.save(); ctx.fillStyle = PAL.ink; ctx.textBaseline = 'alphabetic';
+    ctx.textAlign = 'left'; fitText(ctx, 'HOFLADEN', mono, 15, 86); ctx.fillText('HOFLADEN', 18, 54);
+    ctx.textAlign = 'right'; ctx.font = mono(11); ctx.fillText('5 MIN', 142, 54);
+    ctx.textAlign = 'left'; fitText(ctx, 'LANTSCH', mono, 15, 86); ctx.fillText('LANTSCH', 30, 102);
+    ctx.textAlign = 'right'; ctx.font = mono(11); ctx.fillText('1 H', 152, 102);
     ctx.restore();
   }
   function drawTafel(ctx, seed, pose, w, h) {
@@ -394,6 +476,12 @@
   // variant 1..3 = jung, halbhart, alt rind
   add('laib', [64, 34], [0.5, 1], function (c, s, p, v) { drawLaib(c, s, p, 64, 34, v); });
   add('tafel', [440, 430], [0, 0], function (c, s, p) { drawTafel(c, s, p, 440, 430); });
+  // v5
+  add('berg', [64, 34], [0.5, 1], function (c, s, p) { drawLaib(c, s, p, 64, 34, 4); });
+  add('offen', [160, 130], [0.5, 4 / 130], function (c, s, p, v) { drawOffenFace(c, s, p, v); });
+  add('wagen', [480, 140], [0, 1], function (c, s) { drawWagonBody(c, s); });
+  add('kuehl', [100, 130], [0.5, 1], function (c, s) { drawKuehlBox(c, s); });
+  add('wegweiser2', [170, 200], [0.5, 1], function (c, s) { drawWegweiser2Body(c, s); });
 
   // ------------------------------------------------------------ cache + drawSprite
   var RES = 2, cache = {}, cacheN = 0;
@@ -454,6 +542,34 @@
     return true;
   }
 
+  // ---- v5 wrappers: pure draw calls, (x, y) = the sprite's anchor, cached unless the fonts are still loading
+  function spr(g, id, x, y, sc, variant, seed) {
+    if (fontsReady()) return drawSprite(g, id, x, y, { seed: seed, scale: sc, variant: variant });
+    var M = MANIFEST[id]; g.save(); g.translate(x, y); g.scale(sc, sc); g.translate(-M.anchor[0] * M.box[0], -M.anchor[1] * M.box[1]); M.draw(g, seed, null, variant); g.restore(); return true;
+  }
+  var OFFEN = { box: [160, 130], nail: [80, 4], hit: { x: -72, y: 30, w: 144, h: 94 } };
+  function drawOffen(g, x, y, scale, t, swing) {
+    var sc = scale || 1; t = Math.max(0, Math.min(1, t || 0));
+    var cx = Math.cos(t * Math.PI), sx = Math.max(0.05, Math.abs(cx)), face = cx >= 0 ? 1 : 2;
+    g.save(); g.translate(x, y); if (swing) g.rotate(swing); g.scale(sc, sc);
+    stroke(g, [[-54 * sx, 41], [0, 0], [54 * sx, 40]], mix(PAL.ink, PAL.barn, 0.3), 1.4, 5101);
+    g.save(); g.scale(sx, 1);
+    if (sx < 0.2) gfill(g, rectPts(-70, 34, 140, 88), mix(BOARD, PAL.barn, 0.3), 5102, { amp: 0.4, mottle: false, brush: false });
+    else spr(g, 'offen', 0, 0, 1, face, 5100 + face);
+    g.restore();
+    dot(g, 0, 0, 3, mix(PAL.stone, PAL.paper, 0.2));
+    g.restore();
+  }
+  function drawWagon(g, x, y, scale) { return spr(g, 'wagen', x, y, scale || 1, 0, 5200); }
+  function drawKuehl(g, x, y, scale) { return spr(g, 'kuehl', x, y, scale || 1, 0, 5300); }
+  function drawWegweiser2(g, x, y, scale) { return spr(g, 'wegweiser2', x, y, scale || 1, 0, 5400); }
+  // the v1 bottom shelf: a plank with two small brackets under it; (x, y) = plank top-left
+  function drawBrett(g, x, y, w) {
+    var plank = mix(PAL.barn, PAL.ink, 0.12), br = mix(PAL.barn, PAL.ink, 0.3);
+    gfill(g, rectPts(x, y, w, 12), plank, 241, { amp: 0.8, mottle: false });
+    [x + 22, x + w - 34].forEach(function (bx, i) { gfill(g, [[bx, y + 11], [bx + 12, y + 11], [bx + 12, y + 34]], br, 242 + i, { amp: 0.3, mottle: false }); });
+  }
+
   // PNG override: srcMap {cow:'art/cow.png', 'cow-graze':'art/cow-graze.png', 'drawing-2':'art/drawing-2.png'}
   function load(srcMap, done) {
     var keys = Object.keys(srcMap || {}), left = keys.length;
@@ -497,7 +613,8 @@
   var API = {
     PAL: PAL, MANIFEST: MANIFEST, HELI_HOOK: HELI_HOOK, drawSprite: drawSprite, load: load, setRes: setRes,
     hsh: hsh, jit: jit, strSeed: strSeed, mix: mix, lumpyPts: lumpyPts, lumpy: lumpy, pathOf: pathOf, gfill: gfill, plane: plane,
-    ellipsePts: ellipsePts, shadow: shadow, stroke: stroke, dot: dot, grainTile: grainTile
+    ellipsePts: ellipsePts, shadow: shadow, stroke: stroke, dot: dot, grainTile: grainTile,
+    OFFEN: OFFEN, WAGON: WAGON, drawOffen: drawOffen, drawWagon: drawWagon, drawBrett: drawBrett, drawKuehl: drawKuehl, drawWegweiser2: drawWegweiser2
   };
   if (root) root.KAssets = API;
   if (typeof module !== 'undefined' && module.exports) module.exports = API;

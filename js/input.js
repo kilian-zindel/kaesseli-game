@@ -1,39 +1,41 @@
 /* Kässeli client: js/input.js
- * Owns: hit targets (one source of truth), pointer input and drags, the frame loop with backup clock, update() springs, draw() order.
+ * Owns: hit targets (one source of truth), pointer input and drags (cans, Mutschli, cellar wheels, shelf items, wagon stacks), the frame loop with backup clock, update() springs, draw() order.
  * Exports (shared classic-script scope): targets hitTarget activate frame tick update draw drawHops drawDragged
  * Consumes events: none (calls flow actions)
  */
 'use strict';
-// ---------------------------------------------------------------- targets (one source of truth for hit-testing, logical screen px)
+// ---------------------------------------------------------------- targets (one source of truth for hit-testing, logical screen px; first match wins)
 function targets() {
   const out = [], st = S.st, ph = S.phase; if (!st || S.sliding) return out;
-  if (ph === 'title') { out.push({ id: 'start', kind: 'start', x: 0, y: 0, w: LW, h: LH }); return out; }
+  if (ph === 'title') { out.push(Object.assign({ id: 'lang', kind: 'lang' }, langRect())); out.push({ id: 'start', kind: 'start', x: 0, y: 0, w: LW, h: LH }); return out; }
   if (ph === 'end') { if (S.summer && S.summer.doneT) out.push(Object.assign({ id: 'restart', kind: 'restart' }, lay().slipH)); return out; }
-  if (S.busy || ph === 'day' || ph === 'heli') return out;
+  if (S.busy || ph === 'day' || ph === 'heli' || ph === 'night') return out;
   const L = lay(), dyA = AY(), mv = r => ({ x: r.x, y: r.y + dyA, w: r.w, h: r.h });
+  // the wagon rides on both views (screen space)
+  if (ph === 'make' || ph === 'dawn') wagonStacks().slice(0, 6).forEach((s, i) => out.push(Object.assign({ id: 'stack-' + s.good, kind: 'stack', i, good: s.good }, stackRect(i))));
+  if (ph === 'evening') out.push(Object.assign({ id: 'next', kind: 'next' }, L.slipH));
   if (S.view === 'alp') {
     if (ph === 'make') {
-      st.cans.forEach((c, i) => { if (S.hideCans.has(c.uid)) return; const [x, y] = canPos(i); out.push({ id: 'can' + i, kind: 'can', i, uid: c.uid, x: x - 23, y: y + dyA - 66, w: 46, h: 70 }); });
-      if (st.kettlePending) for (const c of L.alp.choice) out.push(Object.assign({ id: 'make-' + c.id, kind: 'make', make: c.id }, mv(c)));
+      for (let k = 0; k < 2; k++) if (st.kettles[k].pending) for (const c of choicesFor(st, k)) out.push(Object.assign({ id: 'make-' + c.id + (k ? '-2' : ''), kind: 'make', make: c.id, k }, mv(c)));
+      st.cans.forEach((c, i) => { if (S.hideCans.has(c.uid)) return; const [x, y] = canPos(i), w = canStep().dx; out.push({ id: 'can' + i, kind: 'can', i, uid: c.uid, x: x - w / 2, y: y + dyA - 66, w, h: 70 }); });
       st.ready.forEach((m, i) => { if (S.hideCans.has(m.uid)) return; const [x, y] = readyPos(i), w = Math.max(44, readyStep()); out.push({ id: 'ready' + i, kind: 'ready', i, uid: m.uid, x: x - w / 2, y: y + dyA - 56, w, h: 60 }); });
-      out.push(Object.assign({ id: 'kettle', kind: 'kettle' }, mv(L.alp.kettleDrop)));
+      for (const w of rackModel()) { const [x, y] = alpRackPos(w.slot); out.push({ id: 'wheel' + w.slot, kind: 'wheel', slot: w.slot, uid: w.uid, x: x - 34, y: y + dyA - 36, w: 68, h: 36 }); }
+      L.alp.kettles.forEach((K, k) => { if (E.kettleCap(st, k)) out.push(Object.assign({ id: 'kettle' + (k ? '-2' : ''), kind: 'kettle', k }, mv(K.drop))); });
     }
-    if (ph === 'evening') {
-      out.push(Object.assign({ id: 'next', kind: 'next' }, L.slipH));
-      for (const g of ghosts()) out.push(Object.assign({ id: 'buy-' + g.id, kind: 'buy', bid: g.id }, mv(g.hit)));
-    }
-    out.push(Object.assign({ id: 'down', kind: 'down' }, mv(L.alp.cart)));
+    if (ph === 'evening') for (const g of ghosts('alp')) out.push(Object.assign({ id: 'buy-' + g.id, kind: 'buy', bid: g.id }, mv(g.hit)));
+    if (ph === 'make' || ph === 'evening') out.push(Object.assign({ id: 'down', kind: 'down' }, mv(L.alp.downArrow)));
     cows.forEach((c, i) => { if (!S.hideCows.has(c.name)) out.push({ id: 'cow' + i, kind: 'cow', i, cx: c.x, cy: c.y + dyA - 50 * c.s, r: Math.max(44, 64 * c.s) }); });
   } else {
-    if (ph === 'make') {
-      st.orders.forEach((o, i) => { if (o.status === 'open') out.push(Object.assign({ id: 'order-' + o.id, kind: 'order', order: o.id }, orderRect(i))); });
-      shelfModel().forEach((it, i) => { if (it) out.push(Object.assign({ id: 'shelf' + i, kind: it.good === 'wheel' ? 'shelfWheel' : 'shelfItem', i, uid: it.uid }, L.shelf[i])); });
-      for (const w of rackModel()) out.push(Object.assign({ id: 'rack' + w.slot, kind: 'rack', slot: w.slot, uid: w.uid }, L.rack[w.slot]));
-      out.push(Object.assign({ id: 'latch', kind: 'latch' }, L.latch));
+    if (ph === 'make' || ph === 'dawn') {
+      for (let i = st.orders.length - 1; i >= 0; i--) { const o = st.orders[i]; if (o.status === 'open') out.push(Object.assign({ id: 'order-' + o.id, kind: 'order', order: o.id }, orderRect(i))); }
+      if (ph === 'make') {
+        shelfModel().forEach((it, i) => { if (it) out.push(Object.assign({ id: 'shelf' + i, kind: 'shelf', i, uid: it.uid }, L.shelf[i])); });
+        out.push(Object.assign({ id: 'sign', kind: 'sign' }, signHit()));
+      }
     }
     if (ph === 'dusk') out.push({ id: 'box', kind: 'box', cx: L.box.x, cy: L.box.y - 55, r: L.box.r });
-    if (ph === 'evening') out.push(Object.assign({ id: 'next', kind: 'next' }, L.slipH));
-    if (ph !== 'dusk') out.push(Object.assign({ id: 'up', kind: 'up' }, L.upArrow));
+    if (ph === 'evening') for (const g of ghosts('hut')) out.push(Object.assign({ id: 'buy-' + g.id, kind: 'buy', bid: g.id }, g.hit));
+    if (ph === 'dawn' || ph === 'make' || ph === 'evening') out.push(Object.assign({ id: 'up', kind: 'up' }, L.upArrow));
   }
   return out;
 }
@@ -54,8 +56,8 @@ function onDown(ev) {
   if (S.phase === 'day') { S.boost = 6; return; } // tap to skip the reveal
   if (S.busy && S.phase !== 'title') { S.boost = 4; return; }
   const t = hitTarget(x, y); if (!t) return;
-  const kind = t.kind === 'can' ? 'can' : t.kind === 'ready' ? 'mutschli' : (t.kind === 'rack' || t.kind === 'shelfWheel') ? 'wheel' : t.kind === 'shelfItem' ? 'good' : null;
-  drag = { t, x0: x, y0: y, x, y, moved: false, uid: kind ? t.uid : null, kind };
+  const kind = { can: 'can', ready: 'mutschli', shelf: 'shelf', stack: 'stack', wheel: 'wheel' }[t.kind] || null;
+  drag = { t, x0: x, y0: y, x, y, moved: false, uid: kind ? (t.uid || 'stack-' + t.good) : null, kind, good: t.good, all: t.kind === 'stack' };
 }
 function onMove(ev) {
   if (!drag) return; const [x, y] = toLogical(ev.clientX, ev.clientY); drag.x = x; drag.y = y;
@@ -67,42 +69,41 @@ function onUp(ev) {
   if (d.uid && d.moved) { dropItem(d, x, y); return; }
   activate(d.t);
 }
+const onWagon = (x, y) => { const W0 = lay().wagon; return x >= W0.x && x <= W0.x + 480 * W0.s && y >= W0.y - 150 * W0.s && y <= W0.y + 10; };
 function dropItem(d, x, y) {
   const L = lay(), dyA = AY(), mv = r => ({ x: r.x, y: r.y + dyA, w: r.w, h: r.h });
   const r = S.vis.rec[d.uid]; if (r) r.landT = gnow;
+  if (d.kind === 'stack') { dragStack(d.t.i, x, y); return; }
   if (d.kind === 'can') {
     const i = S.st.cans.findIndex(c => c.uid === d.uid); if (i < 0) return;
-    if (inRect(x, y, mv(L.alp.kettleDrop))) toKettle(i);
-    else if (inRect(x, y, mv(L.alp.cart))) toHut(i);
-    else au('sfx', 'can');
+    const k = L.alp.kettles.findIndex((K, kk) => E.kettleCap(S.st, kk) && inRect(x, y, mv(K.drop)));
+    if (k >= 0) toKettle(i, k); else if (onWagon(x, y)) loadCan(i); else au('sfx', 'can');
   } else if (d.kind === 'mutschli') {
     const i = S.st.ready.findIndex(m => m.uid === d.uid);
-    if (i >= 0 && inRect(x, y, mv(L.alp.cart))) sendMutschli(i);
-  } else if ((d.kind === 'wheel' || d.kind === 'good') && orderAt(x, y)) {
-    const o = orderAt(x, y), i = S.st.shelf.findIndex(it => it.uid === d.uid);
-    if (i >= 0) fillOrder(o.id, 'shelf', i); else if (d.t.kind === 'rack') fillOrder(o.id, 'cellar', d.t.slot);
-  } else if (d.kind === 'good') { au('sfx', 'drop');
+    if (i >= 0 && onWagon(x, y)) loadReady(i);
   } else if (d.kind === 'wheel') {
-    const onShelf = inRect(x, y, L.open);
-    if (d.t.kind === 'rack' && onShelf) shelveWheel(d.t.slot);
-    else if (d.t.kind === 'shelfWheel' && inRect(x, y, L.rackR)) unshelve(d.t.i);
-    else au('sfx', 'wheel');
+    if (onWagon(x, y)) loadWheel(d.t.slot); else au('sfx', 'wheel');
+  } else if (d.kind === 'shelf') {
+    const o = orderAt(x, y), i = S.st.shelf.findIndex(it => it.uid === d.uid);
+    if (i < 0) return;
+    if (o) fillOrder(o.id, 'shelf', i); else if (onWagon(x, y)) unstock(i); else au('sfx', 'drop');
   }
 }
 function activate(t) {
   switch (t.kind) {
     case 'start': begin(); break;
-    case 'can': toHut(t.i); break;          // tap: it rides to the wagon
-    case 'kettle': pullCan(); break;       // tap the Kessi: it pulls in the next can
-    case 'ready': sendMutschli(t.i); break; // tap a ready Mutschli: off to the wagon
-    case 'make': make(t.make); break;
-    case 'down': if (!S.busy && (S.phase === 'make' || S.phase === 'evening')) slide('hut'); break;
-    case 'up': if (!S.busy) slide('alp'); break;
-    case 'rack': shelveWheel(t.slot); break;
-    case 'shelfWheel': unshelve(t.i); break;
-    case 'shelfItem': if (S.vis.rec[t.uid]) S.vis.rec[t.uid].wig = gnow; break; // drag it onto an order
+    case 'lang': setLang(LANG() === 'en' ? 'de' : 'en'); au('sfx', 'pick'); break;
+    case 'can': loadCan(t.i); break;                 // tap a can: onto the wagon
+    case 'kettle': pullCan(t.k); break;               // tap a Kessi: it pulls in the next can
+    case 'ready': loadReady(t.i); break;              // tap a ready Mutschli: onto the wagon
+    case 'wheel': loadWheel(t.slot); break;           // tap a cellar wheel: onto the wagon
+    case 'stack': tapStack(t.i); break;               // tap a stack: one item home (alp) or onto the shelf (hut)
+    case 'shelf': unstock(t.i); break;                // tap a shelf item: back onto the wagon
+    case 'make': make(t.make, t.k); break;
+    case 'down': goDown(); break;
+    case 'up': goUp(); break;
     case 'order': pullForOrder(t.order); break;
-    case 'latch': closeDay(); break;
+    case 'sign': closeDay(); break;
     case 'box': tip(); break;
     case 'buy': buy(t.bid); break;
     case 'next': nextDay(); break;
@@ -141,12 +142,11 @@ function update(dt) {
   const v = S.vis, st = S.st; if (!v || !st) return;
   if (!v.tipping) v.cashShown = st.cash; // the tin always shows the true cash
   if (S.phase !== 'day' && S.boost > 1 && !S.busy) S.boost = 1;
-  // targets for every visible good: cans (alp space), shelf and cellar bench (hut space)
+  // targets for every visible good: cans and ready Mutschli (alp space), shelf (hut space)
   const tg = {};
   st.cans.forEach((c, i) => { if (!S.hideCans.has(c.uid)) tg[c.uid] = canPos(i); });
   st.ready.forEach((m, i) => { if (!S.hideCans.has(m.uid)) tg[m.uid] = readyPos(i); });
   shelfModel().forEach((it, i) => { if (it) tg[it.uid] = spotPos(i); });
-  for (const w of rackModel()) tg[w.uid] = rackPos(w.slot);
   for (const u in v.rec) if (!tg[u]) delete v.rec[u];
   for (const u in tg) {
     const p = tg[u]; let r = v.rec[u];
@@ -159,29 +159,35 @@ function update(dt) {
 }
 function draw() {
   if (!S.st) { ctx.setTransform(DPR, 0, 0, DPR, 0, 0); ctx.fillStyle = PAL.paper; ctx.fillRect(0, 0, W, H); return; }
-  const Ls = ensureLayers(), st = S.st, v = S.vis;
+  const Ls = ensureLayers(), st = S.st;
   drawBackdrop(ctx, Ls);
   ctx.setTransform(DPR * scale, 0, 0, DPR * scale, DPR * offX, DPR * offY);
-  if (S.phase === 'title') { drawFence(st.lv.weide); drawCows(); drawTitle(); return; }
-  // the alp
-  drawFence(st.lv.weide); drawAlpRack(); drawKettle(); drawGauge();
-  drawCows(); drawReady(); drawCans(); if (S.phase !== 'end') drawCart(); drawAlpHops();
-  if (S.phase === 'evening' && S.view === 'alp' && !S.sliding) drawGhosts();
-  if (S.view === 'alp' || S.sliding) drawChoice();
-  if (S.phase === 'end') drawEnd();
+  if (S.phase === 'title') { drawFence(st.lv.weide); drawCows(); drawTitle(); drawTitleV5(); return; }
+  // the alp (skipped when it is off screen)
+  if (S.cam < 1) {
+    drawFence(st.lv.weide); drawAlpRack(); drawKettles(); drawGauges();
+    drawCows(); drawReady(); drawCans(); drawAlpHops();
+    if (S.phase === 'evening' && S.view === 'alp' && !S.sliding) drawGhosts();
+    if (S.view === 'alp' || S.sliding) drawChoice();
+    if (S.phase === 'end') drawEnd();
+  }
   // the hut
   const dyG = GY();
-  if (S.cam === 0) { ctx.save(); ctx.translate(0, dyG); drawLog(); ctx.restore(); } // the hut is below the screen: only the log reaches up
-  else if (dyG < LH) {
+  if (S.cam > 0 && dyG < LH) {
     blitLayer(Ls.ground, dyG);
     ctx.save(); ctx.translate(0, dyG);
-    drawHutBuilds(); drawBoard(); drawOrders(); drawShelf(); drawDoor(); drawRackBench(); drawBox(); drawChalkTake(); drawCoins(); drawPaidSlips(); drawLog();
+    drawHutBuilds(); drawBoard(); drawOrders(); drawShelf(); drawSign(); drawBox(); drawChalkTake(); drawCoins(); drawPaidSlips(); drawLog();
+    if (S.phase === 'evening' && S.view === 'hut' && !S.sliding) drawGhosts();
     drawHops();
     ctx.restore();
   }
   drawHeli(); drawRain();
   if (S.dusk > 0) { ctx.save(); ctx.globalCompositeOperation = 'multiply'; ctx.globalAlpha = .32 * S.dusk; ctx.fillStyle = '#E2BFA4'; ctx.fillRect(-offX / scale, -offY / scale, W / scale, H / scale); ctx.restore(); }
-  drawUpArrow(); drawNotes(); drawTin(); drawSlipHud();
+  if (S.phase !== 'end') drawWagon();
+  drawUpArrow(); drawDownArrow(); drawNotes();
+  drawWashes();
+  ctx.setTransform(DPR * scale, 0, 0, DPR * scale, DPR * offX, DPR * offY);
+  drawTin(); drawSlipHud();
   if (drag && drag.uid && drag.moved) drawDragged();
 }
 // paper, grain and the four far layers: one cached full-screen image while the camera rests (perf, pixel-identical)
@@ -211,7 +217,12 @@ function drawHops() {
   }
 }
 function drawDragged() {
-  const sg = drag.kind === 'good' ? shelfModel().find(m => m && m.uid === drag.uid) : null;
-  const sprite = sg ? sg.sprite : drag.kind === 'can' ? 'kanne' : drag.kind === 'mutschli' ? 'mutschli' : 'laib', it = drag.kind === 'wheel' ? (rackModel().concat(shelfModel().filter(Boolean))).find(w => w.uid === drag.uid) : null;
-  A.drawSprite(ctx, sprite, drag.x, drag.y + 24, { seed: A.strSeed(drag.uid), scale: 1.08, rot: .04, variant: it ? it.variant : 1 });
+  let sprite = 'laib', variant = 1;
+  if (drag.kind === 'stack') { const sp = goodSprite(drag.good); sprite = sp[0]; variant = sp[1]; }
+  else if (drag.kind === 'can') sprite = 'kanne';
+  else if (drag.kind === 'mutschli') sprite = 'mutschli';
+  else if (drag.kind === 'shelf') { const m = shelfModel().find(z => z && z.uid === drag.uid); if (m) { sprite = m.sprite; variant = m.variant; } }
+  else if (drag.kind === 'wheel') { const w = rackModel().find(z => z.uid === drag.uid); if (w) { sprite = w.sprite; variant = w.variant; } }
+  A.drawSprite(ctx, sprite, drag.x, drag.y + 24, { seed: A.strSeed(drag.uid), scale: 1.08, rot: .04, variant });
+  if (drag.kind === 'stack') { const s = wagonStacks().find(z => z.good === drag.good); if (s && s.n > 1) txt('×' + s.n, drag.x + 30, drag.y - 20, fHand(30), PAL.red, { align: 'center' }); }
 }

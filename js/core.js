@@ -1,6 +1,6 @@
 /* Kässeli client: js/core.js
  * Owns: audio guard au(), URL params, fonts, canvas + resize, small utils and pencil lines, the game clock (sleep/tween), state S, layout lay(), camera offsets.
- * Exports (shared classic-script scope): E A PF PAL Q S au fHand fMono txt pline strike arrowTo sleep tween stepClock lay camOff AY GY clamp lerp ease* money
+ * Exports (shared classic-script scope): E A PF PAL Q S au fHand fMono txt txtA pline strike arrowTo sleep tween stepClock lay camOff AY GY clamp lerp ease* money
  * Consumes events: none
  */
 'use strict';
@@ -48,7 +48,9 @@ const money = n => n + '.-';
 
 function measure(str, font) { ctx.save(); ctx.font = font; const w = ctx.measureText(str).width; ctx.restore(); return w; }
 function txt(str, x, y, font, color, o) {
-  o = o || {}; ctx.save(); ctx.translate(x, y); if (o.rot) ctx.rotate(o.rot);
+  o = o || {};
+  if (S.phase === 'title' && !o.v5 && /ÄTTI /.test(str)) return; // the v4 title mark line (layers.js); v5 draws its own (flow.js drawTitleV5)
+  ctx.save(); ctx.translate(x, y); if (o.rot) ctx.rotate(o.rot);
   ctx.font = font; ctx.fillStyle = color; ctx.textAlign = o.align || 'left'; ctx.textBaseline = o.base || 'alphabetic';
   if (o.alpha != null) ctx.globalAlpha *= o.alpha;
   if (o.upto != null && o.upto < 1) {
@@ -112,16 +114,17 @@ function stepClock() {
 // ---------------------------------------------------------------- state
 const S = {
   phase: 'boot', st: null, seed: 0, speed: Q.speed, boost: 1, busy: false, cam: 0, view: 'alp', sliding: false,
-  profile: null, vis: null, dayInfo: null, door: 1, dusk: 0, unrendered: [], lastInput: 0,
+  profile: null, vis: null, dayInfo: null, door: 1, dusk: 0, wash: 0, dawnTint: 0, sign: 0, unrendered: [], lastInput: 0,
   heli: null, heliCow: null, hideCows: new Set(), hideCans: new Set(), summer: null, endWalk: null
 };
 function loadProfile() { try { return PF ? PF.load() : null; } catch (e) { return null; } }
 function saveProfile() { try { if (PF && S.profile) PF.save(S.profile); } catch (e) { } }
-S.profile = loadProfile() || { best: 0, summers: 0, mute: false };
+S.profile = loadProfile() || { best: 0, summers: 0, mute: false, lang: 'de', mark: 400 };
 
 function freshVis() {
   return { rec: {}, spawn: {}, frozen: null, cross: {}, gaps: [], coins: [], hops: [], log: {}, tipA: 0, bhop: 0,
-    cashShown: S.st ? S.st.cash : 0, ahops: [], madeT: {}, orderT: {}, foldT: {}, missT: {}, tickT: {}, paid: [], tipping: false, take: null, builtT: {}, flash: {}, wig: {}, msg: null, note1: 0, note2: 0 };
+    cashShown: S.st ? S.st.cash : 0, ahops: [], madeT: {}, orderT: {}, foldT: {}, missT: {}, tickT: {}, paid: [], tipping: false, take: null, builtT: {}, flash: {}, wig: {}, msg: null, note1: 0, note2: 0,
+    kSel: 0, alpQ: [], alpSeen: 0, stackT: {}, whops: [] };
 }
 
 // ---------------------------------------------------------------- layout (one source of truth)
@@ -150,31 +153,36 @@ function lay() {
     };
   }
   const L = LY, o = L.hut;
-  // hut view: 12 shelf spots (2 planks x 6), the cellar bench under the hut, the chalk ladder board left of it
+  // hut view: 12 shelf spots (2 planks x 6; the lower plank is the Unteres Brett), the chalk ladder board left of it
   L.shelf = []; const sw = o.openW / 6;
   for (let i = 0; i < 12; i++) L.shelf.push({ x: o.openX + sw * (i % 6), y: i < 6 ? o.openY + 5 : o.openY + 175, w: sw, h: 120 });
   L.open = { x: o.openX, y: o.openY, w: o.openW, h: o.openH };
-  L.rack = []; for (let i = 0; i < 10; i++) L.rack.push({ x: 932 + 58 * i, y: 738, w: 58, h: 70 });
-  L.rackR = { x: 926, y: 750, w: 588, h: 96 };
   L.board = { x: 450, y: 300, w: 440, h: 430 };
   L.upArrow = { x: 20, y: 20, w: 130, h: 120 };
   L.tin = { x: 1500, y: 14, w: 84, h: 92 };
   L.slipH = { x: 1262, y: 14, w: 224, h: 96 };
   L.logXY = [180, 44];
-  L.builds = { baenkli: { x: 590, y: 772, w: 136, h: 70 }, wegweiser: { x: 290, y: 690, w: 100, h: 130 } };
-  // alp view (= the title framing, cam 0). Everything here moves with the hill layer.
+  // the OFFEN sign hangs from a nail on the fascia, where the door used to be (A.OFFEN.hit is relative to the nail)
+  L.sign = { x: 1000, y: 338 };
+  // screen-space wagon, bottom-left on both views (A.WAGON: 480 x 140 box, deck x 36..464, stacks stand on y 78)
+  L.wagon = portrait ? { x: 10, y: LH - 6, s: .9 } : { x: 10, y: 896, s: 1 };
+  L.builds = { schild: { x: 20, y: 614, w: 100, h: 130 }, wegweiser2: { x: 172, y: 752, s: .72 }, kuehl: { x: 1552, y: 746, s: .9 } };
+  // alp view (= the title framing, cam 0). Everything here moves with the hill layer. v5: two kettles, the fence and cows moved right.
   L.alp = {
-    door: [300, 600], cans: { x: 196, y: 724, dx: 46, dy: 66 },
-    kettle: { x: 604, y: 652 }, kettleDrop: { x: 500, y: 470, w: 210, h: 200 },
-    choice: [{ id: 'mutschli', x: 452, y: 372, w: 150, h: 78 }, { id: 'laib', x: 612, y: 372, w: 150, h: 78 }],
-    gauge: { x: 604, y: 690 },
-    rack: { x: 14, y: 530, w: 150 },
-    cart: { x: 650, y: 770, w: 210, h: 126 },
-    fence: { y: 584, x0: 790, ends: [1130, 1370, 1590] },
-    ready: { x: 548, y: 758 },
-    slots: [[880, 650], [1050, 720], [940, 830], [1220, 640], [1280, 800], [1440, 640], [1530, 760], [1420, 850]],
-    note: [750, 470]
+    door: [300, 600], cans: { x: 204, y: 700, dx: 44, dy: 58, w: 290 },
+    kettles: [{ x: 600, y: 652 }, { x: 850, y: 652 }],
+    rack: { x: 14, y: 516, w: 150 },
+    downArrow: { x: 20, y: 20, w: 150, h: 120 },
+    fence: { y: 584, x0: 990, ends: [1220, 1410, 1590] },
+    ready: { x: 560, y: 800, w: 400 },
+    slots: [[1070, 660], [1150, 770], [1050, 860], [1300, 670], [1320, 820], [1470, 650], [1500, 770], [1440, 870]],
+    note: [990, 450]
   };
+  L.alp.kettles.forEach(K => {
+    K.drop = { x: K.x - 110, y: K.y - 190, w: 220, h: 200 };
+    K.gauge = { x: K.x, y: K.y + 38 };
+    K.choice = [{ id: 'mutschli', x: K.x - 120, y: 380, w: 116, h: 72 }, { id: 'laib', x: K.x + 4, y: 380, w: 116, h: 72 }, { id: 'berg', x: K.x - 58, y: 300, w: 116, h: 72 }];
+  });
   return LY;
 }
 const PARA = { far: .07, horn: .12, mid: .16, hill: .2, ground: 1 };

@@ -635,6 +635,27 @@
       var h = nz(t, d, { f: 1500, q: 0.6 }); ahr(h.g.gain, t, v * 0.15, 0.02, d - 0.08, 0.05);
     },
 
+    dawnBell: function (t, v) {   // Lantsch church, 3 to 5 slow strikes, the Lenzerhorn answering
+      var n = 3 + Math.floor(Math.random() * 3), gap = rnd(2.3, 2.7);
+      for (var k = 0; k < n; k++) {
+        strike(CHURCH, t + k * gap * jit(1, 0.03), { vel: v * (k === 0 ? 1 : 0.92), lp: 2800, pj: jit(1, 0.002), dest: N.sfx, send: 0.7 });
+      }
+    },
+    signFlip: function (t, v) {   // a board turns on its nail: tick, clack, two small settling knocks
+      click(t, v * 0.4, 3000);
+      var d = jit(0.07, 0.15), sc = nz(t, d, { f: jit(1100), fEnd: jit(1800), q: 2 }); perc(sc.g.gain, t, v * 0.35, 0.01, d);
+      knock(t + d, v * 1.0, 620, 5, 0.06);
+      knock(t + d + jit(0.09, 0.1), v * 0.55, 480, 5, 0.05);
+      knock(t + d + jit(0.17, 0.1), v * 0.28, 420, 5, 0.04);
+    },
+    wagon: function (t, v) {   // small wooden wheels on gravel, 0.6 s: rumble, grit, one axle squeak
+      var d = jit(0.6, 0.05);
+      var r = nz(t, d, { type: 'lowpass', f: jit(260), q: 0.7, kind: 'brown' }); ahr(r.g.gain, t, v * 0.9, 0.08, d - 0.25, 0.17);
+      var c = nz(t, d, { f: jit(1900), q: 0.9 }); grains(c.g.gain, t + 0.05, d - 0.15, 30, v * 0.5, 0.005);
+      var w = nz(t, d, { f: jit(620), q: 2.5 }); ahr(w.g.gain, t, v * 0.3, 0.1, d - 0.3, 0.2);
+      tone(t + d * 0.4, { f: jit(1400), fEnd: 1250, dur: 0.12, g: v * 0.06, att: 0.03 });
+      knock(t + 0.02, v * 0.3, 300, 3, 0.05);
+    },
     cowTap: function () { /* handled in API.sfx: moo + bell */ },
     chalk: function (t, v) {   // one chalk tick, sometimes two
       var n2 = Math.random() < 0.4 ? 2 : 1;
@@ -685,7 +706,7 @@
   var LEVEL = { pick: 3.34, drop: 0.43, clink: 0.6, tag: 1.55, latch: 1.41, doorShut: 0.5, doorOpen: 0.5, horn: 1,
                 gravel: 0.71, stick: 1.16, bikebell: 0.45, tyre: 1.94, cardoor: 0.42, scuff: 1.48, clinkMuffled: 2.17,
                 tip: 1.8, note: 2.21, pin: 0.6, nail: 0.5, build: 1.25, spoil: 0.5, overflow: 0.5, tidy: 0.88,
-                skip: 0.67, refuse: 0.68, slip: 1.3, cowTap: 1, chalk: 1.3, can: 2.4, pour: 1.0, press: 0.8, wheel: 1.6 };
+                skip: 0.67, refuse: 0.68, slip: 1.3, cowTap: 1, chalk: 1.3, can: 2.4, dawnBell: 1.0, signFlip: 2.4, wagon: 1.4, pour: 1.0, press: 0.8, wheel: 1.6 };
 
   function horn(t, v) {   // Postauto: C#5 E5 A5, far, the Lenzerhorn answers
     v = v == null ? 1 : v;
@@ -704,11 +725,11 @@
 
   // a moo: sawtooth glottis through two gliding formants ("m" nasal, "oo", then closing). Per-cow pitch.
   function moo(t, i) {
-    var r = mulberry(hash('kaesseli.moo.' + i)), f0 = 78 + r() * 45, d = 0.9 + r() * 0.5;
+    var r = mulberry(hash('kaesseli.moo.' + i)), f0 = (78 + r() * 45) * 0.9, d = 1.0 + r() * 0.5;
     if (i === 4) { f0 *= 0.85; d += 0.15; }   // Wanda, the deepest
     f0 = jit(f0, 0.02); d = jit(d, 0.04);
     var out = G(0, N.sfxIn), nas = F('lowpass', 2200, 0.5, out);
-    var f1 = F('bandpass', 300, 5, nas), f2 = F('bandpass', 750, 5, nas), f3 = G(0.3, nas), th = F('lowpass', 500, 0.7, f3);
+    var f1 = F('bandpass', 250, 4, nas), f2 = F('bandpass', 750, 5, nas), f3 = G(0.3, nas), th = F('lowpass', 500, 0.7, f3);
     var o = ctx.createOscillator(); o.type = 'sawtooth';
     o.frequency.setValueAtTime(f0 * 0.9, t);
     o.frequency.linearRampToValueAtTime(f0 * 1.12, t + d * 0.25);
@@ -718,9 +739,24 @@
     var pre = G(0.55); o.connect(pre); pre.connect(f1); pre.connect(th); var g2 = G(1.8, nas); f2.disconnect(); f2.connect(g2); pre.connect(f2);
     f1.frequency.setValueAtTime(260, t); f1.frequency.linearRampToValueAtTime(520, t + d * 0.3); f1.frequency.linearRampToValueAtTime(340, t + d);
     f2.frequency.setValueAtTime(620, t); f2.frequency.linearRampToValueAtTime(940, t + d * 0.3); f2.frequency.linearRampToValueAtTime(700, t + d);
-    nas.frequency.setValueAtTime(700, t); nas.frequency.linearRampToValueAtTime(2200, t + d * 0.3); nas.frequency.linearRampToValueAtTime(900, t + d);
-    ahr(out.gain, t, 1.7, 0.18, d * 0.55, d * 0.3);
+    nas.frequency.setValueAtTime(420, t); nas.frequency.setValueAtTime(420, t + 0.16); nas.frequency.linearRampToValueAtTime(2000, t + 0.16 + d * 0.25); nas.frequency.linearRampToValueAtTime(900, t + d);
+    ahr(out.gain, t, 1.7, 0.14, d * 0.6, d * 0.3);
+    // breath: pink noise through a wide band, swelling with the voice
+    var bg = G(0, N.sfxIn), bb = F('bandpass', jit(700, 0.1), 0.9, bg); Nz('pink', t, t + d + 0.3, bb);
+    ahr(bg.gain, t + 0.1, 0.5, 0.2, d * 0.5, d * 0.35);
+    // nasal "mmm": a low hum an octave down under the onset
+    var hm = G(0, N.sfxIn); O('sine', f0 * 0.5 * 1.8, t, t + 0.5, hm); ahr(hm.gain, t, 0.28, 0.06, 0.15, 0.25);
     o.start(t); o.stop(t + d + 0.15); vib.start(t); vib.stop(t + d + 0.15);
+  }
+  // a cricket: a train of 3 to 4 short pulses of a high sine, amplitude shaped like a tiny valve
+  function chirp(t, f) {
+    var n = 3 + Math.floor(Math.random() * 2), g = G(0, N.ambience), tt = t, fj = jit(f, 0.01);
+    var o = O('sine', fj, t, t + n * 0.075 + 0.1, g), o2 = O('sine', fj * 1.02, t, t + n * 0.075 + 0.1, G(0.25, g));
+    g.gain.setValueAtTime(0, t);
+    for (var k = 0; k < n; k++, tt += 0.075) {
+      g.gain.setTargetAtTime(0.055 * (1 - k * 0.08), tt, 0.004);
+      g.gain.setTargetAtTime(0, tt + 0.03, 0.008);
+    }
   }
   function bellNow(i, loud, single) {
     var t = now();
@@ -754,6 +790,7 @@
     title:   { music: 1.4,  ambience: 3.2,  bells: 0.9,  door: 18000 },
     morning: { music: 1.2,  ambience: 4.0,  bells: 1.3,  door: 18000 },
     day:     { music: 1.3,  ambience: 3.6,  bells: 1.3,  door: 6000 },
+    night:   { music: 0,    ambience: 1.6,  bells: 0,    door: 6000 },
     dusk:    { music: 1,    ambience: 0.5,  bells: 0.7,  door: 18000 },
     heli:    { music: 0.25, ambience: 1.2,  bells: 0.9,  door: 18000 },
     end:     { music: 1,    ambience: 0.4,  bells: 0.6,  door: 18000 }
@@ -771,6 +808,7 @@
     if (m === 'title') { S.swellNext = t + 0.6; S.swellN = 0; }
     if ((m === 'morning' || m === 'day') && !(S.bedNext > t)) S.bedNext = t + 2.5;
     if (m === 'morning') churchBell(t + 0.8);
+    if (m === 'night') S.crick = [];
     if (m === 'dusk') { S.duskPlayed = false; orgSwell(t + 0.6, 'A', 1); }
     if (m === 'end') {
       S.endUntil = playTune(t + 1.0, ['A1', 'A2', 'B1', 'B2'], { intro: 2, rit: true, harm: true, treichel: true });
@@ -801,6 +839,14 @@
       if ((mode === 'morning' || mode === 'day') && S.bedNext < t + LOOK) {
         var be = bedPhrase(Math.max(S.bedNext, t + 0.05));
         S.bedNext = be + rnd(18, 26);
+      }
+      if (mode === 'night') {
+        if (!S.crick) S.crick = [];
+        while (S.crick.length < 3) S.crick.push({ f: rnd(4200, 5400), next: t + rnd(0.2, 1.5) });
+        S.crick.forEach(function (c) {
+          if (c.next < t - 0.5) c.next = t + rnd(0.1, 1);
+          if (c.next < t + LOOK) { chirp(Math.max(c.next, t + 0.005), c.f); c.next += rnd(1.1, 2.6); }
+        });
       }
       if (mode === 'title' && S.swellNext < t + LOOK) {
         var chords = ['A', 'A', 'D', 'A', 'E7'];
@@ -833,7 +879,7 @@
   function heliNow(phase) {
     var t = now(), H = S.heli;
     if (!H || H.stopAt) { if (phase === 'leave') return; H = heliStart(t); }
-    var LVL = 0.32;
+    var LVL = 0.5;
     if (phase === 'approach') {
       H.level.gain.setTargetAtTime(LVL * 0.8, t, 2.2); H.lp.frequency.setTargetAtTime(700, t, 2.5);
       H.rate.frequency.setTargetAtTime(18, t, 2);

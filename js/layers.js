@@ -1,6 +1,6 @@
 /* Kässeli client: js/layers.js
  * Owns: pre-rendered landscape layers (far, Lenzerhorn, ridge, hill+barn, gravel+hut), build sprites, door, Kässeli box, coins, note cards, rain, title.
- * Exports (shared classic-script scope): ensureLayers blitLayer cached drawBuild dashedCow drawDoor drawBox drawCoins noteCard drawRain drawTitle
+ * Exports (shared classic-script scope): ensureLayers blitLayer cached drawBuild dashedCow drawDoor drawBox drawCoins noteCard drawRain drawTitle drawNightWash drawDawnTint (+ ?mtn=b horn)
  * Consumes events: none (pure drawing)
  */
 'use strict';
@@ -61,6 +61,7 @@ function drawFar(g) {
 const HORN = [[-1, 1], [-.86, .9], [-.7, .78], [-.58, .66], [-.47, .56], [-.37, .44], [-.28, .35], [-.19, .24], [-.11, .13], [-.05, .05], [0, 0],
   [.03, .025], [.07, .09], [.1, .08], [.135, .15], [.18, .2], [.22, .19], [.26, .27], [.34, .38], [.44, .47], [.56, .58], [.7, .7], [.84, .8], [1, .92], [1.1, 1.8], [-1.1, 1.8]];
 function drawHorn(g) {
+  if (ART_MTN === 'b') return drawHornB(g);
   const L = lay(), h = L.horn, P = HORN.map(p => [h.x + p[0] * h.w, h.y + p[1] * h.h]);
   const rock = mix(PAL.stone, PAL.paper, .18), face = mix(PAL.stone, PAL.ink, .14);
   gfill(g, P, rock, 21, { amp: 1.6, blobs: 10 });
@@ -72,6 +73,43 @@ function drawHorn(g) {
   snow.forEach((s, i) => { const x = h.x + s[0] * h.w, y = h.y + s[1] * h.h; gfill(g, [[x - s[2] * h.w, y], [x + s[2] * h.w * .6, y - 6], [x + s[2] * h.w * .3, y + s[3] * h.h], [x - s[2] * h.w * .4, y + s[3] * h.h * .8]], PAL.paper, 30 + i, { amp: 1.4, mottle: false }); });
   g.restore();
   // summit cross, two ink strokes
+  A.stroke(g, [[h.x, h.y - 2], [h.x, h.y - 16]], PAL.ink, 1.6, 41); A.stroke(g, [[h.x - 5, h.y - 11], [h.x + 5, h.y - 11]], PAL.ink, 1.4, 42);
+}
+// ?mtn=b (v5 comparison): a softer, curvier Lenzerhorn. Smooth ridge through hand-placed points, snow in 4 flat patches on the ridge.
+const ART_MTN = (() => { try { return new URLSearchParams(location.search).get('mtn'); } catch (e) { return null; } })();
+const HORN_B = [[-1.15, 1.0], [-.84, .8], [-.56, .55], [-.33, .31], [-.16, .13], [-.06, .03], [0, 0], [.06, .015], [.16, .1], [.28, .19], [.4, .235],
+  [.5, .215], [.6, .175], [.68, .185], [.78, .26], [.92, .44], [1.06, .68], [1.2, .94]];
+function smoothRidge(P, n) {
+  const out = [];
+  for (let i = 0; i < P.length - 1; i++) {
+    const p0 = P[Math.max(0, i - 1)], p1 = P[i], p2 = P[i + 1], p3 = P[Math.min(P.length - 1, i + 2)];
+    for (let k = 0; k < n; k++) { const t = k / n, t2 = t * t, t3 = t2 * t;
+      out.push([0, 1].map(j => .5 * (2 * p1[j] + (-p0[j] + p2[j]) * t + (2 * p0[j] - 5 * p1[j] + 4 * p2[j] - p3[j]) * t2 + (-p0[j] + 3 * p1[j] - 3 * p2[j] + p3[j]) * t3))); }
+  }
+  out.push(P[P.length - 1]); return out;
+}
+function drawHornB(g) {
+  const L = lay(), h = L.horn, at = p => [h.x + p[0] * h.w, h.y + p[1] * h.h];
+  const ridge = smoothRidge(HORN_B, 8).map(at), P = ridge.concat([at([1.3, 1.8]), at([-1.25, 1.8])]);
+  const rock = mix(PAL.stone, PAL.paper, .18), face = mix(PAL.stone, PAL.ink, .14);
+  gfill(g, P, rock, 21, { amp: 1.2, blobs: 10 });
+  // the one shadow plane: the east face, from the summit down a soft rib
+  A.plane(g, P, [[h.x, h.y], [h.x + h.w * .06, h.y + h.h * .015], [h.x + h.w * 1.35, h.y + h.h * 1.1], [h.x + h.w * .3, h.y + h.h * 1.4], [h.x + h.w * .12, h.y + h.h * .55]], face, 22);
+  // snow lying on the ridge: 4 flat patches, thickest mid-patch, lumpy lower edge
+  g.save(); A.pathOf(g, A.lumpyPts(P, 21, 1.2, true), true); g.clip();
+  // [from, to (x in horn widths), body px, rock rim px, gully tails [centre 0..1, length px]]
+  const patches = [[-.22, .05, 18, 9, [[.38, 22], [.74, 12]]], [-.56, -.38, 14, 10, [[.55, 16]]], [.22, .44, 16, 9, [[.3, 10], [.7, 20]]], [.55, .73, 13, 8, [[.48, 12]]]];
+  const snow = mix(PAL.paper, PAL.stone, .07);
+  patches.forEach(([a, b, th, rim, tails], i) => {
+    const x0 = h.x + a * h.w, x1 = h.x + b * h.w, top = ridge.filter(p => p[0] >= x0 && p[0] <= x1);
+    if (top.length < 2) return;
+    const dense = []; for (let k = 0; k < top.length - 1; k++) for (let j = 0; j < 4; j++) dense.push([lerp(top[k][0], top[k + 1][0], j / 4), lerp(top[k][1], top[k + 1][1], j / 4)]);
+    dense.push(top[top.length - 1]);
+    const sOf = p => (p[0] - x0) / (x1 - x0), env = p => Math.pow(Math.sin(sOf(p) * Math.PI), .6);
+    const bot = dense.map(p => { const s = sOf(p); let d = th * env(p); tails.forEach(([c, L]) => { d += L * Math.exp(-Math.pow((s - c) / .17, 2)); }); return [p[0], p[1] + rim + d * (1 + .2 * A.jit(37 + i, 1, s * 3))]; }).reverse();
+    gfill(g, dense.map(p => [p[0], p[1] + rim * (.7 + .3 * env(p))]).concat(bot), snow, 30 + i, { amp: 1.2, mottle: false });
+  });
+  g.restore();
   A.stroke(g, [[h.x, h.y - 2], [h.x, h.y - 16]], PAL.ink, 1.6, 41); A.stroke(g, [[h.x - 5, h.y - 11], [h.x + 5, h.y - 11]], PAL.ink, 1.4, 42);
 }
 function drawMid(g) {
@@ -245,6 +283,14 @@ function drawCoins() {
     ctx.fillStyle = mix(c.kind === 'blush' ? PAL.blush : PAL.nickel, PAL.ink, .2); lumpy(ctx, ell(x, y + 3, 11, 3, 10), 1300 + c.k, .4); ctx.fill();
   }
 }
+// ---- v5 washes: flat multiply over the whole canvas, no blur, no glow
+function washRect(g, color, a) {
+  if (!(a > 0)) return;
+  g.save(); g.setTransform(1, 0, 0, 1, 0, 0); g.globalCompositeOperation = 'multiply'; g.globalAlpha = Math.min(1, a);
+  g.fillStyle = color; g.fillRect(0, 0, g.canvas.width, g.canvas.height); g.restore();
+}
+function drawNightWash(g, a) { washRect(g, '#2B2F3A', Math.min(.45, a)); }   // a: 0..0.45
+function drawDawnTint(g, a) { washRect(g, mix(PAL.blush, PAL.paper, .3), clamp(a, 0, 1) * .22); } // a: 0..1
 function noteCard(x, y, w, h, seed, rot, color) {
   ctx.save(); ctx.translate(x + w / 2, y + h / 2); ctx.rotate(rot); ctx.translate(-x - w / 2, -y - h / 2);
   ctx.save(); ctx.globalAlpha = .5; ctx.fillStyle = PAL.shade; lumpy(ctx, rectPts(x + 5, y + 5, w, h), seed + 1, 1); ctx.fill(); ctx.restore();

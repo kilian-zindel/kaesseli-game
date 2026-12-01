@@ -1,7 +1,7 @@
-/* Kässeli: profile.js. What the alp remembers between summers: best score, summers count, mute. Nothing else.
+/* Kässeli: profile.js. What the alp remembers between summers: best score, summers count, mute, language, Ätti's mark. Nothing else.
  *
  * window.KProfile (also module.exports under node):
- *   var p = KProfile.load();   // {v:2, best, summers, mute}
+ *   var p = KProfile.load();   // {v:2, best, summers, mute, lang:'de'|'en', mark}  (mark = the score to beat; 400 until beaten)
  *   p.summers++; KProfile.save(p);   // true if it reached localStorage
  *   KProfile.reset();          // back to defaults (dev, ?fresh)
  *   KProfile.setMemoryOnly(true)  // ?fresh: never touch storage this session
@@ -12,12 +12,13 @@
   var KEY = 'kaesseli.v2';
   var mem = null, memOnly = false;
 
-  function defaults() { return { v: 2, best: 0, summers: 0, mute: false }; }
+  function defaults() { return { v: 2, best: 0, summers: 0, mute: false, lang: 'de', mark: 400 }; }
   function num(x, d) { return typeof x === 'number' && isFinite(x) && x >= 0 ? Math.floor(x) : d; }
   function clean(o) {
     var d = defaults();
     if (!o || typeof o !== 'object') return d;
     d.best = num(o.best, 0); d.summers = num(o.summers, 0); d.mute = !!o.mute;
+    d.lang = o.lang === 'en' ? 'en' : 'de'; d.mark = Math.max(400, num(o.mark, 400));
     return d;
   }
   function storage() { if (memOnly) return null; try { return root.localStorage || null; } catch (e) { return null; } }
