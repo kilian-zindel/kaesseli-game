@@ -11,13 +11,12 @@ function ghosts(view) {
   view = view || S.view;
   const add = (id, label, hit, px, py) => { const c = E.cost(st, id); if (c == null) return; out.push({ id, label, cost: c, chk: E.canBuy(st, id), hit, px, py }); };
   if (view === 'alp') {
-    const K = Al.kettles[0], K2 = Al.kettles[1];
+    const K = Al.kettles[0];
     add('kessi', st.lv.kessi === 1 ? T('up_kessi2') : T('up_kessi3'), { x: K.x + 40, y: K.y - 240, w: 180, h: 130 }, K.x + 150, K.y - 140);
-    if (st.lv.kessi >= 3) add('kessi2', T('up_kessiB'), { x: K2.x - 90, y: K2.y - 200, w: 190, h: 200 }, K2.x, K2.y - 110);
     const r = Al.rack, rows = alpRackRows(st); add('keller', T('up_keller'), { x: r.x, y: r.y - 110, w: r.w, h: rows * 36 + 132 }, r.x + r.w / 2, r.y - 30);
     const x0 = fenceEnd(st.lv.weide), x1 = fenceEnd(st.lv.weide + 1); add('weide', T('up_weide'), { x: x0 + 4, y: Al.fence.y - 120, w: Math.max(96, x1 - x0 - 8), h: 150 }, (x0 + x1) / 2, Al.fence.y - 44);
     const n = E.cowsTotal(st);
-    if (n < 8 && st.cowQueue.length) { const p = cowSlot(n); add('kuh', st.cowQueue[0], { x: p.x - 80, y: p.y - 170, w: 160, h: 180 }, p.x, p.y - 80 * p.s); }
+    if (n < 5 && st.cowQueue.length) { const p = cowSlot(n); add('kuh', st.cowQueue[0], { x: p.x - 80, y: p.y - 170, w: 160, h: 180 }, p.x, p.y - 80 * p.s); }
   } else {
     const o = L.open, B = L.builds;
     add('brett', T('up_brett'), { x: o.x, y: o.y + 180, w: o.w, h: 130 }, o.x + o.w / 2, o.y + 262);
@@ -35,7 +34,6 @@ function drawGhosts() {
     const ok = g.chk.ok, a = ok ? .8 : .4, wv = S.vis.wig['g' + g.id], wig = wv && gnow - wv < 300 ? Math.sin((gnow - wv) / 30) * 4 : 0;
     ctx.save(); ctx.translate(wig, dy);
     if (g.id === 'kessi') { const K = L.alp.kettles[0]; if (st.lv.kessi === 1) pline([[K.x + 58, K.y - 128], [K.x + 58, K.y - 200], [K.x + 72, K.y - 200], [K.x + 72, K.y - 128]], PAL.ink, 1.6, 4001, 1, a, [7, 6]); else for (let i = 0; i < 3; i++) pline(rectPts(K.x - 86, K.y - 16 - i * 14, 46, 12).concat([[K.x - 86, K.y - 16 - i * 14]]), PAL.ink, 1.4, 4002 + i, 1, a, [5, 5]); }
-    if (g.id === 'kessi2') { const K = L.alp.kettles[1]; pline(ell(K.x, K.y - 50, 58, 40, 20).concat([[K.x + 58, K.y - 50]]), PAL.ink, 1.6, 4005, 1, a, [7, 6]); pline([[K.x + 86, K.y - 2], [K.x + 86, K.y - 126]], PAL.ink, 1.6, 4006, 1, a, [7, 6]); }
     if (g.id === 'keller') { const r = L.alp.rack, rows = alpRackRows(st), nr = Math.ceil(E.TUNE.cellar[st.lv.keller] / 2); pline(rectPts(r.x, r.y + rows * 36 + 22, r.w, (nr - rows) * 36).concat([[r.x, r.y + rows * 36 + 22]]), PAL.ink, 1.6, 4010, 1, a, [7, 6]); }
     if (g.id === 'weide') { ctx.restore(); ctx.save(); ctx.translate(wig, 0); drawFence(st.lv.weide + 1, a); ctx.translate(0, dy); }
     if (g.id === 'kuh') { const p = cowSlot(E.cowsTotal(st)); ctx.save(); ctx.globalAlpha = a * .8; dashedCow(p.x, p.y, p.s); ctx.restore(); }
@@ -57,7 +55,7 @@ function drawGhosts() {
 // ---------------------------------------------------------------- Gion's pencil (first summer, day 1)
 function noteLines(lines, x, y, t0, size) { const up = clamp((gnow - t0) / 900, 0, 1); lines.forEach((ln, i) => txtA(ln, x, y + i * (size || 38), size || 38, PAL.red, { upto: clamp(up * lines.length - i, 0, 1), rot: -.012 })); return up; }
 function drawNotes() {
-  const v = S.vis, st = S.st; if (!st || st.day !== 1 || (S.profile.summers > 0 && !Q.fresh) || S.sliding || S.busy) return;
+  const v = S.vis, st = S.st; if (!st || S.tut || st.day !== 1 || (S.profile.summers > 0 && !Q.fresh) || S.sliding || S.busy) return;
   if (S.phase === 'dawn' && S.view === 'hut') {
     if (!v.noteA) v.noteA = gnow;
     noteLines([T('attiMark', money(st.target)), T('atti2')], 180, 104, v.noteA, 40); // the Alp arrow beside it says where to go
@@ -74,20 +72,30 @@ function drawNotes() {
     if (up >= 1) arrowTo(940, 790, 930, 560, 4120, clamp((gnow - v.note2 - 900) / 400, 0, 1));
   }
 }
-// ---------------------------------------------------------------- title extras: Ätti's mark, the language toggle
-function langRect() { return { x: LW / 2 - 90, y: LH - 84, w: 180, h: 70 }; }
+// ---------------------------------------------------------------- title extras: Ätti's mark, the Allegra line, a tip, Anleitung (DE · EN is drawn on every view: drawLang)
+function anleitungRect() { const f = portrait ? 30 : 24; return { x: LW / 2 - 110, y: LH - 86 - (portrait ? 20 : 0), w: 220, h: f + 34 }; }
 function drawTitleV5() {
   const fs = portrait ? 28 : 20, p = S.profile;
-  txt(T('titleMark', money(p.mark || E.TUNE.target), p.best ? money(p.best) : null), 40, LH - 40 - fs * 1.6, fMono(fs * .85), PAL.ink, { alpha: .7, v5: 1 });
-  const r = langRect(), cx = r.x + r.w / 2, y = r.y + 46, en = LANG() === 'en';
-  txt('DE · EN', cx, y, fMono(fs), PAL.ink, { align: 'center', alpha: .8, v5: 1 });
+  txt(T('titleMark', money(E.TUNE.stars[0]), p.best ? money(p.best) : null), 40, LH - 40 - fs * 1.6, fMono(fs * .85), PAL.ink, { alpha: .7, v5: 1 });
+  txt(T('allegra'), LW - 40, LH - 40 + fs * 1.05, fMono(Math.round(fs * .62)), PAL.ink, { align: 'right', alpha: .65 });
+  // one random pencil tip per load, under the title word
+  const tip = T('tips')[S.tipIdx % T('tips').length];
+  txt(tip, portrait ? LW / 2 : 730, portrait ? 1240 : 742, fHand(portrait ? 40 : 34), PAL.red, { align: 'center', rot: -.015, upto: clamp((gnow - (S.titleT || 0)) / 900, 0, 1) }); // on the meadow, off the mountain
+  const r = anleitungRect(), lab = T('anleitung');
+  txt(lab, r.x + r.w / 2, r.y + r.h - 14, fHand(portrait ? 44 : 38), PAL.red, { align: 'center' });
+  pline(sline(r.x + 30, r.y + r.h - 6, r.x + r.w - 30, r.y + r.h - 8), PAL.red, 1.8, 4150, 1, .8);
+}
+function drawLang() {
+  if (S.phase === 'boot') return;
+  const r = langRect(), fs = portrait ? 24 : 18, cx = r.x + r.w / 2, y = r.y + 30, en = LANG() === 'en';
+  txt('DE · EN', cx, y, fMono(fs), PAL.ink, { align: 'center', alpha: .75 });
   const w = measure('DE', fMono(fs)), half = measure('DE · EN', fMono(fs)) / 2, ux = en ? cx + half - w : cx - half;
-  pline(sline(ux - 2, y + 8, ux + w + 2, y + 7), PAL.red, 2, 4140 + (en ? 1 : 0));
+  pline(sline(ux - 2, y + 7, ux + w + 2, y + 6), PAL.red, 2, 4140 + (en ? 1 : 0));
 }
 
 // ---------------------------------------------------------------- runs
-function startRun(seed) {
-  S.seed = seed >>> 0; S.st = E.newRun(S.seed, { target: S.profile.mark || E.TUNE.target }); S.vis = freshVis();
+function startRun(seed, tutorial) {
+  S.seed = seed >>> 0; S.st = E.newRun(S.seed, { target: E.TUNE.stars[0], tutorial: !!tutorial }); S.seed = S.st.seed; S.vis = freshVis();
   S.dayInfo = { kind: E.kindOf(S.st, 1) }; S.dusk = 0; S.wash = 0; S.dawnTint = 0; S.sign = 0; S.summer = null; S.endWalk = null;
   S.hideCows = new Set(); S.hideCans = new Set(S.st.cans.map(c => c.uid));
   S.vis.alpQ = S.st.cans.map((c, i) => ({ type: 'can', uid: c.uid, cow: c.cow, idx: i }));
@@ -97,7 +105,9 @@ function boot() {
   resize();
   const seed = Q.seed != null ? Q.seed : (Math.floor(hsh(S.profile.summers + 1, 77, 5) * 900000) + 100);
   startRun(seed); S.phase = 'title'; S.cam = 0; S.view = 'alp';
+  S.tipIdx = Math.floor(Math.random() * 1e6); S.titleT = 0;
   requestAnimationFrame(frame);
+  if (Q.tut) setTimeout(() => begin(true), 300);
 }
 async function morningCans(evs) {
   const v = S.vis, D = lay().alp.door, rung = {};
@@ -111,8 +121,11 @@ async function morningCans(evs) {
   await sleep(250);
 }
 // the first morning: the title slides down to the hut at dawn (the v1 slide)
-async function begin() {
+// the first summer (or 'Anleitung' on the title) runs the tutorial; otherwise a free summer
+async function begin(tutorial) {
   if (S.phase !== 'title' || S.busy) return false;
+  if (tutorial == null) tutorial = !S.profile.tutDone && !Q.notut && Q.seed == null;
+  if (tutorial) { startRun(0, true); tutStart(); } else S.tut = null;
   S.busy = true; au('init'); au('setMode', 'title'); S.lastInput = gnow; S.titleOutT = gnow;
   S.phase = 'dawn'; S.dawnTint = 1;
   await sleep(400);
@@ -151,6 +164,8 @@ async function playAlpQ() {
       case 'cured': S.hideCans.delete(e.uid); v.flash[e.uid] = gnow; au('sfx', 'wheel'); await sleep(260); break;
       case 'ready': S.hideCans.delete(e.uid); v.spawn[e.uid] = kettleIn(0); delete v.rec[e.uid]; au('sfx', 'drop'); await sleep(200); break;
       case 'heli': await heliSeq(e); break;
+      case 'cowLeft': await heliLeaveSeq(e); break;
+      case 'dry': v.dry[e.name] = gnow + 600; break;
       case 'can': cans.push(e); break;
     }
   }
@@ -165,22 +180,21 @@ function apply(a) { const r = E.act(S.st, a); if (r.ok) { S.st = r.state; S.last
 function unrendered(e) { if (S.unrendered.indexOf(e.type) < 0) S.unrendered.push(e.type); console.warn('unrendered event', e.type); }
 function toKettle(i, k) {
   if (!canMake() || S.view !== 'alp') return false;
-  k = k == null ? S.vis.kSel : k | 0; const c = S.st.cans[i]; if (!c) return false;
+  k = 0; const c = S.st.cans[i]; if (!c) return false;
   const r = apply({ t: 'toKettle', can: i, k });
   const K = lay().alp.kettles[k];
   if (!r.ok) { S.vis.wig['kettle' + k] = gnow; if (S.vis.rec[c.uid]) S.vis.rec[c.uid].wig = gnow; au('sfx', 'refuse'); say(r.why === 'kettle full' ? T('kessiFull') : r.why, K.x, K.y + 80); return false; }
-  S.vis.kSel = k;
-  for (const e of r.events) if (e.type === 'pour') { const rc = S.vis.rec[e.uid]; if (rc) ahop(e.uid, 'kanne', [rc.x, rc.y], kettleIn(k), 1, 60); delete S.vis.rec[e.uid]; S.vis['pourT' + k] = gnow; if (!(S.vis['choiceT' + k] > gnow - 300)) S.vis['choiceT' + k] = gnow; au('sfx', 'pour'); } else unrendered(e);
+  for (const e of r.events) if (e.type === 'pour') { const rc = S.vis.rec[e.uid]; if (rc) ahop(e.uid, 'kanne', [rc.x, rc.y], kettleIn(0), 1, 60); delete S.vis.rec[e.uid]; S.vis.pourT0 = gnow; if (!(S.vis.choiceT0 > gnow - 300)) S.vis.choiceT0 = gnow; au('sfx', 'pour'); } else unrendered(e);
   S.vis.note1Done = S.vis.note1Done || gnow;
   return true;
 }
-function pullCan(k) { k = k | 0; const n = S.st.cans.length; if (!n) { S.vis.wig['kettle' + k] = gnow; au('sfx', 'refuse'); return false; } return toKettle(n - 1, k); }
+function pullCan() { const n = S.st.cans.length; if (!n) { S.vis.wig.kettle0 = gnow; au('sfx', 'refuse'); return false; } return toKettle(n - 1, 0); }
 function make(kind, k) {
   if (!canMake() || S.view !== 'alp') return false;
-  k = k | 0;
-  const r = apply({ t: 'make', kind, k });
+  k = 0;
+  const r = apply({ t: 'make', kind });
   if (!r.ok) { au('sfx', 'refuse'); const c = lay().alp.kettles[k].choice.find(x => x.id === kind) || lay().alp.kettles[k].choice[0]; say(/^need/.test(r.why) ? T('nCans', +r.why.split(' ')[1]) : r.why === 'keller voll' ? T('kellerFull') : r.why === 'locked' ? T('locked') : r.why, c.x + c.w / 2, c.y - 40); return false; }
-  for (const e of r.events) if (e.type === 'made') { S.vis.madeT[e.uid] = gnow; au('sfx', 'press'); S.vis['pourT' + k] = gnow; } else unrendered(e);
+  for (const e of r.events) if (e.type === 'made') { S.vis.madeT[e.uid] = gnow; au('sfx', 'press'); S.vis.pourT0 = gnow; } else unrendered(e);
   return true;
 }
 
@@ -239,7 +253,7 @@ async function revealRun(pre, res, tok) {
       case 'kept': logAdd('kept'); if (e.where === 'wagon') { const s = v.frozen.wagon.find(z => z.uids.indexOf(e.uid) >= 0); if (s) v.stackT[s.good] = gnow; } else if (v.rec[e.uid]) v.rec[e.uid].wig = gnow; await W(160); break;
       case 'sour': hopOut(e.uid, 'pigs', e.where); logAdd('sour'); au('sfx', 'spoil'); await W(220); break;
       case 'kitchen': if (e.from !== 'kessi') hopOut(e.uid, 'barn', e.where); logAdd('kitchen'); au('sfx', 'spoil'); await W(220); break;
-      case 'back': hopOut(e.uid, 'cellar', e.where); logAdd('back'); au('sfx', 'wheel'); await W(260); break;
+      case 'back': if (e.to === 'wagon') { logAdd('kellerVoll'); if (e.where === 'shelf') { const it = v.frozen.shelf.find(x => x && x.uid === e.uid); if (it && v.rec[e.uid]) v.rec[e.uid].wig = gnow; } } else { hopOut(e.uid, 'cellar', e.where); logAdd('back'); } au('sfx', 'wheel'); await W(260); break;
       case 'spilled': logAdd('spilled', e.n || 1); await W(60); break;
       case 'dusk': v.take = { amount: e.box, t: gnow }; break;
       default: unrendered(e);

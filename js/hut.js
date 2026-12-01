@@ -1,6 +1,6 @@
 /* Kässeli client: js/hut.js
  * Owns: hut drawing (chalk ladder board, shelf with the Unteres Brett, hut builds: Hofladen sign, Wegweiser, Kühlschrank, the OFFEN sign), chalk take, the log, the up arrow, HUD tin and slip.
- * Exports (shared classic-script scope): drawBoard drawShelf drawHutBuilds drawSign signHit drawChalkTake drawLog logAdd drawUpArrow drawTin drawSlipHud KINDW
+ * Exports (shared classic-script scope): drawBoard drawShelf drawHutBuilds drawSign signHit drawChalkTake drawLog logAdd drawUpArrow drawTin drawSlipHud drawHeuSlip KINDW
  * Consumes events: none (reads S.st and S.vis)
  */
 'use strict';
@@ -125,4 +125,14 @@ function drawSlipHud() {
   const label = end ? T('again') : st.day >= E.TUNE.days ? T('alpabzug') : T('night');
   txt(label, s.x + s.w / 2, s.y + 52, fMono(fitFont(label, fMono, 28, s.w - 20)), PAL.ink, { align: 'center', upto: clamp((gnow - (S.vis.eveT || 0)) / 400, 0, 1) });
   if (!end) txt(T('dayDone', st.day), s.x + s.w / 2, s.y + s.h - 14, fMono(13), PAL.ink, { align: 'center', alpha: .7 });
+}
+// the Heu line on the evening slip (v6 §B): one pencil line; when the tin was short, who leaves tomorrow
+function drawHeuSlip() {
+  const h = S.vis && S.vis.heu; if (!h || (S.phase !== 'dusk' && S.phase !== 'evening') || S.view !== 'hut' || S.sliding) return;
+  const e = h.e, s = lay().slipH, x = s.x, y = s.y + s.h + 14, w = 322, lines = e.short ? [T('heuShort', money(e.paid))].concat(e.leaves ? [T('cowGoes', e.leaves)] : []) : [], hh = 50 + lines.length * 32;
+  noteCard(x, y, w, hh, 4400, -.008, PAL.paper);
+  const up = clamp((gnow - h.t) / 500, 0, 1);
+  txt(T('heu', e.cows, money(e.amount)), x + 16, y + 38, fHand(34), PAL.red, { upto: up });
+  lines.forEach((ln, i) => txt(ln, x + 16, y + 72 + i * 32, fHand(fitFont(ln, fHand, 30, w - 28)), PAL.ink, { upto: clamp((gnow - h.t - 600 - i * 400) / 500, 0, 1) }));
+  ctx.restore();
 }

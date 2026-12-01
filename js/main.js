@@ -16,26 +16,26 @@ function devState(st) {
   return true;
 }
 // a simple player for tests and the Director's scripts: one step per call
-const ACT_BUY = ['kuh', 'kessi', 'keller', 'weide', 'brett', 'schild', 'kessi2', 'kuehl'];
+const ACT_BUY = ['kuh', 'kessi', 'keller', 'weide', 'brett', 'schild', 'kuehl'];
 function act() {
   const st = S.st, ph = S.phase;
   if (S.busy || S.sliding) { S.boost = 4; return 'wait'; }
   if (ph === 'title') { begin(); return 'begin'; }
+  if (S.tut) return tutAct(); // the tutorial: do what the highlighted target asks
   const fillAny = () => { for (const o of st.orders) { if (o.status === 'open' && E.findFill(st, o.id)) { pullForOrder(o.id); return true; } } return false; };
   if (ph === 'dawn') { if (S.view !== 'hut') { slide('hut'); return 'down'; } if (fillAny()) return 'fill'; goUp(); return 'up'; }
   if (ph === 'make') {
     if (S.view === 'alp') {
-      for (let k = 0; k < 2; k++) {
-        const P = st.kettles[k].pending, full = st.kettles[k].used >= E.kettleCap(st, k) || !st.cans.length;
-        if (!P) continue;
-        if (P >= 3 && E.bergOk(st) && E.freeSlot(st) >= 0 && st.day <= E.TUNE.days - 7) { make('berg', k); return 'berg'; }
-        if (P >= 2 && E.freeSlot(st) >= 0 && st.day <= E.TUNE.days - 2) { make('laib', k); return 'laib'; }
-        if (full) { make('mutschli', k); return 'mutschli'; }
+      const P = st.kettles[0].pending, full = st.kettles[0].used >= E.kettleCap(st, 0) || !st.cans.length;
+      if (P) {
+        if (P >= 3 && E.bergOk(st) && E.freeSlot(st) >= 0 && st.day <= E.TUNE.days - 5) { make('berg'); return 'berg'; }
+        if (P >= 2 && E.freeSlot(st) >= 0 && st.day <= E.TUNE.days - 2) { make('laib'); return 'laib'; }
+        if (full) { make('mutschli'); return 'mutschli'; }
       }
-      for (let k = 0; k < 2; k++) if (st.cans.length && st.kettles[k].used < E.kettleCap(st, k)) { toKettle(st.cans.length - 1, k); return 'pour'; }
+      if (st.cans.length && st.kettles[0].used < E.kettleCap(st, 0)) { toKettle(st.cans.length - 1, 0); return 'pour'; }
       if (st.ready.length) { loadReady(0); return 'ready'; }
       if (st.cans.length) { loadCan(0); return 'can'; }
-      const w = st.cellar.find(c => c.at === 'cellar' && !c.pending && E.wheelGood(c) !== 'reift' && (c.age >= 5 || (c.berg && c.age >= 6) || (E.freeSlot(st) < 0 && c.age >= 2)));
+      const w = st.cellar.find(c => c.at === 'cellar' && !c.pending && E.wheelGood(c) !== 'reift' && (c.age >= 4 || (E.freeSlot(st) < 0 && c.age >= 2) || st.day >= E.TUNE.days));
       if (w && st.wagon.length < 10) { loadWheel(w.slot); return 'wheel'; }
       goDown(); return 'down';
     }
@@ -49,7 +49,7 @@ function act() {
     closeDay(); return 'close';
   }
   if (ph === 'dusk') { tip(); return 'tip'; }
-  if (ph === 'evening') { for (const id of ACT_BUY) if (E.canBuy(st, id).ok) { buy(id); return 'buy'; } nextDay(); return 'next'; }
+  if (ph === 'evening') { for (const id of ACT_BUY) if (E.canBuy(st, id).ok && st.cash - E.cost(st, id) >= 4 * (st.cows.length + 1) * 2) { buy(id); return 'buy'; } nextDay(); return 'next'; }
   if (ph === 'end') { if (S.summer && S.summer.doneT) { restart(); return 'restart'; } return 'wait'; }
   return 'wait';
 }
@@ -58,6 +58,8 @@ window.__GAME = {
   act, targets, devState, get unrendered() { return S.unrendered; },
   get speed() { return S.speed; }, set speed(x) { S.speed = clamp(+x || 1, .25, 16); },
   get seed() { return S.seed; }, get busy() { return S.busy || S.sliding; },
+  get tut() { return S.tut ? { step: S.tut.i, id: tutStep() && tutStep().id, target: tutTarget() } : null; },
+  tutSkip: () => tutSkip(), attiTap: () => attiTap(), atti: () => ATTI_S,
   begin, goUp, goDown, toKettle, pullCan, make, loadCan, loadReady, loadWheel, tapStack, dragStack, unstock, fillOrder, pullForOrder, closeDay, tip, buy, nextDay, slide, restart, setLang,
   toScreen: (x, y) => [x * scale + offX, y * scale + offY], layout: () => lay(),
   _dbg: () => ({ waits: waits.length, tws: tws.length, gnow, phase: S.phase, busy: S.busy, sliding: S.sliding, boost: S.boost })

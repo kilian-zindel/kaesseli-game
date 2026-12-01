@@ -1,147 +1,195 @@
-/* Kässeli: tools/sim.js. Balance sim for econ.js v5 (bible v5 §E). Node only, never runs in the browser.
+/* Kässeli: tools/sim.js. Balance sim for econ.js v6 (bible v6 §C). Node only, never runs in the browser.
  * node tools/sim.js [seeds=50] [--verbose]
- * Two players: 'greedy' (a naive player: fill the Kessi, sell what it has, buy whatever it can afford in a fixed order)
- * and 'planner' (sells to the rungs, ages wheels, uses Bergkäse, buys by rollout: tries each affordable upgrade and plays the summer out).
- * Targets: planner median 550-750, greedy 300-450, every building bought by the planner in >= 30% of runs.
- * Safety: the planner has a rollout budget (ROLL_MAX, default 600 per run) and rollouts mutate a private copy (econ act inPlace). 50 seeds ~12 s.
+ * Three players:
+ *   'mutschli' makes and sells only Mutschli and milk, buys cows, Weide and Kessi (the friend's strategy).
+ *   'greedy'   a naive player: fills the Kessi, makes a Laib when a slot is free, sells everything, buys whatever it can afford.
+ *   'planner'  ages wheels for the orders, uses Bergkäse, buys by rollout (tries each affordable upgrade and plays the summer out).
+ * Targets (§C): mutschli median 1 star and fill < 50%; planner median 2 stars, p90 3 stars, fill 65-85%; greedy median <= 1 star;
+ *   every building bought by the planner in >= 30% of runs; the whole sim < 60 s.
+ * Safety: the planner has a rollout budget (ROLL_MAX, default 300 per run) and rollouts mutate a private copy (econ act inPlace).
  */
 'use strict';
 const E = require('../econ.js');
 const N = +(process.argv.find(a => /^\d+$/.test(a)) || 50), VERBOSE = process.argv.includes('--verbose');
 const T = E.TUNE;
 if (process.env.TUNE) { const o = JSON.parse(process.env.TUNE); for (const k in o) { if (k === 'ups') for (const u in o.ups) Object.assign(T.ups[u], o.ups[u]); else T[k] = o[k]; } } // try tunings without editing econ.js
-let INPLACE = false;
+let INPLACE = false, inRoll = false;
 function A(s, a) { const r = E.act(s, a, INPLACE); if (!r.ok) throw new Error(JSON.stringify(a) + ' ' + r.why + ' day ' + s.day + ' ' + s.phase); return r.state; }
-function tryA(s, a) { const r = E.act(s, a); return r.ok ? r.state : s; }
 
-// ---------------------------------------------------------------- one day of play
-function fillOrders(s) {
+// ---------------------------------------------------------------- orders
+function fillOrders(s, only) {
   for (let guard = 0; guard < 40; guard++) {
     let did = false;
-    for (const o of E.openOrders(s)) { const f = E.findFill(s, o.id); if (f) { s = A(s, f.from === 'cellar' ? { t: 'fill', order: o.id, from: 'cellar', slot: f.ref } : { t: 'fill', order: o.id, from: f.from, i: f.ref }); did = true; break; } }
+    for (const o of E.openOrders(s)) {
+      const f = E.findFill(s, o.id); if (!f) continue;
+      if (only && !only(E.goodOf(s, f.from, f.ref).good)) continue;
+      s = A(s, f.from === 'cellar' ? { t: 'fill', order: o.id, from: 'cellar', slot: f.ref } : { t: 'fill', order: o.id, from: f.from, i: f.ref }); did = true; break;
+    }
     if (!did) break;
   }
   return s;
 }
-// goods still wanted by open orders (planner keeps them back from the shelf)
-function wanted(s) { const w = {}; for (const o of E.openOrders(s)) for (const it of o.items) if (!it.uid) w[it.good] = (w[it.good] || 0) + 1; return w; }
-function make(s, smart) {
-  const last = T.days;
-  for (let k = 0; k < 2; k++) {
-    if (!E.kettleCap(s, k)) continue;
-    while (s.cans.length && s.kettles[k].used < E.kettleCap(s, k)) s = A(s, { t: 'toKettle', can: 0, k });
-  }
-  const L = E.ladders(s, Math.min(last, s.day + 1));
-  let mut = s.ready.length;
-  for (let k = 0; k < 2; k++) {
-    while (s.kettles[k].pending > 0) {
-      const P = s.kettles[k].pending, free = E.freeSlot(s) >= 0;
-      if (smart) {
-        // cellar slots are the scarce thing: fill them with wheels that can still age (Bergkäse first), the rest becomes Mutschli
-        if (E.bergOk(s) && P >= 3 && free && s.day <= last - T.bergAge - 1) { s = A(s, { t: 'make', kind: 'berg', k }); continue; }
-        if (P >= 2 && free && s.day <= last - 3 && !(E.bergOk(s) && s.day <= last - T.bergAge - 1 && P === 2 && mut < 2)) { s = A(s, { t: 'make', kind: 'laib', k }); continue; }
-        if (s.day < last && mut < L.mutschli.length + 1) { s = A(s, { t: 'make', kind: 'mutschli', k }); mut++; continue; }
-        break;
-      } else {
-        if (P >= 2 && free) { s = A(s, { t: 'make', kind: 'laib', k }); continue; }
-        if (s.day < last) { s = A(s, { t: 'make', kind: 'mutschli', k }); continue; }
-        break;
-      }
+// goods still wanted by open (and, for the planner, queued) orders
+function wanted(s, queued) {
+  const w = {};
+  for (const o of E.openOrders(s)) for (const it of o.items) if (!it.uid) w[it.good] = (w[it.good] || 0) + 1;
+  if (queued) for (const q of s.orderQueue) for (const g of q.goods) w[g] = (w[g] || 0) + 1;
+  return w;
+}
+
+// ---------------------------------------------------------------- making
+function pour(s) { while (s.cans.length && s.kettles[0].used < E.kettleCap(s, 0)) s = A(s, { t: 'toKettle', can: 0 }); return s; }
+const MAKE = {
+  mutschli(s) {
+    s = pour(s);
+    while (s.kettles[0].pending > 0 && s.day < T.days) s = A(s, { t: 'make', kind: 'mutschli' });
+    return s;
+  },
+  greedy(s) {
+    s = pour(s);
+    while (s.kettles[0].pending > 0) {
+      const P = s.kettles[0].pending;
+      if (P >= 2 && E.freeSlot(s) >= 0) { s = A(s, { t: 'make', kind: 'laib' }); continue; }
+      if (s.day < T.days) { s = A(s, { t: 'make', kind: 'mutschli' }); continue; }
+      break;
     }
+    return s;
+  },
+  // the orders first: hold back milk, make the Mutschli they want; then keep the cellar full of wheels (Bergkäse when it can ripen), the rest Mutschli
+  planner(s) {
+    const need = wanted(s, false), have = { milch: 0, mutschli: s.ready.length + s.overnight.length };
+    for (const it of s.wagon.concat(s.shelf)) if (it.good === 'milch' || it.good === 'mutschli') have[it.good]++;
+    const hold = Math.max(0, (need.milch || 0) - have.milch);
+    while (s.cans.length > hold && s.kettles[0].used < E.kettleCap(s, 0)) s = A(s, { t: 'toKettle', can: 0 });
+    const left = T.days - s.day, L = E.ladders(s, Math.min(T.days, s.day + 1)), wq = wanted(s, true);
+    let mNeed = Math.max(0, (need.mutschli || 0) - have.mutschli), mut = have.mutschli;
+    while (mNeed > 0 && s.kettles[0].pending > 0 && left > 0) { s = A(s, { t: 'make', kind: 'mutschli' }); mNeed--; mut++; }
+    while (s.kettles[0].pending > 0) {
+      const P = s.kettles[0].pending, free = E.freeSlot(s) >= 0;
+      const bergs = s.cellar.filter(x => x.berg).length;
+      if (E.bergOk(s) && P >= 3 && free && left >= T.bergAge && bergs < Math.max(+(process.env.BMIN || 2), (wq.berg || 0) + +(process.env.BADD || 1))) { s = A(s, { t: 'make', kind: 'berg' }); continue; }
+      if (P >= 2 && free && left >= 1) { s = A(s, { t: 'make', kind: 'laib' }); continue; }
+      if (left > 0 && mut < L.mutschli.length + 2) { s = A(s, { t: 'make', kind: 'mutschli' }); mut++; continue; }
+      break;
+    }
+    return s;
+  }
+};
+
+// ---------------------------------------------------------------- which wheels go down to sell
+function sellWheels(s, pol) {
+  const L = E.ladders(s), last = s.day >= T.days;
+  const wheels = s.cellar.filter(w => w.at === 'cellar' && !w.pending && E.wheelGood(w) !== 'reift').sort((a, b) => b.age - a.age);
+  const cnt = {};
+  if (pol === 'mutschli') return s;
+  if (pol === 'greedy') {
+    for (const w of wheels) { const g = E.wheelGood(w), r = cnt[g] || 0; if (r >= L[g].length) continue; if (g !== 'jung' || E.freeSlot(s) < 0 || last) { s = A(s, { t: 'load', from: 'cellar', slot: w.slot }); cnt[g] = r + 1; } }
+    return s;
+  }
+  // planner: keep what the orders (open and queued) want, a few aged wheels for the late orders; sell the rest, and everything on the last day
+  const want = wanted(s, true), cap = E.cellarCap(s);
+  let used = s.cellar.filter(w => w.at === 'cellar').length, reserve = s.day >= 12 ? +(process.env.RES || 2) : s.day >= 8 ? 2 : 0;
+  for (const w of wheels) {
+    const g = E.wheelGood(w), r = cnt[g] || 0; if (r >= L[g].length) continue;
+    if (!last) {
+      if (want[g] > 0) { want[g]--; continue; }
+      if (g === 'halbhart' && want.alt > 0) { want.alt--; continue; }
+      if (g === 'jung' && (want.halbhart > 0 || want.alt > 0)) { if (want.halbhart > 0) want.halbhart--; else want.alt--; continue; }
+      if (used < cap - 1 && (g === 'jung' || g === 'halbhart')) continue;               // let it age while there is room
+      if ((g === 'alt' || g === 'berg') && reserve > 0) { reserve--; continue; }
+    }
+    s = A(s, { t: 'load', from: 'cellar', slot: w.slot }); cnt[g] = r + 1; used--;
   }
   return s;
 }
-function playMake(s, smart) {
-  s = fillOrders(s);
-  s = make(s, smart);
+
+// ---------------------------------------------------------------- one day of play
+function playMake(s, pol) {
+  const onlyMut = pol === 'mutschli' ? g => g === 'mutschli' || g === 'milch' : null;
+  s = fillOrders(s, onlyMut);
+  s = MAKE[pol](s);
   while (s.ready.length) s = A(s, { t: 'load', from: 'ready', i: 0 });
   while (s.cans.length) s = A(s, { t: 'load', from: 'can', i: 0 });
-  // wheels onto the wagon
-  const L = E.ladders(s), want = smart ? wanted(s) : {};
-  const wheels = s.cellar.filter(w => w.at === 'cellar' && !w.pending).sort((a, b) => b.age - a.age);
-  const free = E.freeSlot(s) >= 0, cnt = {};
-  for (const w of wheels) {
-    const g = E.wheelGood(w); if (g === 'reift') continue;
-    const r = cnt[g] || 0; if (r >= L[g].length) continue;
-    let sell;
-    if (!smart) sell = g !== 'jung' || !free;
-    else {
-      if (want[g] > 0) { want[g]--; continue; }
-      const last = s.day >= T.days;
-      const nfree = E.cellarCap(s) - s.cellar.length - (cnt.sold || 0) * 0, need = Math.max(1, Math.floor((E.kettleCap(s, 0) + E.kettleCap(s, 1) - 4) / 2.5));
-      sell = !last && ((g === 'alt' || g === 'berg') ? L[g][r] >= 14 : g === 'halbhart' ? r === 0 || (nfree < need + 1 && L[g][r] >= 10) : nfree < need && L[g][r] >= 6);
-    }
-    if (sell) { s = A(s, { t: 'load', from: 'cellar', slot: w.slot }); cnt[g] = r + 1; }
-  }
-  s = fillOrders(s);
-  // stock the shelf by the next rung's price
+  s = sellWheels(s, pol);
+  s = fillOrders(s, onlyMut);
+  // the planner keeps back what the open orders still want (Mutschli and milk only keep a night or two)
+  const L = E.ladders(s), keep = pol === 'planner' ? wanted(s, false) : {};
   const used = {};
   for (;;) {
     if (s.shelf.length >= E.shelfCap(s) || !s.wagon.length) break;
     let best = -1, bp = 0;
-    s.wagon.forEach((it, i) => { const g = E.goodOf(s, 'wagon', i).good; const r = used[g] || 0, p = (L[g] || [])[r] || 0; if (p > bp) { bp = p; best = i; } });
+    s.wagon.forEach((it, i) => {
+      const g = E.goodOf(s, 'wagon', i).good; if (g === 'reift') return;
+      const held = (keep[g] || 0) > 0 && g === 'mutschli' && s.day < T.days;
+      const r = used[g] || 0, p = held ? 0 : (L[g] || [])[r] || 0; if (p > bp) { bp = p; best = i; }
+    });
     if (best < 0) break;
     const g = E.goodOf(s, 'wagon', best).good; used[g] = (used[g] || 0) + 1;
     s = A(s, { t: 'stock', i: best });
   }
+  if (process.env.MISS && !inRoll) for (const o of E.openOrders(s)) if (o.due === s.day) { const k = o.items.map(it => (it.uid ? '+' : '-') + it.good).join(','); MISSED[k] = (MISSED[k] || 0) + 1; }
   const r = E.act(s, { t: 'close' }, INPLACE); if (!r.ok) throw new Error('close ' + r.why);
-  if (process.env.DAYLOG && !inRoll) { const sold = {}; let rev = 0; r.events.forEach(e => { if (e.type === 'sale') { sold[e.good] = (sold[e.good] || 0) + 1; rev += e.price; } }); console.log('day', s.day, 'cows', s.cows.length, 'cap', E.kettleCap(s, 0) + E.kettleCap(s, 1), 'cellar', s.cellar.length + '/' + E.cellarCap(s), 'shelf', s.shelf.length + '/' + E.shelfCap(s), 'wagonLeft', s.wagon.length, 'rev', rev, JSON.stringify(sold), 'cash', s.cash); }
+  if (process.env.DAYLOG && !inRoll) { const sold = {}; let rev = 0; r.events.forEach(e => { if (e.type === 'sale') { sold[e.good] = (sold[e.good] || 0) + 1; rev += e.price; } }); console.log('day', s.day, 'cows', s.cows.length, 'kessi', E.kettleCap(s, 0), 'cellar', s.cellar.filter(w => w.at === 'cellar').length + '/' + E.cellarCap(s), 'open', E.openOrders(s).length, 'q', s.orderQueue.length, 'rev', rev, JSON.stringify(sold), 'cash', s.cash, 'filled', s.filledN + '/' + s.posted); }
   return r.state;
 }
 
 // ---------------------------------------------------------------- buying
-const GREEDY_ORDER = ['kuh', 'kessi', 'keller', 'weide', 'schild', 'brett', 'kuehl', 'kessi2'];
-function buyGreedy(s) { if (T.days - s.day < 6) return s; for (let g = 0; g < 20; g++) { const id = GREEDY_ORDER.find(i => E.canBuy(s, i).ok); if (!id) break; s = A(s, { t: 'buy', id }); } return s; }
-// the planner's cheap inner buyer for rollouts: buys capacity where it binds, while enough summer is left to pay it back
+const left = s => T.days - s.day;
+const heuReserve = s => E.heuPer(Math.min(T.days, s.day + 1)) * (E.cowsTotal(s) + 1) * 2;
+const GREEDY_ORDER = ['kuh', 'kessi', 'keller', 'weide', 'schild', 'brett', 'kuehl'];
+function buyGreedy(s) { for (let g = 0; g < 20; g++) { const id = GREEDY_ORDER.find(i => E.canBuy(s, i).ok); if (!id) break; s = A(s, { t: 'buy', id }); } return s; }
+// the Mutschli player: more cows, a bigger Kessi; it keeps a little for the Heu
+function buyMutschli(s) {
+  for (let g = 0; g < 6; g++) {
+    const ok = i => E.canBuy(s, i).ok && s.cash - E.cost(s, i) >= heuReserve(s);
+    const id = ['kuh', 'kessi', 'weide'].find(ok); if (!id) break; s = A(s, { t: 'buy', id });
+  }
+  return s;
+}
+// the planner's cheap inner buyer for rollouts: buys capacity where it binds, while enough summer is left
 function buyHeur(s) {
   for (let g = 0; g < 10; g++) {
-    const cans = 2 * E.cowsTotal(s), kcap = E.kettleCap(s, 0) + E.kettleCap(s, 1), left = T.days - s.day, ok = i => E.canBuy(s, i).ok;
-    const cash = s.cash, cowC = E.cost(s, 'kuh');
+    const cans = E.cowsTotal(s) * 1.05, kcap = E.kettleCap(s, 0), ok = i => E.canBuy(s, i).ok && s.cash - E.cost(s, i) >= heuReserve(s);
     let id = null;
-    if (ok('kessi') && cans > kcap && left >= 4) id = 'kessi';
-    else if (ok('keller') && s.cellar.length >= E.cellarCap(s) - 1 && left >= 5) id = 'keller';
-    else if (ok('kuh') && cans + 2 <= kcap + 5 && left >= 6) id = 'kuh';
-    else if (ok('weide') && E.cowsTotal(s) >= E.cowCap(s) && cans + 2 <= kcap + 5 && left >= 8 && cash >= E.cost(s, 'weide') + cowC) id = 'weide';
-    else if (ok('kessi2') && cans >= 8 && left >= 5) id = 'kessi2';
-    else if (ok('brett') && cans >= 7 && left >= 5) id = 'brett';
-    else if (ok('schild') && left >= 6 && cans >= (s.lv.schild === 1 ? 6 : 10)) id = 'schild';
-    else if (ok('kuehl') && cans >= 10 && left >= 6) id = 'kuehl';
+    const inCellar = s.cellar.filter(w => w.at === 'cellar').length;
+    if (ok('kuh') && cans + 1 <= kcap + 2 && left(s) >= 5) id = 'kuh';
+    else if (ok('keller') && (inCellar >= E.cellarCap(s) - 1 || s.lv.keller === 1) && s.day >= 4 && left(s) >= 4) id = 'keller';
+    else if (ok('kessi') && cans >= kcap - 1 && left(s) >= 3) id = 'kessi';
+    else if (ok('weide') && E.cowsTotal(s) >= E.cowCap(s) && left(s) >= 6) id = 'weide';
+    else if (ok('schild') && left(s) >= 4) id = 'schild';
+    else if (ok('brett') && left(s) >= 4) id = 'brett';
+    else if (ok('kuehl') && left(s) >= 4) id = 'kuehl';
+    else if (left(s) === 0) id = ['keller', 'kessi', 'schild', 'brett', 'kuehl', 'weide'].find(i => E.canBuy(s, i).ok) || null; // the last evening: the Hof counts
     if (!id) break;
     s = A(s, { t: 'buy', id });
   }
   return s;
 }
-function playSummer(s, smart, buyer) {
+const buyNone = s => (left(s) === 0 ? buyHeur(s) : s);
+const MISSED = {};
+const ROLL_MAX = +(process.env.ROLL_MAX || 300);
+let rolls = 0;
+function playSummer(s, pol, buyer) {
   while (s.phase !== 'end') {
-    if (s.phase === 'dawn') { s = fillOrders(s); s = A(s, { t: 'go' }); }
-    else if (s.phase === 'make') s = playMake(s, smart);
+    if (s.phase === 'dawn') { s = fillOrders(s, pol === 'mutschli' ? g => g === 'mutschli' || g === 'milch' : null); s = A(s, { t: 'go' }); }
+    else if (s.phase === 'make') s = playMake(s, pol);
     else if (s.phase === 'dusk') s = A(s, { t: 'tip' });
     else if (s.phase === 'evening') { s = buyer(s); s = A(s, { t: 'nextDay' }); }
   }
   return s;
 }
-// rollout buyer: each evening try every affordable purchase (and a few chains: Weide then cows), play the rest of the
-// summer out without further buying, keep the best if it beats buying nothing. A purchase must pay for itself.
-const buyNone = s => s;
-const CHAINS = [['weide', 'kuh'], ['weide', 'kuh', 'kuh'], ['kuh', 'kuh'], ['kessi', 'kuh'], ['keller', 'kessi'], ['kessi2', 'kuh'], ['weide', 'kuh', 'kessi2']];
-// search budget: a run never does more than ROLL_MAX rollouts; after that the planner buys like buyHeur.
-const ROLL_MAX = +(process.env.ROLL_MAX || 600);
-let rolls = 0, inRoll = false;
+// rollout buyer: each evening try every affordable purchase, play the rest out with the heuristic, keep the best if it beats waiting
 function buyPlanner(s) {
-  const roll1 = (st, by) => { rolls++; inRoll = true; const c = A(st, { t: 'nextDay' }); INPLACE = true; let v; try { v = E.score(playSummer(c, true, by)); } finally { INPLACE = false; inRoll = false; } return v; };
-  // value of a state = the better of 'stop buying' and 'keep buying by the heuristic'
-  const roll = st => Math.max(roll1(st, buyNone), roll1(st, buyHeur));
+  if (left(s) === 0) return buyHeur(s);
+  const roll = (st) => { rolls++; inRoll = true; const c = A(st, { t: 'nextDay' }); INPLACE = true; let v; try { v = E.score(playSummer(c, 'planner', buyHeur)); } finally { INPLACE = false; inRoll = false; } return v; };
   for (let g = 0; g < 3; g++) {
     if (rolls >= ROLL_MAX) return buyHeur(s);
-    const opts = E.UPGRADES.filter(i => E.canBuy(s, i).ok).map(i => [i]);
+    const opts = E.UPGRADES.filter(i => E.canBuy(s, i).ok && s.cash - E.cost(s, i) >= heuReserve(s));
     if (!opts.length) break;
-    for (const ch of CHAINS) if (E.canBuy(s, ch[0]).ok) opts.push(ch);
     let best = null, bv = roll(s), bs = null;
-    for (const ch of opts) {
+    for (const id of opts) {
       if (rolls >= ROLL_MAX) break;
-      let b = s, ok = true; for (const id of ch) { if (!E.canBuy(b, id).ok) { ok = false; break; } b = A(b, { t: 'buy', id }); }
-      if (!ok) continue;
-      const v = roll(b); if (v > bv) { bv = v; best = ch; bs = b; }
+      const b = A(s, { t: 'buy', id }), v = roll(b); if (v > bv) { bv = v; best = id; bs = b; }
     }
     if (!best) break;
     s = bs;
@@ -154,31 +202,30 @@ function bought(s) {
 }
 
 // ---------------------------------------------------------------- run
-// a fixed "build everything" path, used to check that the full build can pay off (--verbose only)
-const SEQ = ['kessi', 'kuh', 'keller', 'weide', 'kuh', 'kessi', 'keller', 'kuh', 'brett', 'schild', 'kessi2', 'weide', 'kuh', 'kuh', 'kuh', 'schild', 'kuehl'];
-function buySeq(s) { for (let g = 0; g < 6; g++) { const done = bought(s); let k = 0; const cnt = {}; let id = null; for (const x of SEQ) { cnt[x] = (cnt[x] || 0) + 1; const key = x === 'kuh' ? 'kuh.' + cnt[x] : T.ups[x].max > 1 ? x + '.' + (T.ups[x].lv0 + cnt[x]) : x; if (!done[key]) { id = x; break; } } if (!id || !E.canBuy(s, id).ok) break; s = A(s, { t: 'buy', id }); } return s; }
-const pol = { greedy: [false, buyGreedy], heur: [true, buyHeur], none: [true, buyNone], seq: [true, buySeq], planner: [true, buyPlanner] };
-if (!VERBOSE) { delete pol.heur; delete pol.none; delete pol.seq; }
-if (process.env.POL) for (const k of Object.keys(pol)) if (k !== 'planner' && k !== 'greedy' && !process.env.POL.split(',').includes(k)) delete pol[k];
+const pol = { mutschli: buyMutschli, greedy: buyGreedy, planner: buyPlanner };
+if (process.env.POL) for (const k of Object.keys(pol)) if (!process.env.POL.split(',').includes(k)) delete pol[k];
 const out = {}, t0 = Date.now();
 for (const name in pol) {
-  const scores = [], buys = {}, extra = { orders: 0, filled: 0, berg: 0, wheels: 0 };
+  const scores = [], starsL = [], fills = [], buys = {}, sum = { ein: 0, hof: 0, heu: 0, left: 0, kessi: 0 };
   for (let seed = 1; seed <= N; seed++) {
     rolls = 0;
-    const end = playSummer(E.newRun(seed * 7919), pol[name][0], pol[name][1]);
-    scores.push(E.score(end));
+    const end = playSummer(E.newRun(seed * 7919), name, pol[name]), ta = E.tally(end);
+    scores.push(ta.score); starsL.push(ta.stars); fills.push(ta.posted ? ta.filled / ta.posted : 0);
+    sum.ein += ta.einkommen; sum.hof += ta.hof; sum.heu += end.heuPaid; sum.kessi += ta.kessi; sum.left += end.cowQueue.length;
     for (const k in bought(end)) buys[k] = (buys[k] || 0) + 1;
-    extra.orders += end.orderSeq; extra.filled += Object.values(end.trust).reduce((a, b) => a + b, 0);
-    if (VERBOSE && process.env.EACH) console.log(name, seed, E.score(end), JSON.stringify(end.lv), 'cows', end.cows.length);
+    if (VERBOSE) console.log(name, seed, ta.score, '★' + ta.stars, 'ein', ta.einkommen, 'hof', ta.hof, 'ruf', ta.ruf + '%', ta.filled + '/' + ta.posted, JSON.stringify(end.lv), 'cows', end.cows.length);
   }
-  scores.sort((a, b) => a - b);
-  const q = p => scores[Math.floor(p * (scores.length - 1))];
-  out[name] = { median: q(.5), p10: q(.1), p90: q(.9), min: scores[0], max: scores[scores.length - 1], buys };
-  console.log(`${name.padEnd(8)} median ${q(.5)}  p10 ${q(.1)}  p90 ${q(.9)}  min ${scores[0]}  max ${scores[scores.length - 1]}  trust/run ${(extra.filled / N).toFixed(1)}`);
+  const srt = a => a.slice().sort((x, y) => x - y), q = (a, p) => srt(a)[Math.floor(p * (a.length - 1))];
+  const fm = fills.reduce((a, b) => a + b, 0) / N;
+  out[name] = { median: q(scores, .5), s50: q(starsL, .5), s90: q(starsL, .9), fill: fm, buys };
+  console.log(`${name.padEnd(8)} score median ${q(scores, .5)}  p10 ${q(scores, .1)}  p90 ${q(scores, .9)} | stars median ${q(starsL, .5)} p90 ${q(starsL, .9)} [0:${starsL.filter(x => !x).length} 1:${starsL.filter(x => x === 1).length} 2:${starsL.filter(x => x === 2).length} 3:${starsL.filter(x => x === 3).length}] | fill ${(fm * 100).toFixed(1)}% | Einkommen ${(sum.ein / N).toFixed(0)} Hof ${(sum.hof / N).toFixed(0)} Heu ${(sum.heu / N).toFixed(0)} Kessi ${(sum.kessi / N).toFixed(1)}`);
   console.log('  bought in % of runs: ' + Object.keys(buys).sort().map(k => k + ' ' + Math.round(buys[k] / N * 100)).join(', '));
 }
-const P = out.planner, G = out.greedy;
-const bld = ['kessi.2', 'kessi.3', 'keller.2', 'keller.3', 'weide.2', 'weide.3', 'schild.2', 'schild.3', 'brett', 'kuehl', 'kessi2'];
-const low = bld.filter(k => (P.buys[k] || 0) / N < .3);
-console.log('time ' + ((Date.now() - t0) / 1000).toFixed(1) + ' s');
-console.log('targets: planner median 550-750 ' + (P.median >= 550 && P.median <= 750 ? 'OK' : 'MISS') + ', greedy 300-450 ' + (G.median >= 300 && G.median <= 450 ? 'OK' : 'MISS') + ', buildings >= 30% ' + (low.length ? 'MISS ' + low.join(' ') : 'OK'));
+const M = out.mutschli, G = out.greedy, P = out.planner;
+const bld = ['kessi.2', 'kessi.3', 'keller.2', 'keller.3', 'weide.2', 'schild.2', 'schild.3', 'brett', 'kuehl'];
+const ok = b => (b ? 'OK' : 'MISS');
+console.log('time ' + ((Date.now() - t0) / 1000).toFixed(1) + ' s   stars at ' + T.stars.join(' / ') + ' (shake < ' + T.shake + ')');
+if (M) console.log('mutschli: median 1 star ' + ok(M.s50 === 1) + ', fill < 50% ' + ok(M.fill < .5));
+if (G) console.log('greedy: median <= 1 star ' + ok(G.s50 <= 1));
+if (P) { const low = bld.filter(k => (P.buys[k] || 0) / N < .3); console.log('planner: median 2 stars ' + ok(P.s50 === 2) + ', p90 3 stars ' + ok(P.s90 === 3) + ', fill 65-85% ' + ok(P.fill >= .65 && P.fill <= .85) + ', buildings >= 30% ' + (low.length ? 'MISS ' + low.join(' ') : 'OK')); }
+if (process.env.MISS) console.log(Object.entries(MISSED).sort((a, b) => b[1] - a[1]).slice(0, 25).map(e => e[1] + ' ' + e[0]).join('\n'));

@@ -1,7 +1,7 @@
 /* Kässeli client: js/day.js
- * Owns: the tip (the meaningful moment), the evening (buy), the night (wash, Gute Nacht) and the dawn at the hut, the helicopter cow, the Alpabzug and restart.
- * Exports (shared classic-script scope): tip buy nextDay heliSeq drawHeli summerSeq drawEnd restart drawWashes
- * Consumes events: orderPaid tipped bought dawn aged cured ready heli can order orderMissed orderGone end
+ * Owns: the tip (the meaningful moment) with the Heu line, the evening (buy), the night (wash, Gute Nacht) and the dawn at the hut, the helicopter cow (in and out), the Alpabzug tally with stars, restart.
+ * Exports (shared classic-script scope): tip buy nextDay heliSeq heliLeaveSeq drawHeli summerSeq drawEnd restart drawWashes
+ * Consumes events: orderPaid tipped heu bought dawn aged cured ready heli cowLeft dry can order orderMissed orderGone end
  */
 'use strict';
 function addCoin(kind, k) {
@@ -13,7 +13,8 @@ async function tip() {
   if (S.phase !== 'dusk' || S.busy || S.view !== 'hut') return false;
   const c0 = S.st.cash, res = E.act(S.st, { t: 'tip' }); if (!res.ok) return false;
   const v = S.vis; S.busy = true; S.boost = 1; S.lastInput = gnow;
-  v.tipping = true; v.cashShown = c0; S.st = res.state;
+  v.tipping = true; v.cashShown = c0; S.st = res.state; v.heu = null;
+  const he = res.events.find(e => e.type === 'heu'), gross = S.st.cash + (he ? he.paid : 0);
   await ordersPaid(res.events);
   const amt = res.events.find(e => e.type === 'tipped').amount;
   au('sfx', 'tip');
@@ -24,10 +25,18 @@ async function tip() {
   au('dayTotal', amt, amt);
   await sleep(500);
   v.coinsToTin = gnow;
-  await tween(700, t => { v.cashShown = Math.round(lerp(c0, S.st.cash, t)); });
-  v.coins = []; v.coinsToTin = 0; v.tipping = false; v.cashShown = S.st.cash;
+  await tween(700, t => { v.cashShown = Math.round(lerp(c0, gross, t)); });
+  v.coins = []; v.coinsToTin = 0;
   await tween(260, t => { v.tipA = 1 - t; });
-  for (const e of res.events) if (e.type !== 'tipped' && e.type !== 'orderPaid') unrendered(e);
+  // the Heu: one pencil line on the slip, then the tin counts down (short: the tin empties and a cow will leave)
+  if (he) {
+    v.heu = { e: he, t: gnow }; au('sfx', 'chalk');
+    await sleep(500);
+    await tween(he.short ? 900 : 500, t => { v.cashShown = Math.round(lerp(gross, S.st.cash, t)); });
+    if (he.leaves) { au('sfx', 'cowLeave'); au('sfx', 'refuse'); await sleep(700); }
+  }
+  v.tipping = false; v.cashShown = S.st.cash;
+  for (const e of res.events) if (e.type !== 'tipped' && e.type !== 'orderPaid' && e.type !== 'heu') unrendered(e);
   await sleep(200);
   S.phase = 'evening'; v.eveT = gnow;
   S.busy = false; S.lastInput = gnow; return true;
@@ -43,7 +52,6 @@ function buy(id) {
       au('sfx', 'build');
       if (id === 'kessi') S.vis.builtT[e.level === 2 ? 'kessi2' : 'kessi3'] = gnow;
       else if (id === 'schild') S.vis.builtT['schild' + e.level] = gnow;
-      else if (id === 'kessi2') S.vis.builtT.kessi2b = gnow;
       else S.vis.builtT[id] = gnow;
     } else unrendered(e);
   }
@@ -68,14 +76,17 @@ async function nextDay() {
   await sleep(700);
   S.hideCows = new Set(res.events.filter(e => e.type === 'heli').map(e => e.name));
   S.hideCans = new Set(res.events.filter(e => e.type === 'can' || e.type === 'ready' || e.type === 'cured').map(e => e.uid));
+  const leaving = res.events.find(e => e.type === 'cowLeft');
+  if (leaving) { const c = cows.find(k => k.name === leaving.name); S.leavingCow = c ? Object.assign({}, c) : null; }
   S.st = res.state; syncCows();
-  v.cross = {}; v.gaps = []; v.log = {}; v.take = null; v.paid = []; v.alpQ = []; v.msg = null;
+  v.cross = {}; v.gaps = []; v.log = {}; v.take = null; v.paid = []; v.alpQ = []; v.msg = null; v.heu = null; v.dry = {};
   S.dusk = 0; S.sign = 0; S.dawnTint = 1;
   const hutEv = [];
   for (const e of res.events) {
     if (e.type === 'dawn') S.dayInfo = { kind: e.kind };
     else if (e.type === 'order' || e.type === 'orderMissed' || e.type === 'orderGone') hutEv.push(e);
-    else if (e.type === 'aged' || e.type === 'cured' || e.type === 'ready' || e.type === 'heli' || e.type === 'can') v.alpQ.push(e);
+    else if (e.type === 'aged' || e.type === 'cured' || e.type === 'ready' || e.type === 'heli' || e.type === 'can' || e.type === 'dry') v.alpQ.push(e);
+    else if (e.type === 'cowLeft') v.alpQ.unshift(e); // she goes first, before the cans come
     else unrendered(e);
   }
   S.phase = 'dawn'; au('setMode', 'morning'); au('sfx', 'dawnBell');
@@ -111,6 +122,32 @@ async function heliSeq(e) {
   await tween(2400, t => { H.x = lerp(x1, -420, easeInOut(t)); H.y = lerp(y1, -60, easeInOut(t)); });
   S.heli = null; S.phase = prev; au('setMode', 'morning');
 }
+// a cow without hay: the helicopter takes her away the next morning, with a pencil note and a low moo
+async function heliLeaveSeq(e) {
+  const prev = S.phase; S.phase = 'heli';
+  const c = S.leavingCow || { name: e.name, x: cowSlot(e.cow).x, y: cowSlot(e.cow).y, s: cowSlot(e.cow).s, seed: A.strSeed(e.name), grey: e.name === 'Albula' };
+  S.vis.leftNote = { name: e.name, t: gnow };
+  au('setMode', 'heli'); au('heli', 'approach');
+  const H = S.heli = { x: LW + 300, y: 120, rope: 200, ang: 0, t0: gnow, rotor: 0, net: 0, typed: 0, name: e.name, grey: c.grey, s: c.s, tag: '' };
+  const tx = c.x + (A.HELI_HOOK[0] - .5) * 360, hookY = c.y - 105 * c.s - H.rope, yEnd = hookY - (A.HELI_HOOK[1] - .15) * 150 + 10;
+  S.groundCow = c; // she stands until the net closes
+  await tween(2600, t => { H.x = lerp(LW + 300, tx, easeOut(t)); H.y = lerp(100, yEnd, easeInOut(t)); });
+  au('heli', 'hover'); await sleep(500);
+  au('sfx', 'cowLeave'); S.groundCow = null; H.net = 1; au('heli', 'set');
+  await sleep(600);
+  au('heli', 'leave');
+  const x1 = H.x, y1 = H.y;
+  await tween(2600, t => { H.x = lerp(x1, LW + 400, easeInOut(t)); H.y = lerp(y1, -80, easeInOut(t)); H.ang = Math.sin(t * 6) * .05; });
+  S.heli = null; S.leavingCow = null; S.phase = prev; au('setMode', 'morning');
+}
+function drawLeaving() {
+  const c = S.groundCow, dy = AY();
+  if (c) A.drawSprite(ctx, c.grey ? 'cow-grey' : 'cow', c.x, c.y + dy, { seed: c.seed, scale: c.s, flip: c.flip, shadow: true, pose: { head: .2 } });
+  const n = S.vis && S.vis.leftNote; if (!n || S.view !== 'alp' || gnow - n.t > 12000) return;
+  const [x, y] = lay().alp.note, up = clamp((gnow - n.t) / 900, 0, 1);
+  txtA(T('cowGone1', n.name), x, y + dy, 36, PAL.red, { upto: up * 2, rot: -.012 });
+  txtA(T('cowGone2'), x, y + dy + 38, 36, PAL.red, { upto: up * 2 - 1, rot: -.012 });
+}
 function drawHeli() {
   const H = S.heli; if (!H) return;
   H.rotor += .9;
@@ -129,20 +166,23 @@ function drawHeli() {
   txt(H.tag.slice(0, n), 520, 870, fMono(24), PAL.ink);
 }
 
-// ---------------------------------------------------------------- Alpabzug; a beaten mark becomes next summer's mark
+// ---------------------------------------------------------------- Alpabzug: Einkommen, Hof, Ruf, the stars, two small stats
 async function summerSeq(e) {
   S.phase = 'end';
-  const p = S.profile, prev = p.best || 0;
-  p.summers = (p.summers || 0) + 1; if (e.score > prev) p.best = e.score;
-  if (e.beaten) p.mark = Math.max(p.mark || 400, p.best);
+  const p = S.profile, prev = p.best || 0, ta = e.tally;
+  p.summers = (p.summers || 0) + 1; if (e.score > prev) p.best = e.score; p.bestStars = Math.max(p.bestStars || 0, ta.stars);
   saveProfile();
-  S.summer = { t: gnow, e, prevBest: prev, best: p.best, shown: 0 };
+  S.summer = { t: gnow, e, ta, prevBest: prev, best: p.best, shown: 0, starT: [] };
   au('setMode', 'end'); au('summer', e.score >= prev);
   S.endWalk = { t: gnow };
   await sleep(900);
   await tween(1500, t => { S.summer.shown = Math.round(e.score * easeOut(t)); });
+  for (let k = 0; k < 3; k++) { await sleep(350); S.summer.starT[k] = gnow; if (k < ta.stars) au('sfx', 'starTick', k); }
+  if (ta.stars === 3) au('sfx', 'starBell');
+  await sleep(300);
   S.summer.doneT = gnow; S.vis.eveT = gnow;
 }
+function endCard() { return { x: 540, y: 50, w: 520, h: 560 }; }
 function drawEnd() {
   const E0 = S.summer; if (!E0) return;
   const w = S.endWalk, dy = AY();
@@ -153,19 +193,29 @@ function drawEnd() {
       A.drawSprite(ctx, c.grey ? 'cow-grey' : 'cow', x, 850 + dy + (k % 2) * 8, { seed: c.seed, scale: .8, shadow: true, pose: { step: el / 900 + k * .3, head: .1, tag: c.tag, flower: true } });
     });
   }
-  const x = 560, y = 120, cw = 480, ch = 350;
-  noteCard(x, y, cw, ch, 2200, -.008, PAL.paper); ctx.restore();
-  txt(T('alpabzugT'), x + 30, y + 60, fHand(50), PAL.red);
-  const e = E0.e, rows = [[T('kasse'), e.cash], [T('kellerN', e.wheels), e.cellar]];
-  rows.forEach((r, i) => { txt(r[0], x + 30, y + 112 + i * 40, fHand(36), PAL.ink); txt(money(r[1]), x + cw - 30, y + 112 + i * 40, fHand(36), PAL.ink, { align: 'right' }); });
-  pline(sline(x + 30, y + 178, x + cw - 30, y + 178), PAL.ink, 1.2, 2210, 1, .6);
-  txt(T('sommer'), x + 30, y + 220, fHand(44), PAL.red); txt(money(E0.shown), x + cw - 30, y + 220, fHand(44), PAL.red, { align: 'right' });
-  if (E0.doneT) txt(T('best', money(E0.best)), x + 30, y + 266, fHand(32), PAL.red, { upto: clamp((gnow - E0.doneT) / 500, 0, 1) });
-  if (E0.doneT) { // Ätti's mark: struck with the score above it when beaten, otherwise next summer
-    const up = clamp((gnow - E0.doneT - 400) / 500, 0, 1), ms = T('attiM', money(e.target)), mx = x + cw - 30, my = y + 318, mw = measure(ms.replace('Ä', 'A'), fHand(32));
-    txtA(ms, mx, my, 32, PAL.ink, { align: 'right', upto: up });
-    if (e.beaten) { strike(mx - mw, my - 10, mw, 2220, clamp((gnow - E0.doneT - 900) / 300, 0, 1)); txt(money(e.score), mx, my - 30, fHand(30), PAL.red, { align: 'right', upto: clamp((gnow - E0.doneT - 1200) / 400, 0, 1) }); txt(T('newMark'), x + 30, my, fHand(30), PAL.red, { upto: clamp((gnow - E0.doneT - 1400) / 500, 0, 1) }); }
-    else txt(T('nextSummer'), x + 30, my, fHand(30), PAL.red, { upto: clamp((gnow - E0.doneT - 900) / 500, 0, 1) });
+  const C = endCard(), x = C.x, y = C.y, cw = C.w, ta = E0.ta;
+  noteCard(x, y, cw, C.h, 2200, -.006, PAL.paper); ctx.restore();
+  txt(T('alpabzugT'), x + 30, y + 58, fHand(50), PAL.red);
+  const rows = [[T('einkommen'), ta.einkommen], [T('hof'), ta.hof], [T('ruf', ta.ruf), ta.rufBonus]];
+  rows.forEach((r, i) => { txt(r[0], x + 30, y + 110 + i * 40, fHand(36), PAL.ink); txt(money(r[1]), x + cw - 30, y + 110 + i * 40, fHand(36), PAL.ink, { align: 'right' }); });
+  pline(sline(x + 30, y + 214, x + cw - 30, y + 214), PAL.ink, 1.2, 2210, 1, .6);
+  txt(T('sommer'), x + 30, y + 258, fHand(44), PAL.red); txt(money(E0.shown), x + cw - 30, y + 258, fHand(44), PAL.red, { align: 'right' });
+  // three stars, revealed one by one: ochre when earned, empty pencil when not
+  for (let k = 0; k < 3; k++) {
+    const st = E0.starT[k]; if (st == null) continue;
+    const sx = x + cw / 2 + (k - 1) * 96, sy = y + 330, p = clamp((gnow - st) / 260, 0, 1), sc = k < ta.stars ? 1 + Math.sin(p * Math.PI) * .15 : 1;
+    ctx.save(); ctx.globalAlpha *= p;
+    if (A.drawStar) A.drawStar(ctx, sx, sy, 70 * sc, k < ta.stars, 7310 + k);
+    else pline(ell(sx, sy, 32, 32, 5).concat([[sx + 32, sy]]), PAL.red, 2, 7310 + k);
+    ctx.restore();
+  }
+  if (E0.doneT) {
+    const up = clamp((gnow - E0.doneT) / 500, 0, 1);
+    const verdict = ta.stars ? T('star' + ta.stars) : E0.e.score < E.TUNE.shake ? T('shake') : T('close1');
+    txtA(verdict, x + cw / 2, y + 410, 34, PAL.red, { align: 'center', upto: up });
+    txt(T('ordersFilled', ta.filled, ta.posted), x + 30, y + 466, fMono(15), PAL.ink, { alpha: .8 * up });
+    txt(T('kessiRate', ta.kessi), x + 30, y + 492, fMono(15), PAL.ink, { alpha: .8 * up });
+    txt(T('best', money(E0.best)), x + cw - 30, y + 492, fHand(28), PAL.red, { align: 'right', upto: up });
   }
 }
 function restart() {

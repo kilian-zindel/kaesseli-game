@@ -1,5 +1,5 @@
 /* Kässeli client: js/core.js
- * Owns: audio guard au(), URL params, fonts, canvas + resize, small utils and pencil lines, the game clock (sleep/tween), state S, layout lay(), camera offsets.
+ * Owns: audio guard au(), URL params, fonts, canvas + resize, small utils and pencil lines, the game clock (sleep/tween), state S, layout lay() (v6: one Kessi, centred), camera offsets.
  * Exports (shared classic-script scope): E A PF PAL Q S au fHand fMono txt txtA pline strike arrowTo sleep tween stepClock lay camOff AY GY clamp lerp ease* money
  * Consumes events: none
  */
@@ -15,7 +15,8 @@ const Q = {
   seed: /^\d+$/.test(QS.get('seed') || '') ? (+QS.get('seed')) >>> 0 : null,
   fresh: QS.has('fresh'), dev: QS.has('dev'),
   speed: Math.max(1, Math.min(8, +(QS.get('speed') || 1) || 1)),
-  day: /^\d+$/.test(QS.get('day') || '') ? Math.max(1, Math.min(12, +QS.get('day'))) : null
+  day: /^\d+$/.test(QS.get('day') || '') ? Math.max(1, Math.min(12, +QS.get('day'))) : null,
+  tut: QS.has('tut'), notut: QS.has('notut') // ?tut: start the tutorial at once; ?notut: never offer it
 };
 if (Q.fresh && PF) { try { PF.setMemoryOnly(true); PF.reset(); } catch (e) { } }
 
@@ -115,16 +116,16 @@ function stepClock() {
 const S = {
   phase: 'boot', st: null, seed: 0, speed: Q.speed, boost: 1, busy: false, cam: 0, view: 'alp', sliding: false,
   profile: null, vis: null, dayInfo: null, door: 1, dusk: 0, wash: 0, dawnTint: 0, sign: 0, unrendered: [], lastInput: 0,
-  heli: null, heliCow: null, hideCows: new Set(), hideCans: new Set(), summer: null, endWalk: null
+  heli: null, heliCow: null, hideCows: new Set(), hideCans: new Set(), summer: null, endWalk: null, tut: null
 };
 function loadProfile() { try { return PF ? PF.load() : null; } catch (e) { return null; } }
 function saveProfile() { try { if (PF && S.profile) PF.save(S.profile); } catch (e) { } }
-S.profile = loadProfile() || { best: 0, summers: 0, mute: false, lang: 'de', mark: 400 };
+S.profile = loadProfile() || { best: 0, summers: 0, mute: false, lang: 'de', mark: 400, tutDone: false, bestStars: 0 };
 
 function freshVis() {
   return { rec: {}, spawn: {}, frozen: null, cross: {}, gaps: [], coins: [], hops: [], log: {}, tipA: 0, bhop: 0,
     cashShown: S.st ? S.st.cash : 0, ahops: [], madeT: {}, orderT: {}, foldT: {}, missT: {}, tickT: {}, paid: [], tipping: false, take: null, builtT: {}, flash: {}, wig: {}, msg: null, note1: 0, note2: 0,
-    kSel: 0, alpQ: [], alpSeen: 0, stackT: {}, whops: [] };
+    alpQ: [], alpSeen: 0, stackT: {}, whops: [], heu: null, dry: {}, leftNote: null };
 }
 
 // ---------------------------------------------------------------- layout (one source of truth)
@@ -170,11 +171,11 @@ function lay() {
   // alp view (= the title framing, cam 0). Everything here moves with the hill layer. v5: two kettles, the fence and cows moved right.
   L.alp = {
     door: [300, 600], cans: { x: 204, y: 700, dx: 44, dy: 58, w: 290 },
-    kettles: [{ x: 600, y: 652 }, { x: 850, y: 652 }],
+    kettles: [{ x: 660, y: 652 }],
     rack: { x: 14, y: 516, w: 150 },
     downArrow: { x: 20, y: 20, w: 150, h: 120 },
     fence: { y: 584, x0: 990, ends: [1220, 1410, 1590] },
-    ready: { x: 560, y: 800, w: 400 },
+    ready: { x: 540, y: 800, w: 400 },
     slots: [[1070, 660], [1150, 770], [1050, 860], [1300, 670], [1320, 820], [1470, 650], [1500, 770], [1440, 870]],
     note: [990, 450]
   };
@@ -185,6 +186,9 @@ function lay() {
   });
   return LY;
 }
+// v6: the language toggle, top centre on every view (screen space); the wagon body (tap = travel)
+function langRect() { return { x: LW / 2 - 80, y: 4, w: 160, h: 46 }; }
+function wagonRect() { const W0 = lay().wagon; return { x: W0.x, y: W0.y - 140 * W0.s, w: 480 * W0.s, h: 140 * W0.s }; }
 const PARA = { far: .07, horn: .12, mid: .16, hill: .2, ground: 1 };
 const camOff = f => (1 - S.cam) * lay().D * f;
 const AY = () => camOff(PARA.hill) - lay().D * PARA.hill; // alp-space -> screen

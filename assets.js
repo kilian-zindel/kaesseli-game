@@ -455,6 +455,251 @@
     ctx.restore();
   }
 
+  // ---- v6: Ätti, the farmer (an older Kilian). Flat matte side profile, facing right.
+  var SKIN = mix(PAL.blush, PAL.ochre, 0.35), SKIN_D = mix(SKIN, PAL.barn, 0.22), CHEEK = mix(SKIN, PAL.red, 0.22);
+  var HAIR = mix(PAL.ink, PAL.stone, 0.36), GREY = mix(PAL.paper, PAL.stone, 0.38), GREY_D = mix(PAL.stone, PAL.paper, 0.25), BROW = mix(PAL.ink, PAL.stone, 0.4);
+  var HAT = mix(PAL.ink, PAL.barn, 0.32), HATBAND = mix(PAL.ink, PAL.barn, 0.08);
+  // the dark chocolate fine-knit sweater (barn browns): ribbed cuffs and hem a shade darker, a placket and a grid of tiny buttons
+  var KNIT = mix(PAL.barn, PAL.ink, 0.12), KNIT_D = mix(PAL.barn, PAL.ink, 0.42), RIB = mix(PAL.barn, PAL.ink, 0.34), ARM = mix(PAL.barn, PAL.paper, 0.05), BTN = mix(PAL.barn, PAL.paper, 0.34);
+  var TROUS = mix(PAL.stone, PAL.ink, 0.6), TROUS_D = mix(PAL.stone, PAL.ink, 0.78), BOOT = PAL.ink;
+  // placket + 3x4 button grid; (x, y) = the top of the placket, u = unit size
+  function knitButtons(ctx, x, y, u, seed) {
+    sfill(ctx, [[x - 1.4 * u, y], [x + 1.4 * u, y], [x + 1.4 * u, y + 15 * u], [x - 1.4 * u, y + 15 * u]], KNIT_D, seed, { mottle: false, brush: false, amp: 0.2, per: 2 });
+    for (var r = 0; r < 4; r++) {
+      dot(ctx, x, y + (2 + r * 3.6) * u, 0.75 * u, BTN);
+      for (var c = 1; c < 3; c++) dot(ctx, x - c * 3.4 * u, y + (1.6 + r * 3.6) * u, 0.75 * u, BTN);
+    }
+  }
+  // closed Catmull-Rom through the control points: soft gouache curves, no corners
+  function soft(pts, per) {
+    per = per || 5; var n = pts.length, out = [];
+    for (var i = 0; i < n; i++) {
+      var p0 = pts[(i - 1 + n) % n], p1 = pts[i], p2 = pts[(i + 1) % n], p3 = pts[(i + 2) % n];
+      for (var k = 0; k < per; k++) {
+        var t = k / per, t2 = t * t, t3 = t2 * t;
+        out.push([0.5 * (2 * p1[0] + (-p0[0] + p2[0]) * t + (2 * p0[0] - 5 * p1[0] + 4 * p2[0] - p3[0]) * t2 + (-p0[0] + 3 * p1[0] - 3 * p2[0] + p3[0]) * t3),
+          0.5 * (2 * p1[1] + (-p0[1] + p2[1]) * t + (2 * p0[1] - 5 * p1[1] + 4 * p2[1] - p3[1]) * t2 + (-p0[1] + 3 * p1[1] - 3 * p2[1] + p3[1]) * t3)]);
+      }
+    }
+    return out;
+  }
+  function sfill(ctx, pts, color, seed, o) { o = o || {}; if (o.amp == null) o.amp = 0.5; o.step = o.step || 4; return gfill(ctx, soft(pts, o.per), color, seed, o); }
+  // hat transform (head-box coords): the hat pivots on its brim centre (58, 44)
+  function hatXf(o, p) {
+    var lift = o.hatLift || 0, r = o.hatRot || 0, dx = p[0] - 58, dy = p[1] - 44;
+    return [58 + dx * Math.cos(r) - dy * Math.sin(r), 44 - lift + dx * Math.sin(r) + dy * Math.cos(r)];
+  }
+  // the head in its own 120x130 box, neck point (58, 118). o: {hatLift, hatRot, nod}
+  function attiHead(ctx, seed, o) {
+    o = o || {};
+    ctx.save();
+    if (o.nod) { ctx.translate(58, 118); ctx.rotate(o.nod); ctx.translate(-58, -118); }
+    // the face: a long soft oval, flat even skin, one clean straight triangle of a nose (tip doubled = sharp)
+    var face = [[52, 30], [76, 32], [85, 42], [87, 54], [89, 61], [110, 78], [112, 81], [110, 83], [98, 86], [94, 89],
+      [94, 97], [91, 108], [82, 120], [66, 127], [50, 124], [36, 114], [27, 98], [22, 76], [24, 48]];
+    sfill(ctx, face, SKIN, seed + 2, { blobs: 3, amp: 0.35 });
+    // swept-back greying hair under and behind the brim: a dark mass with flat grey streaks
+    var hair = [[17, 46], [52, 45], [46, 51], [38, 55], [33, 64], [31, 76], [28, 88], [22, 92], [17, 80], [15, 62]];
+    sfill(ctx, hair, HAIR, seed + 1, { mottle: false });
+    ctx.save(); pathOf(ctx, lumpyPts(soft(hair), seed + 1, 0.5, true, 4), true); ctx.clip();
+    var STREAK = mix(HAIR, GREY, 0.6);
+    sfill(ctx, [[17, 54], [30, 49], [47, 48], [34, 55], [20, 62]], STREAK, seed + 4, { mottle: false, brush: false, per: 3 });
+    sfill(ctx, [[17, 74], [26, 66], [33, 65], [27, 73], [20, 82]], STREAK, seed + 5, { mottle: false, brush: false, per: 3 });
+    ctx.restore();
+    // greying hair on top, only seen when he lifts his hat: swept back, dark with grey streaks
+    if (o.hatLift) {
+      sfill(ctx, [[20, 50], [24, 34], [40, 26], [60, 23], [78, 27], [88, 36], [88, 46], [76, 40], [60, 39], [44, 44], [32, 50]], HAIR, seed + 21, { mottle: false });
+      sfill(ctx, [[34, 34], [56, 27], [76, 30], [82, 36], [62, 33], [46, 36]], mix(HAIR, GREY, 0.6), seed + 22, { mottle: false, brush: false });
+    }
+    // a small flat ear, the grey sideburn in front of it
+    sfill(ctx, [[36, 66], [42, 65], [44, 73], [41, 80], [36, 79]], SKIN_D, seed + 6, { mottle: false, brush: false, per: 3 });
+    sfill(ctx, [[45, 47], [51, 47], [51, 60], [48, 67], [45, 60]], GREY, seed + 7, { mottle: false, brush: false, per: 3 });
+    // one dark dot of an eye, one thin short brow
+    dot(ctx, 79, 63, 2.4, PAL.ink);
+    stroke(ctx, [[72, 55], [79, 54], [86, 54.5]], BROW, 2.4, seed + 10);
+    // a neat small grey moustache bar under the nose, a small red-pencil smile under it
+    sfill(ctx, [[83, 90], [92, 88.5], [99, 89], [99, 93], [91, 94], [83, 94]], GREY, seed + 14, { mottle: false, brush: false, amp: 0.25, per: 3 });
+    stroke(ctx, [[86, 98.5], [90, 100.5], [95, 99]], PAL.red, 1.8, seed + 15);
+    // the dark felt hat: soft pinched crown, a band, a gentle brim
+    ctx.save();
+    var lift = o.hatLift || 0;
+    ctx.translate(58, 44 - lift); ctx.rotate(o.hatRot || 0); ctx.translate(-58, -44);
+    var crown = [[28, 46], [29, 30], [34, 16], [46, 10], [58, 15], [72, 10], [84, 16], [88, 30], [88, 46]];
+    sfill(ctx, crown, HAT, seed + 16, { blobs: 4 });
+    sfill(ctx, [[29, 36], [88, 35], [88, 43], [29, 44]], HATBAND, seed + 17, { mottle: false, brush: false });
+    sfill(ctx, [[10, 46], [30, 43], [58, 44], [90, 43], [106, 41], [109, 45], [98, 49], [58, 50], [24, 50], [10, 50]], HAT, seed + 18, { mottle: false });
+    ctx.restore();
+    ctx.restore();
+  }
+  // portrait: the head on sweater shoulders, 120x150 box
+  // ---- the young variant (?atti=young): the reference man at his real age, no hat, dark swept-back hair
+  var YHAIR = mix(PAL.ink, PAL.barn, 0.3), YHAIR2 = mix(PAL.barn, PAL.ink, 0.18), YMOUS = mix(PAL.ink, PAL.paper, 0.35);
+  function attiHeadYoung(ctx, seed, o) {
+    o = o || {};
+    ctx.save();
+    if (o.nod) { ctx.translate(58, 118); ctx.rotate(o.nod); ctx.translate(-58, -118); }
+    // face: the same long soft oval, flat skin, a long triangle nose with a soft rounded tip
+    var face = [[50, 22], [76, 24], [85, 36], [87, 52], [89, 61], [106, 75], [111, 78.5], [113, 82], [111, 86], [105, 87.5], [97, 87], [94, 90],
+      [94, 97], [91, 108], [82, 120], [66, 127], [50, 124], [36, 114], [27, 98], [22, 76], [24, 40]];
+    sfill(ctx, face, SKIN, seed + 2, { blobs: 3, amp: 0.35 });
+    // the swept-back hair mass: over the top, down the back, a soft quiff at the front
+    // full rounded back, a soft wave lifted over the forehead that curls a little forward; ear free below
+    var hair = [[24, 78], [16, 62], [15, 42], [23, 25], [37, 13], [56, 7], [74, 8], [88, 12], [95, 18], [96, 24], [91, 24], [86, 22],
+      [81, 25], [74, 29], [63, 30], [53, 35], [47, 45], [47, 57], [43, 61], [40, 56], [35, 61], [29, 70]];
+    sfill(ctx, hair, YHAIR, seed + 1, { mottle: false });
+    ctx.save(); pathOf(ctx, lumpyPts(soft(hair), seed + 1, 0.5, true, 4), true); ctx.clip();
+    // flat tonal layers: a lighter brown sweep over the wave and round the back, a deeper shade at the nape
+    sfill(ctx, [[30, 22], [48, 12], [70, 10], [86, 14], [92, 20], [80, 18], [62, 18], [44, 23], [34, 32]], YHAIR2, seed + 3, { mottle: false, brush: false, per: 3 });
+    sfill(ctx, [[19, 48], [24, 32], [34, 22], [30, 36], [25, 54]], YHAIR2, seed + 4, { mottle: false, brush: false, per: 3 });
+    sfill(ctx, [[18, 62], [26, 56], [34, 58], [28, 70], [22, 74]], mix(YHAIR, PAL.ink, 0.5), seed + 5, { mottle: false, brush: false, per: 3 });
+    ctx.restore();
+    // a small flat ear at the front edge of the hair
+    sfill(ctx, [[37, 64], [43, 63], [45, 71], [42, 79], [37, 78]], SKIN_D, seed + 6, { mottle: false, brush: false, per: 3 });
+    dot(ctx, 79, 62, 2.4, PAL.ink);
+    stroke(ctx, [[72, 54], [79, 53], [86, 53.5]], YHAIR, 2.4, seed + 10);
+    // a wide soft bar from under the nose forward to above the lip corner, ends drooping a little
+    sfill(ctx, [[79, 93.5], [84, 89], [93, 88], [100, 88.5], [103, 91.5], [102, 94.5], [94, 94.5], [86, 94.8], [81, 96]], YMOUS, seed + 14, { mottle: false, brush: false, amp: 0.25, per: 3 });
+    stroke(ctx, [[86, 98.5], [90, 100.5], [95, 99]], PAL.red, 1.8, seed + 15);
+    ctx.restore();
+  }
+  function attiBust(ctx, seed, young) {
+    var sh = [[16, 150], [20, 134], [32, 121], [50, 115], [72, 116], [90, 124], [100, 138], [102, 150]];
+    sfill(ctx, sh, KNIT, seed + 40, { blobs: 2 });
+    sfill(ctx, [[42, 104], [70, 104], [72, 118], [42, 120]], SKIN_D, seed + 41, { mottle: false, brush: false });
+    sfill(ctx, [[50, 117], [62, 114], [75, 116], [77, 121], [62, 119], [52, 121]], RIB, seed + 42, { mottle: false, brush: false, per: 3 });
+    knitButtons(ctx, 78, 122, 1.8, seed + 43);
+    (young ? attiHeadYoung : attiHead)(ctx, seed, {});
+  }
+  // full figure in a 100x180 box, feet on y 176. pose 0 stand, 1 walk, 2 tip; frame 0..3
+  var ATTI_POSES = ['stand', 'walk', 'tip'];
+  function limb(ctx, x, y, ang, len, w0, w1, color, seed) {
+    ctx.save(); ctx.translate(x, y); ctx.rotate(ang);
+    sfill(ctx, [[-w0 / 2, -w0 * 0.3], [w0 / 2, -w0 * 0.3], [w1 / 2, len], [-w1 / 2, len]], color, seed, { mottle: false, per: 3 });
+    ctx.restore();
+    return [x - Math.sin(ang) * len, y + Math.cos(ang) * len];
+  }
+  function seg(ctx, a, b, w0, w1, color, seed) { return limb(ctx, a[0], a[1], Math.atan2(-(b[0] - a[0]), b[1] - a[1]), Math.hypot(b[0] - a[0], b[1] - a[1]), w0, w1, color, seed); }
+  function boot(ctx, p, color, seed) {
+    sfill(ctx, [[p[0] - 7, p[1] - 8], [p[0] + 5, p[1] - 8], [p[0] + 9, p[1] - 3], [p[0] + 15, p[1] - 1], [p[0] + 15, p[1] + 4], [p[0] - 8, p[1] + 4]], color, seed, { mottle: false, per: 3 });
+  }
+  // ribbed cuff: a darker band just above the hand, along the forearm direction
+  function cuff(ctx, from, to, w, color, seed) {
+    var dx = to[0] - from[0], dy = to[1] - from[1], l = Math.hypot(dx, dy) || 1, ux = dx / l, uy = dy / l;
+    var a = [to[0] - ux * 6, to[1] - uy * 6], c = [to[0] - ux * 1, to[1] - uy * 1], nx = -uy * w / 2, ny = ux * w / 2;
+    gfill(ctx, [[a[0] + nx, a[1] + ny], [c[0] + nx, c[1] + ny], [c[0] - nx, c[1] - ny], [a[0] - nx, a[1] - ny]], color, seed, { amp: 0.2, mottle: false, brush: false });
+  }
+  function attiHand(ctx, p, seed, c) { gfill(ctx, ellipsePts(p[0], p[1], 4.2, 4.6, 12), c || SKIN, seed, { amp: 0.3, mottle: false, brush: false }); }
+  // two-bone arm: elbow bends toward `side` (1 = forward)
+  function arm(ctx, sh, hd, L1, L2, side, color, seed) {
+    var dx = hd[0] - sh[0], dy = hd[1] - sh[1], d = Math.min(Math.hypot(dx, dy), L1 + L2 - 0.01);
+    var a = (L1 * L1 - L2 * L2 + d * d) / (2 * d), h = Math.sqrt(Math.max(0, L1 * L1 - a * a)), ux = dx / (Math.hypot(dx, dy) || 1), uy = dy / (Math.hypot(dx, dy) || 1);
+    var el = [sh[0] + ux * a - uy * h * side, sh[1] + uy * a + ux * h * side];
+    seg(ctx, sh, el, 12, 11, color, seed); seg(ctx, el, hd, 11, 9, color, seed + 1); cuff(ctx, el, hd, 9, RIB, seed + 2);
+  }
+  function drawAttiBody(ctx, seed, poseIdx, frame, young) {
+    frame = frame & 3;
+    var walk = poseIdx === 1, wave = poseIdx === 2 && young, tip = poseIdx === 2 && !young;
+    var sw = walk ? [0.36, 0.03, -0.36, -0.03][frame] : 0;
+    var bob = walk ? [1.6, -0.8, 1.6, -0.8][frame] : 0;
+    var hipX = 50, hipY = 122 + bob, legL = 48, hs = 0.46;
+    var hop = tip ? [{ hatLift: 0 }, { hatLift: 9, hatRot: -0.1, nod: 0.03 }, { hatLift: 22, hatRot: -0.22, nod: 0.07 }, { hatLift: 28, hatRot: -0.3, nod: 0.1 }][frame] : {};
+    var neck = [55, 76 + bob];
+    function hp(p) { // head-box point to body coords (nod included)
+      var n = hop.nod || 0, dx = p[0] - 58, dy = p[1] - 118;
+      return [neck[0] + (dx * Math.cos(n) - dy * Math.sin(n)) * hs, neck[1] + (dx * Math.sin(n) + dy * Math.cos(n)) * hs];
+    }
+    // far leg and far arm
+    var fFoot = limb(ctx, hipX - 3, hipY - 4, -sw, legL, 15, 12, TROUS_D, seed + 1);
+    boot(ctx, [fFoot[0], Math.min(170, fFoot[1])], BOOT, seed + 2);
+    var fSh = [44, 84 + bob];
+    if (!tip) { var fh = limb(ctx, fSh[0], fSh[1], sw * 0.8 + 0.06, 38, 11, 9, KNIT_D, seed + 3); cuff(ctx, fSh, fh, 9, RIB, seed + 5); attiHand(ctx, fh, seed + 4, SKIN_D); }
+    // near leg
+    var nFoot = limb(ctx, hipX + 3, hipY - 4, sw, legL, 16, 13, TROUS, seed + 5);
+    boot(ctx, [nFoot[0], Math.min(170, nFoot[1])], mix(BOOT, PAL.barn, 0.2), seed + 6);
+    // sweater: rounded old shoulders, a small stoop, a gentle belly; ribbed hem
+    var b = bob, body = [[30, 92 + b], [36, 80 + b], [48, 74 + b], [60, 76 + b], [66, 88 + b], [70, 104 + b], [70, 120 + b], [64, 128 + b], [36, 128 + b], [31, 112 + b]];
+    sfill(ctx, body, KNIT, seed + 7, { amp: 0.8, blobs: 2 });
+    plane(ctx, soft(body), [[20, 120 + b], [80, 119 + b], [80, 140], [20, 140]], RIB, seed + 8);
+    // neck and the crewneck rib
+    sfill(ctx, [[48, 66 + b], [60, 66 + b], [62, 78 + b], [48, 78 + b]], SKIN_D, seed + 9, { mottle: false, brush: false });
+    sfill(ctx, [[47, 75 + b], [56, 73 + b], [63, 76 + b], [62, 80 + b], [55, 78 + b], [48, 79 + b]], RIB, seed + 10, { mottle: false, brush: false, per: 3 });
+    knitButtons(ctx, 64, 80 + b, 1.15, seed + 30);
+    // tip: the far arm goes up behind the head, the hand on the front of the brim
+    if (tip) { var tH = hp(hatXf(hop, [96, 58])); arm(ctx, fSh, tH, 24, 22, 1, KNIT_D, seed + 3); }
+    // young: a small friendly wave instead of the hat-tip (frame 0 hand rising, 1..3 waving)
+    var wv = wave ? [[74, 84, 0.1], [71, 33, -0.3], [74, 32, 0.3], [71, 33, -0.3]][frame] : null; // hand up by the head, palm out, not forward
+    if (wave) arm(ctx, fSh, [wv[0] - Math.sin(wv[2]) * 6, wv[1] + 7], frame ? 27 : 24, frame ? 26 : 22, 1, KNIT_D, seed + 3);
+    // head
+    ctx.save(); ctx.translate(neck[0], neck[1]); ctx.scale(hs, hs); ctx.translate(-58, -118);
+    (young ? attiHeadYoung : attiHead)(ctx, seed + 20, hop); ctx.restore();
+    if (wave) { // open palm, four short fingers, a thumb
+      ctx.save(); ctx.translate(wv[0], wv[1]); ctx.rotate(wv[2]);
+      gfill(ctx, [[-4.2, 5], [4.2, 5], [4, 9], [-4, 9]], RIB, seed + 24, { amp: 0.2, mottle: false, brush: false });
+      sfill(ctx, [[-3.8, -1.5], [3.8, -1.5], [3.6, 3], [2.4, 5.4], [-2.6, 5.4], [-3.8, 3]], SKIN, seed + 25, { mottle: false, brush: false, amp: 0.12, per: 3 });
+      for (var fi = 0; fi < 4; fi++) { var fx = -2.8 + fi * 1.9, fl = [3.8, 4.8, 4.6, 3.6][fi]; sfill(ctx, [[fx - 0.85, -1], [fx + 0.85, -1], [fx + 0.8, -1 - fl], [fx - 0.8, -1 - fl]], SKIN, seed + 30 + fi, { mottle: false, brush: false, amp: 0.05, per: 2 }); }
+      sfill(ctx, [[3, 2.5], [6.4, -1], [7, 0.4], [4, 4]], SKIN, seed + 35, { mottle: false, brush: false, amp: 0.05, per: 2 });
+      ctx.restore();
+    }
+    if (tip) { // a small hand holding the brim: sleeve cuff, palm under the brim, fingers curled over it
+      var gp = hp(hatXf(hop, [96, 46])), ga = (hop.hatRot || 0) + (hop.nod || 0);
+      ctx.save(); ctx.translate(gp[0], gp[1]); ctx.rotate(ga);
+      gfill(ctx, [[-4.5, 4], [3.5, 4], [3.5, 8], [-4.5, 8]], RIB, seed + 24, { amp: 0.2, mottle: false, brush: false });
+      sfill(ctx, [[-3.6, -1], [2.6, -1.4], [3.2, 2], [2.6, 4.6], [-3.6, 4.6]], SKIN, seed + 25, { mottle: false, brush: false, amp: 0.15, per: 3 });
+      sfill(ctx, [[-3.2, -3.4], [3, -3.8], [3.6, -1.6], [-3, -0.8]], SKIN, seed + 26, { mottle: false, brush: false, amp: 0.15, per: 3 });
+      sfill(ctx, [[3, -1.6], [5.4, -0.2], [4.2, 1.6], [2.6, 1]], SKIN_D, seed + 27, { mottle: false, brush: false, amp: 0.1, per: 2 });
+      ctx.restore();
+    }
+    // near arm, a touch lighter than the jacket so it reads against it
+    var nh = limb(ctx, 50, 84 + bob, -sw * 0.8 - 0.1, 37, 11, 9, ARM, seed + 11);
+    cuff(ctx, [50, 84 + bob], nh, 9, RIB, seed + 12);
+    attiHand(ctx, nh, seed + 13);
+  }
+  var ATTI = { box: [100, 180], feet: [50, 176], hit: { x: -34, y: -160, w: 68, h: 160 } };
+  // ---- v6: red-pencil marks (stars on the tally, the tutorial ring)
+  function pencilPath(g, pts, color, w, seed, upto, amp) {
+    var lp = lumpyPts(pts, seed, amp == null ? 0.55 : amp, false, 6);
+    if (upto != null && upto < 1) {
+      if (upto <= 0) return;
+      var L = 0, seg = [0], i; for (i = 1; i < lp.length; i++) { L += Math.hypot(lp[i][0] - lp[i - 1][0], lp[i][1] - lp[i - 1][1]); seg.push(L); }
+      var lim = L * upto, out = [];
+      for (i = 0; i < lp.length; i++) { if (seg[i] <= lim) out.push(lp[i]); else { var a = lp[i - 1], b = lp[i], f = (lim - seg[i - 1]) / ((seg[i] - seg[i - 1]) || 1); out.push([a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f]); break; } }
+      lp = out;
+    }
+    if (lp.length < 2) return;
+    g.save(); g.strokeStyle = color; g.lineWidth = w; g.lineCap = g.lineJoin = 'round'; g.globalAlpha *= 0.92;
+    pathOf(g, lp, false); g.stroke(); g.restore();
+  }
+  function starPts(cx, cy, R, rot, wob, seed) {
+    var p = [];
+    for (var i = 0; i < 10; i++) {
+      var a = -Math.PI / 2 + rot + i * Math.PI / 5, r = (i % 2 ? R * 0.44 : R) * (1 + (hsh(seed, i, 61) - 0.5) * wob);
+      p.push([cx + Math.cos(a) * r, cy + Math.sin(a) * r]);
+    }
+    return p;
+  }
+  // size = the star's width; seed: keep fixed per star
+  function drawStar(g, x, y, size, earned, seed) {
+    var R = size / 2, sd = seed == null ? 7300 + Math.round(size) : seed | 0, rot = (hsh(sd, 1, 62) - 0.5) * 0.18;
+    if (earned) gfill(g, starPts(x + R * 0.04, y + R * 0.05, R * 0.94, rot, 0.08, sd), PAL.ochre, sd + 1, { amp: R * 0.03, mottle: false });
+    var p = starPts(x, y, R, rot, 0.1, sd);
+    // the pencil overshoots where it closes
+    var q = p.concat([p[0], [p[0][0] + (p[1][0] - p[0][0]) * 0.22, p[0][1] + (p[1][1] - p[0][1]) * 0.22]]);
+    pencilPath(g, q, PAL.red, Math.max(1.6, size * 0.04), sd + 2, 1, Math.max(0.3, size * 0.008));
+  }
+  // red-pencil ring around a target rect, written on over t 0..1, starting top-left, ending past its start
+  function drawHighlight(g, x, y, w, h, t, seed) {
+    t = Math.max(0, Math.min(1, t == null ? 1 : t));
+    if (t <= 0) return;
+    var sd = seed == null ? 7400 : seed | 0, cx = x + w / 2, cy = y + h / 2;
+    var rx = w / 2 + 14 + Math.min(w, h) * 0.08, ry = h / 2 + 12 + Math.min(w, h) * 0.06, n = 40, p = [];
+    var a0 = -Math.PI * 0.8, turns = 1.12;
+    for (var i = 0; i <= n; i++) {
+      var f = i / n, a = a0 + f * turns * Math.PI * 2, k = 1 + 0.05 * f + (hsh(sd, (i / 6) | 0, 63) - 0.5) * 0.03;
+      p.push([cx + Math.cos(a) * rx * k, cy + Math.sin(a) * ry * k]);
+    }
+    pencilPath(g, p, PAL.red, 2.6, sd + 1, t, 0.9);
+  }
+
   var MANIFEST = {};
   function add(id, box, anchor, draw) { MANIFEST[id] = { id: id, box: box, anchor: anchor, src: null, img: null, draw: draw }; }
   add('cow', [160, 110], [0.5, 0.95], function (c, s, p) { drawCow(c, s, p, 160, 110, false); });
@@ -482,6 +727,10 @@
   add('wagen', [480, 140], [0, 1], function (c, s) { drawWagonBody(c, s); });
   add('kuehl', [100, 130], [0.5, 1], function (c, s) { drawKuehlBox(c, s); });
   add('wegweiser2', [170, 200], [0.5, 1], function (c, s) { drawWegweiser2Body(c, s); });
+  // v6: variant = 1 + pose * 4 + frame (pose 0 stand, 1 walk, 2 tip)
+  // variant = 1 + young * 12 + pose * 4 + frame
+  add('atti', [100, 180], [0.5, 176 / 180], function (c, s, p, v) { var k = (v || 1) - 1, y = k >= 12; k %= 12; drawAttiBody(c, s, (k / 4) | 0, k % 4, y); });
+  add('atti-head', [120, 150], [0.5, 0.5], function (c, s, p, v) { attiBust(c, s, v === 2); });
 
   // ------------------------------------------------------------ cache + drawSprite
   var RES = 2, cache = {}, cacheN = 0;
@@ -570,6 +819,20 @@
     [x + 22, x + w - 34].forEach(function (bx, i) { gfill(g, [[bx, y + 11], [bx + 12, y + 11], [bx + 12, y + 34]], br, 242 + i, { amp: 0.3, mottle: false }); });
   }
 
+  // v6 wrappers. o: {pose:'stand'|'walk'|'tip', frame:0..3, facing:1|-1}; (x, y) = his feet
+  function drawAtti(g, x, y, scale, o) {
+    o = o || {}; var sc = scale || 1, pi = Math.max(0, ATTI_POSES.indexOf(o.pose || 'stand'));
+    var fr = pi === 0 ? 0 : ((o.frame == null ? (pi === 2 ? 2 : 0) : o.frame) | 0) & 3;
+    shadow(g, x + 2 * sc * (o.facing < 0 ? -1 : 1), y - 1, 30 * sc, Math.max(2, 4.5 * sc), 6199);
+    var yg = (o.variant || API.ATTI_VARIANT) === 'young' ? 1 : 0;
+    return drawSprite(g, 'atti', x, y, { seed: 6100, scale: sc, variant: 1 + yg * 12 + pi * 4 + fr, flip: o.facing < 0 });
+  }
+  // variant: 'old' | 'young' (default A.ATTI_VARIANT)
+  function drawAttiHead(g, x, y, scale, facing, variant) {
+    var yg = (variant || API.ATTI_VARIANT) === 'young';
+    return drawSprite(g, 'atti-head', x, y, { seed: 6100, scale: scale || 1, flip: facing < 0, variant: yg ? 2 : 1 });
+  }
+
   // PNG override: srcMap {cow:'art/cow.png', 'cow-graze':'art/cow-graze.png', 'drawing-2':'art/drawing-2.png'}
   function load(srcMap, done) {
     var keys = Object.keys(srcMap || {}), left = keys.length;
@@ -614,8 +877,11 @@
     PAL: PAL, MANIFEST: MANIFEST, HELI_HOOK: HELI_HOOK, drawSprite: drawSprite, load: load, setRes: setRes,
     hsh: hsh, jit: jit, strSeed: strSeed, mix: mix, lumpyPts: lumpyPts, lumpy: lumpy, pathOf: pathOf, gfill: gfill, plane: plane,
     ellipsePts: ellipsePts, shadow: shadow, stroke: stroke, dot: dot, grainTile: grainTile,
-    OFFEN: OFFEN, WAGON: WAGON, drawOffen: drawOffen, drawWagon: drawWagon, drawBrett: drawBrett, drawKuehl: drawKuehl, drawWegweiser2: drawWegweiser2
+    OFFEN: OFFEN, WAGON: WAGON, drawOffen: drawOffen, drawWagon: drawWagon, drawBrett: drawBrett, drawKuehl: drawKuehl, drawWegweiser2: drawWegweiser2,
+    ATTI: ATTI, drawAtti: drawAtti, drawAttiHead: drawAttiHead, drawStar: drawStar, drawHighlight: drawHighlight
   };
+  // ?atti=young picks the young Ätti everywhere (the client can also set A.ATTI_VARIANT)
+  API.ATTI_VARIANT = (function () { try { return new URLSearchParams(location.search).get('atti') === 'young' ? 'young' : 'old'; } catch (e) { return 'old'; } })();
   if (root) root.KAssets = API;
   if (typeof module !== 'undefined' && module.exports) module.exports = API;
 })(typeof window !== 'undefined' ? window : globalThis);

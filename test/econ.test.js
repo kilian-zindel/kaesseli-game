@@ -1,4 +1,4 @@
-// node test/econ.test.js   (econ.js v5: dawn, wagon, shop, regulars, Kessi 2, Bergkäse)
+// node test/econ.test.js   (econ.js v6: dawn, wagon, shop, regulars, Bergkäse, Heu, pile-up, score + stars, tutorial)
 'use strict';
 const assert = require('assert');
 const E = require('../econ.js');
@@ -15,9 +15,9 @@ function toDay(s, d) { while (s.day < d) { if (s.phase === 'evening') { s = next
 
 t('start state: day 1 at dawn, cans waiting, deterministic', () => {
   const s = E.newRun(42);
-  assert.strictEqual(s.phase, 'dawn'); assert.strictEqual(s.cash, 20); assert.strictEqual(s.day, 1); assert.strictEqual(s.cows.length, 2);
-  assert.deepStrictEqual(s.lv, { kessi: 1, keller: 1, weide: 1, schild: 1, brett: 0, kuehl: 0, kessi2: 0 });
-  assert.ok(s.cans.length >= 2 && s.cans.length <= 6);
+  assert.strictEqual(s.phase, 'dawn'); assert.strictEqual(s.cash, 30); assert.strictEqual(s.day, 1); assert.strictEqual(s.cows.length, 2);
+  assert.deepStrictEqual(s.lv, { kessi: 1, keller: 1, weide: 1, schild: 1, brett: 0, kuehl: 0 });
+  assert.ok(s.cans.length >= 0 && s.cans.length <= 4); assert.strictEqual(s.kettles.length, 1);
   assert.strictEqual(E.shelfCap(s), 6); assert.strictEqual(s.target, 400);
   assert.strictEqual(E.newRun(42, { target: 617 }).target, 617);
   assert.deepStrictEqual(E.newRun(42), s, 'deterministic');
@@ -30,29 +30,31 @@ t('dawn: only fill and go', () => {
   const r = A(s, { t: 'go' }); assert.strictEqual(r.state.phase, 'make'); assert.strictEqual(r.events[0].type, 'go');
   assert.strictEqual(E.act(r.state, { t: 'go' }).why, 'phase');
 });
-t('cans per cow 1-3, about 25/50/25', () => {
-  const hist = { 1: 0, 2: 0, 3: 0 };
+t('milk per cow 0-2, about 20/55/25; a dry cow is an event', () => {
+  const hist = { 0: 0, 1: 0, 2: 0 }; let dry = 0;
   for (let seed = 1; seed <= 400; seed++) { const st = E.newRun(seed); for (const ci of [0, 1]) hist[st.cans.filter(c => c.cow === ci).length]++; }
-  assert.ok(hist[1] > 140 && hist[1] < 260, JSON.stringify(hist)); assert.ok(hist[2] > 320 && hist[2] < 480, JSON.stringify(hist));
+  assert.ok(hist[0] > 110 && hist[0] < 210, JSON.stringify(hist)); assert.ok(hist[1] > 360 && hist[1] < 520, JSON.stringify(hist)); assert.ok(hist[2] > 140 && hist[2] < 260, JSON.stringify(hist));
+  for (let seed = 1; seed <= 40 && !dry; seed++) { const r = E.act(evening(E.newRun(seed)), { t: 'nextDay' }); dry += r.events.filter(e => e.type === 'dry').length; }
+  assert.ok(dry > 0);
 });
-t('kettle cap; the second kettle needs Kessi 3 and holds 7', () => {
+t('one Kessi: caps 2 / 4 / 6, no second kettle', () => {
   let s = withCans(E.newRun(1), 10);
   s = A(s, { t: 'toKettle', can: 0 }).state; s = A(s, { t: 'toKettle', can: 0 }).state;
   assert.strictEqual(E.act(s, { t: 'toKettle', can: 0 }).why, 'kettle full');
   assert.strictEqual(E.act(s, { t: 'toKettle', can: 0, k: 1 }).why, 'no kettle');
-  s.phase = 'evening'; s.cash = 1000;
-  assert.strictEqual(E.act(s, { t: 'buy', id: 'kessi2' }).why, 'req');
-  s = A(s, { t: 'buy', id: 'kessi' }).state; s = A(s, { t: 'buy', id: 'kessi' }).state;
-  const r = A(s, { t: 'buy', id: 'kessi2' }); assert.strictEqual(r.events[0].cost, 60); s = r.state; s.phase = 'make';
-  for (let i = 0; i < 7; i++) s = A(s, { t: 'toKettle', can: 0, k: 1 }).state;
-  assert.strictEqual(s.kettles[1].used, 7); assert.ok(!E.act(s, { t: 'toKettle', can: 0, k: 1 }).ok);
-  s = A(s, { t: 'make', kind: 'laib', k: 1 }).state; assert.strictEqual(s.kettles[1].pending, 5);
+  assert.strictEqual(E.act(s, { t: 'buy', id: 'kessi2' }).why, 'phase');
+  s.phase = 'evening'; s.cash = 1000; assert.strictEqual(E.act(s, { t: 'buy', id: 'kessi2' }).why, 'unknown');
+  s = A(s, { t: 'buy', id: 'kessi' }).state; assert.strictEqual(E.kettleCap(s, 0), 4);
+  s = A(s, { t: 'buy', id: 'kessi' }).state; assert.strictEqual(E.kettleCap(s, 0), 6); assert.strictEqual(E.kettleCap(s, 1), 0);
+  s.phase = 'make';
+  for (let i = 0; i < 4; i++) s = A(s, { t: 'toKettle', can: 0 }).state;
+  assert.strictEqual(s.kettles[0].used, 6); assert.ok(!E.act(s, { t: 'toKettle', can: 0 }).ok);
 });
 t('overnight Kessi: Mutschli beside it next morning, Laib in its reserved slot', () => {
   let s = withCans(E.newRun(1), 4); s.lv.kessi = 2;
   for (let i = 0; i < 3; i++) s = A(s, { t: 'toKettle', can: 0 }).state;
   s = A(s, { t: 'make', kind: 'laib' }).state; s = A(s, { t: 'make', kind: 'mutschli' }).state;
-  assert.ok(s.cellar[0].pending); assert.strictEqual(E.freeSlot(s), 1);
+  assert.ok(s.cellar[0].pending); assert.strictEqual(E.freeSlot(s), 1); // tonight's Laib holds its slot
   assert.strictEqual(E.act(s, { t: 'load', from: 'cellar', slot: 0 }).why, 'noslot');
   const r = A(evening(s), { t: 'nextDay' }); s = r.state;
   assert.strictEqual(r.events.filter(e => e.type === 'ready').length, 1); assert.strictEqual(r.events.filter(e => e.type === 'cured').length, 1);
@@ -63,9 +65,9 @@ t('the wagon: load from cans, ready row and cellar; stacks by good; unload goes 
   s.ready = [{ uid: 'r1', made: 1 }]; s.cellar = [{ uid: 'w1', age: 3, slot: 0, at: 'cellar' }, { uid: 'w2', age: 1, slot: 1, at: 'cellar' }];
   s = A(s, { t: 'load', from: 'can', i: 0 }).state; s = A(s, { t: 'load', from: 'can', i: 0 }).state;
   s = A(s, { t: 'load', from: 'ready', i: 0 }).state; s = A(s, { t: 'load', from: 'cellar', slot: 0 }).state;
-  assert.strictEqual(s.wagon.length, 4); assert.strictEqual(s.cellar[0].at, 'wagon');
+  assert.strictEqual(s.wagon.length, 4); assert.strictEqual(s.cellar[0].at, 'wagon'); assert.strictEqual(s.cellar[0].slot, -1);
   assert.deepStrictEqual(E.stacks(s).map(k => k.good + k.n), ['milch2', 'mutschli1', 'halbhart1']);
-  let r = A(s, { t: 'unload', i: 3 }); assert.strictEqual(r.events[0].to, 'cellar'); assert.strictEqual(r.state.cellar[0].at, 'cellar');
+  let r = A(s, { t: 'unload', i: 3 }); assert.strictEqual(r.events[0].to, 'cellar'); assert.strictEqual(r.state.cellar[0].at, 'cellar'); assert.strictEqual(r.state.cellar[0].slot, 0);
   r = A(s, { t: 'unload', i: 0 }); assert.strictEqual(r.events[0].to, 'cans'); assert.strictEqual(r.state.cans.length, 2);
   s = r.state; const ci = s.cans.length - 1; s = A(s, { t: 'toKettle', can: ci }).state; // milk sent back up goes into the Kessi
   r = A(s, { t: 'unload', i: 1 }); assert.strictEqual(r.events[0].to, 'ready');
@@ -85,11 +87,11 @@ t('ladder selling, unsold milk sours on shelf and wagon, cans spill', () => {
   s.lv.brett = 1; for (let i = 0; i < 7; i++) s = A(s, { t: 'stock', i: 0 }).state;
   s.cans = [{ uid: 'x', cow: 0, made: 1 }];
   const r = A(s, { t: 'close' });
-  assert.deepStrictEqual(r.events.filter(e => e.type === 'sale').map(e => e.price), [4, 3, 3, 2, 2, 1]);
+  assert.deepStrictEqual(r.events.filter(e => e.type === 'sale').map(e => e.price), [5, 4, 3, 3, 2, 1]);
   assert.strictEqual(r.events.filter(e => e.type === 'sour').length, 3, '1 from the shelf, 2 from the wagon');
   assert.strictEqual(r.events.filter(e => e.type === 'spilled').length, 1);
-  assert.strictEqual(r.state.box, 15); assert.strictEqual(r.state.wagon.length, 0);
-  assert.strictEqual(A(r.state, { t: 'tip' }).state.cash, 35);
+  assert.strictEqual(r.state.box, 18); assert.strictEqual(r.state.wagon.length, 0);
+  assert.strictEqual(A(r.state, { t: 'tip' }).state.cash, 48 - 4, 'minus Heu for 2 cows');
 });
 t('Kühlschrank: milk keeps one night, Mutschli two more days, on shelf and wagon', () => {
   let s = withCans(E.newRun(5), 0); s.lv.kuehl = 1;
@@ -109,64 +111,119 @@ t('unsold wheels go back to the cellar from shelf and wagon', () => {
   for (let i = 0; i < 4; i++) s = A(s, { t: 'load', from: 'cellar', slot: i }).state;
   for (let i = 0; i < 4; i++) s = A(s, { t: 'stock', i: 0 }).state;
   const r = A(s, { t: 'close' });
-  assert.deepStrictEqual(r.events.filter(e => e.type === 'sale').map(e => e.price), [12, 8, 5]);
+  assert.deepStrictEqual(r.events.filter(e => e.type === 'sale').map(e => e.price), [14, 10, 6]);
   assert.strictEqual(r.events.filter(e => e.type === 'back').length, 1); assert.strictEqual(r.state.cellar[0].at, 'cellar');
 });
-t('Bergkäse: needs Keller 3, 3 cans, reift until age 6, ladder 40 30 20', () => {
+t('aging: jung 0-1, halbhart 2-3, alt 4+', () => {
+  assert.deepStrictEqual([0, 1, 2, 3, 4, 9].map(E.tierOf), ['jung', 'jung', 'halbhart', 'halbhart', 'alt', 'alt']);
+});
+t('Bergkäse: needs Keller 2, 3 cans, reift until age 4, ladder 40 30 20', () => {
   let s = withCans(E.newRun(9), 7); s.lv.kessi = 3;
-  for (let i = 0; i < 7; i++) s = A(s, { t: 'toKettle', can: 0 }).state;
+  for (let i = 0; i < 6; i++) s = A(s, { t: 'toKettle', can: 0 }).state;
   assert.strictEqual(E.act(s, { t: 'make', kind: 'berg' }).why, 'locked');
-  s.lv.keller = 3; s = A(s, { t: 'make', kind: 'berg' }).state; s = A(s, { t: 'make', kind: 'berg' }).state;
+  s.lv.keller = 2; s = A(s, { t: 'make', kind: 'berg' }).state; s = A(s, { t: 'make', kind: 'berg' }).state;
   assert.strictEqual(E.act(s, { t: 'make', kind: 'berg' }).why, 'need 3');
   s = skipDay(s); s = go(s);
   assert.strictEqual(E.wheelGood(s.cellar[0]), 'reift'); assert.strictEqual(E.act(s, { t: 'load', from: 'cellar', slot: 0 }).why, 'reift');
   assert.strictEqual(E.cellarValue(s), 0);
-  let aged = []; for (let d = 0; d < 6; d++) { const r = A(evening(s), { t: 'nextDay' }); aged = aged.concat(r.events.filter(e => e.type === 'aged')); s = go(r.state); }
-  assert.strictEqual(s.cellar[0].age, 6); assert.strictEqual(aged.filter(e => e.tier === 'berg').length, 2);
+  let aged = []; for (let d = 0; d < 4; d++) { const r = A(evening(s), { t: 'nextDay' }); aged = aged.concat(r.events.filter(e => e.type === 'aged')); s = go(r.state); }
+  assert.strictEqual(s.cellar[0].age, 4); assert.strictEqual(aged.filter(e => e.tier === 'berg').length, 2);
   s.rain = [30, 31]; s.day = 8;
   s = A(s, { t: 'load', from: 'cellar', slot: 0 }).state; s = A(s, { t: 'load', from: 'cellar', slot: 1 }).state;
   s = A(s, { t: 'stock', i: 0 }).state; s = A(s, { t: 'stock', i: 0 }).state;
-  assert.deepStrictEqual(A(s, { t: 'close' }).events.filter(e => e.type === 'sale').map(e => e.price), [40, 30]);
+  assert.deepStrictEqual(A(s, { t: 'close' }).events.filter(e => e.type === 'sale').map(e => e.price), [45, 34]);
 });
 t('sunday and rain rungs, sign rungs', () => {
   const s = E.newRun(11);
-  assert.deepStrictEqual(E.ladders(s, 7).alt, [26, 18, 12, 12, 12]);
-  assert.deepStrictEqual(E.ladders(s, s.rain[0]).mutschli, [8, 6, 5, 4]);
-  const h = JSON.parse(JSON.stringify(s)); h.lv.schild = 2; assert.deepStrictEqual(E.ladders(h, 3).mutschli, [8, 6, 5, 4, 3, 2, 2]);
-  h.lv.schild = 3; assert.deepStrictEqual(E.ladders(h, 3).berg, [40, 30, 20, 20, 20]);
+  assert.deepStrictEqual(E.ladders(s, 7).alt, [30, 22, 14, 14, 14]);
+  assert.deepStrictEqual(E.ladders(s, s.rain[0]).mutschli, [9, 7, 6, 5]);
+  const h = JSON.parse(JSON.stringify(s)); h.lv.schild = 2; assert.deepStrictEqual(E.ladders(h, 3).mutschli, [9, 7, 6, 5, 4, 3, 3]);
+  h.lv.schild = 3; assert.deepStrictEqual(E.ladders(h, 3).berg, [45, 34, 24, 24, 24]);
 });
 t('upgrades and costs', () => {
   let s = E.newRun(2); s.phase = 'evening'; s.cash = 1000;
-  const costs = {}; for (const id of ['kessi', 'kessi', 'keller', 'keller', 'weide', 'weide', 'schild', 'schild', 'brett', 'kuehl', 'kessi2']) { const r = A(s, { t: 'buy', id }); (costs[id] = costs[id] || []).push(r.events[0].cost); s = r.state; }
-  assert.deepStrictEqual(costs, { kessi: [30, 80], keller: [50, 120], weide: [40, 40], schild: [30, 45], brett: [30], kuehl: [20], kessi2: [60] });
-  for (const id of ['kessi', 'keller', 'weide', 'schild', 'brett', 'kuehl', 'kessi2']) assert.strictEqual(E.act(s, { t: 'buy', id }).why, 'max');
-  assert.strictEqual(E.cowCap(s), 8); assert.strictEqual(E.cellarCap(s), 12); assert.strictEqual(E.kettleCap(s, 1), 7);
+  const costs = {}; for (const id of ['kessi', 'kessi', 'keller', 'keller', 'weide', 'schild', 'schild', 'brett', 'kuehl']) { const r = A(s, { t: 'buy', id }); (costs[id] = costs[id] || []).push(r.events[0].cost); s = r.state; }
+  const T = E.TUNE.ups; assert.deepStrictEqual(costs, { kessi: T.kessi.costs, keller: T.keller.costs, weide: T.weide.costs, schild: T.schild.costs, brett: T.brett.costs, kuehl: T.kuehl.costs });
+  for (const id of ['kessi', 'keller', 'weide', 'schild', 'brett', 'kuehl']) assert.strictEqual(E.act(s, { t: 'buy', id }).why, 'max');
+  assert.strictEqual(E.cowCap(s), 5); assert.strictEqual(E.cellarCap(s), E.TUNE.cellar[2]); assert.strictEqual(E.kettleCap(s, 0), 6);
+  assert.strictEqual(E.hof(s), Object.values(costs).flat().reduce((a, b) => a + b, 0), 'Hof = every upgrade at its price');
   const poor = E.newRun(2); poor.phase = 'evening'; poor.cash = 29;
   assert.strictEqual(E.act(poor, { t: 'buy', id: 'kessi' }).why, 'cash');
   assert.ok(!E.act(E.newRun(2), { t: 'buy', id: 'kessi' }).ok, 'only in the evening');
 });
-t('cow needs a meadow place; arrives by helicopter at dawn', () => {
+t('Weide: one expansion, 3 then 5 cows; a cow arrives by helicopter at dawn', () => {
   let s = E.newRun(2); s.phase = 'evening'; s.cash = 1000; s.cans = [];
   s = A(s, { t: 'buy', id: 'kuh' }).state;
   assert.strictEqual(E.act(s, { t: 'buy', id: 'kuh' }).why, 'weide voll');
-  s = A(s, { t: 'buy', id: 'weide' }).state; s = A(s, { t: 'buy', id: 'kuh' }).state;
+  s = A(s, { t: 'buy', id: 'weide' }).state; s = A(s, { t: 'buy', id: 'kuh' }).state; s = A(s, { t: 'buy', id: 'kuh' }).state;
+  assert.strictEqual(E.act(s, { t: 'buy', id: 'kuh' }).why, 'weide voll'); assert.strictEqual(E.act(s, { t: 'buy', id: 'weide' }).why, 'max');
   const r = A(s, { t: 'nextDay' });
-  assert.strictEqual(r.events.filter(e => e.type === 'heli').length, 2); assert.strictEqual(r.state.cows.length, 4);
+  assert.strictEqual(r.events.filter(e => e.type === 'heli').length, 3); assert.strictEqual(r.state.cows.length, 5);
+  assert.deepStrictEqual(r.state.cows.map(c => c.paid), [0, 0, 25, 30, 35]);
 });
-t('regulars: an order every 2 days from day 2, at most 3 open, queue', () => {
+t('Heu: 2.- / 3.- / 4.- per cow at the tip, one event', () => {
+  assert.deepStrictEqual([1, 8, 9, 16, 17, 24].map(E.heuPer), [2, 2, 3, 3, 4, 4]);
+  let s = withCans(E.newRun(2), 0); s.cash = 50; s.day = 12;
+  const r = A(A(s, { t: 'close' }).state, { t: 'tip' }), h = r.events.find(e => e.type === 'heu');
+  assert.deepStrictEqual([h.cows, h.per, h.amount, h.paid, h.short, h.leaves], [2, 3, 6, 6, false, null]);
+  assert.strictEqual(r.state.cash, 44); assert.strictEqual(r.state.heuPaid, 6);
+});
+t('Heu short: cash goes to 0, the newest cow leaves next morning, her place can be bought again; the last cow stays', () => {
+  let s = withCans(E.newRun(2), 0); s.cows.push({ name: 'Fiona', paid: 25 }); s.cowsBought = 1; s.cash = 3; s.day = 20;
+  let r = A(A(s, { t: 'close' }).state, { t: 'tip' }); const h = r.events.find(e => e.type === 'heu');
+  assert.strictEqual(h.amount, 12); assert.strictEqual(h.paid, 3); assert.ok(h.short); assert.strictEqual(h.leaves, 'Fiona');
+  s = r.state; assert.strictEqual(s.cash, 0); assert.strictEqual(E.cowsTotal(s), 2); assert.strictEqual(E.hof(s), 0, 'a leaving cow is not on the Hof');
+  s.cash = 100; assert.ok(E.canBuy(s, 'kuh').ok, 'her slot can be bought again'); s.cash = 0;
+  r = A(s, { t: 'nextDay' }); const left = r.events.find(e => e.type === 'cowLeft');
+  assert.strictEqual(left.name, 'Fiona'); assert.strictEqual(r.state.cows.length, 2); assert.ok(r.state.cowQueue.includes('Fiona'));
+  assert.ok(!r.state.cans.some(c => c.cow === 2), 'she gives no milk that morning');
+  let one = withCans(E.newRun(2), 0); one.cows = [one.cows[0]]; one.cash = 0;
+  const h1 = A(A(one, { t: 'close' }).state, { t: 'tip' }).events.find(e => e.type === 'heu'); assert.ok(h1.short); assert.strictEqual(h1.leaves, null);
+});
+t('regulars pile up: every 2 days from day 2, daily from 10, one or two from 16, none after 22; at most 4 open, the rest queue', () => {
+  const counts = {}; let twos = 0;
+  for (let seed = 1; seed <= 30; seed++) { const st = E.newRun(seed); for (let d = 1; d <= 24; d++) { st.day = d; const n = E.ordersToday(st); counts[d] = Math.max(counts[d] || 0, n); if (d >= 16 && n === 2) twos++; if (d >= 16 && d <= 22) assert.ok(n >= 1 && n <= 2); } }
+  assert.deepStrictEqual([1, 2, 3, 4, 5, 8, 9, 10, 11, 15, 23, 24].map(d => counts[d]), [0, 1, 0, 1, 0, 1, 0, 1, 1, 1, 0, 0]);
+  assert.ok(twos > 50 && twos < 160, 'about half the late days bring two: ' + twos);
   let s = E.newRun(3); assert.strictEqual(s.orders.length, 0);
   let r = A(evening(s), { t: 'nextDay' }); s = r.state;
-  const oe = r.events.find(e => e.type === 'order'); assert.ok(oe); assert.ok(oe.due - 2 >= 4 && oe.due - 2 <= 5);
-  assert.strictEqual(oe.pay, E.orderPay(oe.goods, 0));
-  s = toDay(s, 3); assert.strictEqual(s.orders.length, 1, 'nothing on odd days');
-  s.orders.forEach(o => { o.due = 99; });
-  s = toDay(s, 4); s.orders.forEach(o => { o.due = 99; }); s = toDay(s, 6); s.orders.forEach(o => { o.due = 99; }); s = toDay(s, 8);
-  assert.strictEqual(E.openOrders(s).length, 3); assert.strictEqual(s.orderQueue.length, 1);
+  const oe = r.events.find(e => e.type === 'order'); assert.ok(oe); assert.ok(oe.due - 2 >= E.TUNE.orderDue[0] && oe.due - 2 <= E.TUNE.orderDue[1]);
+  assert.strictEqual(oe.pay, E.orderPay(oe.goods, 0)); assert.strictEqual(s.posted, 1);
+  const hold = st => st.orders.forEach(o => { o.due = 99; });
+  for (let d = 3; d <= 12; d++) { hold(s); s = toDay(s, d); }
+  assert.strictEqual(E.openOrders(s).length, 4); assert.strictEqual(s.orderQueue.length, 3); assert.strictEqual(s.posted, 4);
+});
+t('orders: never due after the last day, none pinned on the last day; late orders are 3-5 goods of aged cheese', () => {
+  for (let seed = 1; seed <= 12; seed++) {
+    let s = E.newRun(seed), late = 0, aged = 0;
+    while (s.phase !== 'end') {
+      if (s.phase === 'evening') { s.orders = []; /* free the slots so every asked order is pinned */ const r = A(s, { t: 'nextDay' }); for (const e of r.events) if (e.type === 'order') { assert.ok(e.due <= 24, 'due ' + e.due); assert.ok(r.state.day < 24); if (e.asked >= 16) { late++; assert.ok(e.goods.length >= 3 && e.goods.length <= 5, e.goods.join()); aged += e.goods.filter(g => g === 'alt' || g === 'berg').length; } } s = r.state; continue; }
+      s = go(s); s.cans = []; s = evening(s);
+    }
+    assert.ok(late >= 2 && aged >= late, 'late orders lean on alt and Bergkäse');
+  }
+});
+t('Keller: a wheel that leaves frees its slot; a new Laib can take it; back home it needs any free slot, else it stays on the wagon', () => {
+  let s = withCans(E.newRun(9), 4); s.lv.kessi = 2;
+  s.cellar = [0, 1, 2].map(i => ({ uid: 'w' + i, age: 2, slot: i, at: 'cellar' }));
+  assert.strictEqual(E.freeSlot(s), -1);
+  s = A(s, { t: 'load', from: 'cellar', slot: 1 }).state; assert.strictEqual(E.freeSlot(s), 1);
+  for (let i = 0; i < 2; i++) s = A(s, { t: 'toKettle', can: 0 }).state;
+  s = A(s, { t: 'make', kind: 'laib' }).state; assert.strictEqual(s.cellar.find(w => w.pending).slot, 1);
+  const wi = s.wagon.findIndex(it => it.uid === 'w1');
+  assert.strictEqual(E.act(s, { t: 'unload', i: wi }).why, 'keller voll');
+  s = A(s, { t: 'stock', i: wi }).state; s.rain = [30, 31];
+  // a full shop: the halbhart ladder has 3 rungs, so stock 4 wheels and one comes back with nowhere to go
+  s.cellar.push({ uid: 'x1', age: 2, slot: -1, at: 'shelf' }, { uid: 'x2', age: 2, slot: -1, at: 'shelf' }, { uid: 'x3', age: 2, slot: -1, at: 'shelf' });
+  s.shelf.push({ uid: 'x1', good: 'wheel' }, { uid: 'x2', good: 'wheel' }, { uid: 'x3', good: 'wheel' });
+  const r = A(s, { t: 'close' }), b = r.events.find(e => e.type === 'back');
+  assert.strictEqual(b.to, 'wagon'); assert.strictEqual(r.state.wagon.filter(it => it.good === 'wheel').length, 1);
+  assert.strictEqual(r.state.shelf.length, 0); assert.strictEqual(r.state.cellar.find(w => w.uid === b.uid).at, 'wagon');
 });
 t('orders: pay grows with trust; trust +1 on fill, -1 on miss; trust 2 asks one good more', () => {
-  assert.strictEqual(E.orderPay(['mutschli', 'mutschli', 'mutschli'], 0), 30);
-  assert.strictEqual(E.orderPay(['mutschli', 'mutschli', 'mutschli'], 2), 45);
-  assert.strictEqual(E.orderPay(['alt', 'alt'], 3), 105);
+  assert.strictEqual(E.orderPay(['mutschli', 'mutschli', 'mutschli'], 0), 40);
+  assert.strictEqual(E.orderPay(['mutschli', 'mutschli', 'mutschli'], 2), 50);
+  assert.strictEqual(E.orderPay(['alt', 'alt'], 3), 130);
   let s = toDay(E.newRun(3), 3); s = go(s);
   const o = s.orders[0], b = o.buyer; o.items = [{ good: 'mutschli', uid: null }, { good: 'halbhart', uid: null }]; o.pay = 40;
   s.shelf = [{ uid: 'm1', good: 'milch', made: 3 }, { uid: 'u1', good: 'mutschli', made: 3 }];
@@ -177,7 +234,7 @@ t('orders: pay grows with trust; trust +1 on fill, -1 on miss; trust 2 asks one 
   const r = A(s, { t: 'fill', order: o.id, from: 'cellar', slot: 1 }); s = r.state;
   assert.strictEqual(r.events.find(e => e.type === 'filled').trust, 1); assert.strictEqual(s.trust[b], 1);
   s = A(s, { t: 'close' }).state; const c0 = s.cash + s.box;
-  assert.strictEqual(A(s, { t: 'tip' }).state.cash, c0 + 40);
+  assert.strictEqual(A(s, { t: 'tip' }).state.cash, c0 + 40 - E.heuPer(s.day) * s.cows.length);
   // trust 2: one good bigger
   const q = E.newRun(3); q.trust[q.buyers[0]] = 2; const qs = toDay(q, 2);
   const big = qs.orders[0]; assert.ok(big.items.length >= 4, JSON.stringify(big.items));
@@ -195,14 +252,37 @@ t('orders: fill at dawn from the cellar; a miss strikes the note, goods go back,
   assert.ok(s.wagon.some(i => i.uid === 'u1')); assert.strictEqual(s.cash, cash);
   s = evening(s); r = A(s, { t: 'nextDay' }); assert.ok(r.events.some(e => e.type === 'orderGone'));
 });
-t('end score: cash plus cellar at its tier; mark from the profile', () => {
-  let s = E.newRun(4, { target: 500 });
+t('end tally: Einkommen + Hof + Ruf% x 3, stars; open orders count as missed', () => {
+  let s = E.newRun(4);
   s = toDay(s, 24); s = go(s);
-  s.cellar = [{ uid: 'a', age: 1, slot: 0, at: 'cellar' }, { uid: 'b', age: 5, slot: 1, at: 'cellar' }, { uid: 'c', age: 9, slot: 2, at: 'cellar', berg: true }];
-  s = evening(s); s.cash = 480;
-  const r = A(s, { t: 'nextDay' }); const e = r.events[0];
-  assert.strictEqual(e.type, 'end'); assert.strictEqual(e.cellar, 18 + 26 + 40); assert.strictEqual(e.score, 480 + 84);
-  assert.strictEqual(e.target, 500); assert.strictEqual(e.beaten, true);
+  s.earned = 700; s.cash = 100; s.lv.kessi = 2; s.cows.push({ name: 'Fiona', paid: 25 });
+  s.posted = 10; s.filledN = 6; s.orders = [{ id: 'oz', buyer: 'x', items: [{ good: 'alt', uid: null }], due: 24, pay: 30, status: 'open' }];
+  s = go(s); s = A(s, { t: 'close' }).state; s.box = 0; s = A(s, { t: 'tip' }).state;
+  const r = A(s, { t: 'nextDay' }); const e = r.events[0], ta = e.tally;
+  assert.strictEqual(e.type, 'end'); assert.strictEqual(ta.einkommen, 700); assert.strictEqual(ta.hof, E.TUNE.ups.kessi.costs[0] + 25);
+  assert.strictEqual(ta.ruf, 60); assert.strictEqual(ta.rufBonus, 180); assert.strictEqual(e.score, 700 + ta.hof + 180);
+  assert.strictEqual(ta.filled, 6); assert.strictEqual(ta.posted, 10); assert.strictEqual(ta.kessi, 4);
+  assert.strictEqual(r.state.orders[0].status, 'missed');
+  const [one, two, three] = E.TUNE.stars;
+  assert.deepStrictEqual([E.TUNE.shake - 1, one - 1, one, two, three - 1, three, 9999].map(E.stars), [0, 0, 1, 2, 2, 3, 3]);
+  assert.strictEqual(e.stars, E.stars(e.score));
+});
+t('Einkommen counts sales and orders; a filled order counts for Ruf', () => {
+  let s = toDay(E.newRun(3), 3); s = go(s);
+  const o = s.orders[0]; o.items = [{ good: 'milch', uid: null }]; o.pay = 15;
+  s.wagon = [{ uid: 'm1', good: 'milch', made: 3 }, { uid: 'm2', good: 'milch', made: 3 }];
+  s = A(s, { t: 'fill', order: o.id, from: 'wagon', i: 0 }).state; s = A(s, { t: 'stock', i: 0 }).state;
+  const e0 = s.earned; s = A(A(s, { t: 'close' }).state, { t: 'tip' }).state;
+  assert.strictEqual(s.earned - e0, 15 + E.TUNE.ladders.milch[0]); assert.strictEqual(s.filledN, 1); assert.strictEqual(E.ruf(s), 100);
+});
+t('tutorial run: fixed seed and cans, two of Ättis Mutschli ready, the day-2 order, no rain early', () => {
+  const s = E.newRun(77, { tutorial: true });
+  assert.strictEqual(s.seed, E.TUNE.tutSeed); assert.strictEqual(s.cans.length, 4); assert.strictEqual(s.ready.length, 2); assert.ok(s.rain.every(d => d >= 5));
+  assert.deepStrictEqual(E.newRun(5, { tutorial: true }), s);
+  let t = go(s); t.cash = 100; t = evening(t); t = A(t, { t: 'buy', id: 'kuh' }).state;
+  const r = A(t, { t: 'nextDay' }); t = r.state;
+  assert.strictEqual(t.cans.length, 3); assert.deepStrictEqual(r.events.find(e => e.type === 'order').goods, ['mutschli', 'mutschli', 'jung']);
+  t = skipDay(t); assert.strictEqual(t.cans.length, 4);
 });
 t('state is never mutated', () => {
   const s = go(E.newRun(8)), j = JSON.stringify(s);
@@ -218,6 +298,7 @@ t('a whole summer by a naive policy never fails an action', () => {
         while (s.cans.length && s.kettles[0].used < E.kettleCap(s, 0)) s = A(s, { t: 'toKettle', can: 0 }).state;
         while (s.kettles[0].pending) s = A(s, { t: 'make', kind: 'mutschli' }).state;
         while (s.cans.length) s = A(s, { t: 'load', from: 'can', i: 0 }).state;
+        while (s.ready.length) s = A(s, { t: 'load', from: 'ready', i: 0 }).state;
         while (s.wagon.length && s.shelf.length < E.shelfCap(s)) s = A(s, { t: 'stock', i: 0 }).state;
         s = A(s, { t: 'close' }).state;
       } else if (s.phase === 'dusk') s = A(s, { t: 'tip' }).state;

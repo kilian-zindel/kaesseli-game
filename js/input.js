@@ -5,22 +5,33 @@
  */
 'use strict';
 // ---------------------------------------------------------------- targets (one source of truth for hit-testing, logical screen px; first match wins)
+// v6: DE · EN on every view; during the tutorial only the highlighted target (and Überspringen, DE · EN) answers
 function targets() {
+  const all = rawTargets(); if (!S.tut) return all;
+  return all.filter(t => t.kind === 'lang' || t.kind === 'skip' || tutAllows(t));
+}
+function rawTargets() {
   const out = [], st = S.st, ph = S.phase; if (!st || S.sliding) return out;
-  if (ph === 'title') { out.push(Object.assign({ id: 'lang', kind: 'lang' }, langRect())); out.push({ id: 'start', kind: 'start', x: 0, y: 0, w: LW, h: LH }); return out; }
+  if (ph !== 'boot') out.push(Object.assign({ id: 'lang', kind: 'lang' }, langRect()));
+  if (S.tut && ph !== 'title' && ph !== 'end') out.push(Object.assign({ id: 'skip', kind: 'skip' }, tutSkipRect()));
+  if (ph === 'title') { out.push(Object.assign({ id: 'anleitung', kind: 'anleitung' }, anleitungRect())); out.push({ id: 'start', kind: 'start', x: 0, y: 0, w: LW, h: LH }); return out; }
   if (ph === 'end') { if (S.summer && S.summer.doneT) out.push(Object.assign({ id: 'restart', kind: 'restart' }, lay().slipH)); return out; }
   if (S.busy || ph === 'day' || ph === 'heli' || ph === 'night') return out;
   const L = lay(), dyA = AY(), mv = r => ({ x: r.x, y: r.y + dyA, w: r.w, h: r.h });
   // the wagon rides on both views (screen space)
   if (ph === 'make' || ph === 'dawn') wagonStacks().slice(0, 6).forEach((s, i) => out.push(Object.assign({ id: 'stack-' + s.good, kind: 'stack', i, good: s.good }, stackRect(i))));
+  // the wagon body (stacks above win): tap = go to the other view, like the arrow
+  if ((S.view === 'hut' && (ph === 'dawn' || ph === 'make' || ph === 'evening')) || (S.view === 'alp' && (ph === 'make' || ph === 'evening'))) out.push(Object.assign({ id: 'wagon', kind: 'wagon' }, wagonRect()));
+  // Ätti, wherever he strolls (non-essential; after the game targets so he never blocks one)
+  const at = attiTarget(); if (at) out.push(at);
   if (ph === 'evening') out.push(Object.assign({ id: 'next', kind: 'next' }, L.slipH));
   if (S.view === 'alp') {
     if (ph === 'make') {
-      for (let k = 0; k < 2; k++) if (st.kettles[k].pending) for (const c of choicesFor(st, k)) out.push(Object.assign({ id: 'make-' + c.id + (k ? '-2' : ''), kind: 'make', make: c.id, k }, mv(c)));
+      if (st.kettles[0].pending) for (const c of choicesFor(st)) out.push(Object.assign({ id: 'make-' + c.id, kind: 'make', make: c.id, k: 0 }, mv(c)));
       st.cans.forEach((c, i) => { if (S.hideCans.has(c.uid)) return; const [x, y] = canPos(i), w = canStep().dx; out.push({ id: 'can' + i, kind: 'can', i, uid: c.uid, x: x - w / 2, y: y + dyA - 66, w, h: 70 }); });
       st.ready.forEach((m, i) => { if (S.hideCans.has(m.uid)) return; const [x, y] = readyPos(i), w = Math.max(44, readyStep()); out.push({ id: 'ready' + i, kind: 'ready', i, uid: m.uid, x: x - w / 2, y: y + dyA - 56, w, h: 60 }); });
       for (const w of rackModel()) { const [x, y] = alpRackPos(w.slot); out.push({ id: 'wheel' + w.slot, kind: 'wheel', slot: w.slot, uid: w.uid, x: x - 34, y: y + dyA - 36, w: 68, h: 36 }); }
-      L.alp.kettles.forEach((K, k) => { if (E.kettleCap(st, k)) out.push(Object.assign({ id: 'kettle' + (k ? '-2' : ''), kind: 'kettle', k }, mv(K.drop))); });
+      out.push(Object.assign({ id: 'kettle', kind: 'kettle', k: 0 }, mv(L.alp.kettles[0].drop)));
     }
     if (ph === 'evening') for (const g of ghosts('alp')) out.push(Object.assign({ id: 'buy-' + g.id, kind: 'buy', bid: g.id }, mv(g.hit)));
     if (ph === 'make' || ph === 'evening') out.push(Object.assign({ id: 'down', kind: 'down' }, mv(L.alp.downArrow)));
@@ -40,7 +51,9 @@ function targets() {
   return out;
 }
 function hitTarget(x, y) {
-  for (const t of targets()) {
+  const ts = targets(), at = ts.findIndex(t => t.kind === 'atti');
+  if (at >= 0) ts.push(ts.splice(at, 1)[0]); // Ätti never blocks a game target
+  for (const t of ts) {
     if (t.r != null) { if (Math.hypot(x - t.cx, y - t.cy) <= t.r) return t; }
     else if (x >= t.x && x <= t.x + t.w && y >= t.y && y <= t.y + t.h) return t;
   }
@@ -53,15 +66,17 @@ function onDown(ev) {
   const [x, y] = toLogical(ev.clientX, ev.clientY);
   try { cv.setPointerCapture(ev.pointerId); } catch (e) { }
   au('init'); S.lastInput = gnow;
+  const lt = hitTarget(x, y);
+  if (lt && (lt.kind === 'lang' || lt.kind === 'skip')) { activate(lt); return; } // always reachable, even mid-animation
   if (S.phase === 'day') { S.boost = 6; return; } // tap to skip the reveal
   if (S.busy && S.phase !== 'title') { S.boost = 4; return; }
-  const t = hitTarget(x, y); if (!t) return;
+  const t = lt; if (!t) { tutMiss(x, y); return; }
   const kind = { can: 'can', ready: 'mutschli', shelf: 'shelf', stack: 'stack', wheel: 'wheel' }[t.kind] || null;
   drag = { t, x0: x, y0: y, x, y, moved: false, uid: kind ? (t.uid || 'stack-' + t.good) : null, kind, good: t.good, all: t.kind === 'stack' };
 }
 function onMove(ev) {
   if (!drag) return; const [x, y] = toLogical(ev.clientX, ev.clientY); drag.x = x; drag.y = y;
-  if (!drag.moved && drag.uid && Math.hypot(x - drag.x0, y - drag.y0) > 9) { drag.moved = true; au('sfx', 'pick'); }
+  if (!drag.moved && drag.uid && Math.hypot(x - drag.x0, y - drag.y0) > 9) { drag.moved = true; au('sfx', 'pick'); attiStepAside(x, y); }
 }
 function onUp(ev) {
   const d = drag; drag = null; if (!d) return;
@@ -76,8 +91,7 @@ function dropItem(d, x, y) {
   if (d.kind === 'stack') { dragStack(d.t.i, x, y); return; }
   if (d.kind === 'can') {
     const i = S.st.cans.findIndex(c => c.uid === d.uid); if (i < 0) return;
-    const k = L.alp.kettles.findIndex((K, kk) => E.kettleCap(S.st, kk) && inRect(x, y, mv(K.drop)));
-    if (k >= 0) toKettle(i, k); else if (onWagon(x, y)) loadCan(i); else au('sfx', 'can');
+    if (inRect(x, y, mv(L.alp.kettles[0].drop)) && tutDropOk('kettle')) toKettle(i, 0); else if (onWagon(x, y) && tutDropOk('wagon')) loadCan(i); else au('sfx', 'can');
   } else if (d.kind === 'mutschli') {
     const i = S.st.ready.findIndex(m => m.uid === d.uid);
     if (i >= 0 && onWagon(x, y)) loadReady(i);
@@ -92,7 +106,11 @@ function dropItem(d, x, y) {
 function activate(t) {
   switch (t.kind) {
     case 'start': begin(); break;
+    case 'anleitung': begin(true); break;
     case 'lang': setLang(LANG() === 'en' ? 'de' : 'en'); au('sfx', 'pick'); break;
+    case 'skip': tutSkip(); break;
+    case 'wagon': if (S.view === 'alp') goDown(); else goUp(); break;
+    case 'atti': attiTap(); break;
     case 'can': loadCan(t.i); break;                 // tap a can: onto the wagon
     case 'kettle': pullCan(t.k); break;               // tap a Kessi: it pulls in the next can
     case 'ready': loadReady(t.i); break;              // tap a ready Mutschli: onto the wagon
@@ -138,7 +156,7 @@ setInterval(() => {
   if (t - lastRAF > 250 && lastRAF) tick(t, false);
 }, 100);
 function update(dt) {
-  updateCows(dt);
+  updateCows(dt); updateAtti(dt);
   const v = S.vis, st = S.st; if (!v || !st) return;
   if (!v.tipping) v.cashShown = st.cash; // the tin always shows the true cash
   if (S.phase !== 'day' && S.boost > 1 && !S.busy) S.boost = 1;
@@ -162,11 +180,11 @@ function draw() {
   const Ls = ensureLayers(), st = S.st;
   drawBackdrop(ctx, Ls);
   ctx.setTransform(DPR * scale, 0, 0, DPR * scale, DPR * offX, DPR * offY);
-  if (S.phase === 'title') { drawFence(st.lv.weide); drawCows(); drawTitle(); drawTitleV5(); return; }
+  if (S.phase === 'title') { drawFence(st.lv.weide); drawCows(); drawTitle(); drawTitleV5(); drawLang(); return; }
   // the alp (skipped when it is off screen)
   if (S.cam < 1) {
     drawFence(st.lv.weide); drawAlpRack(); drawKettles(); drawGauges();
-    drawCows(); drawReady(); drawCans(); drawAlpHops();
+    drawCows(); drawLeaving(); drawAtti('alp'); drawReady(); drawCans(); drawAlpHops();
     if (S.phase === 'evening' && S.view === 'alp' && !S.sliding) drawGhosts();
     if (S.view === 'alp' || S.sliding) drawChoice();
     if (S.phase === 'end') drawEnd();
@@ -176,7 +194,7 @@ function draw() {
   if (S.cam > 0 && dyG < LH) {
     blitLayer(Ls.ground, dyG);
     ctx.save(); ctx.translate(0, dyG);
-    drawHutBuilds(); drawBoard(); drawOrders(); drawShelf(); drawSign(); drawBox(); drawChalkTake(); drawCoins(); drawPaidSlips(); drawLog();
+    drawHutBuilds(); drawBoard(); drawOrders(); drawShelf(); drawSign(); drawBox(); drawAtti('hut'); drawChalkTake(); drawCoins(); drawPaidSlips(); drawLog();
     if (S.phase === 'evening' && S.view === 'hut' && !S.sliding) drawGhosts();
     drawHops();
     ctx.restore();
@@ -187,7 +205,8 @@ function draw() {
   drawUpArrow(); drawDownArrow(); drawNotes();
   drawWashes();
   ctx.setTransform(DPR * scale, 0, 0, DPR * scale, DPR * offX, DPR * offY);
-  drawTin(); drawSlipHud();
+  drawTin(); drawSlipHud(); drawHeuSlip(); drawLang();
+  drawTutorial();
   if (drag && drag.uid && drag.moved) drawDragged();
 }
 // paper, grain and the four far layers: one cached full-screen image while the camera rests (perf, pixel-identical)

@@ -1,5 +1,5 @@
 /* Kässeli client: js/orders.js
- * Owns: the paper order notes on the hut's left post (bible v4 §1, v5 §D: up to 3, buyer trust as pencil ticks, '+N' queued), filling them by drag or tap, the blush pay slips at the tip.
+ * Owns: the paper order notes on the hut's left post (bible v4 §1, v5 §D, v6 §B: up to 4 in a 2 x 2 grid, buyer trust as pencil ticks, '+N' queued), filling them by drag or tap, the blush pay slips at the tip.
  * Exports (shared classic-script scope): orderRect orderAt drawOrders drawPaidSlips fillOrder pullForOrder orderEvent ordersPaid
  * Consumes events: order orderMissed orderGone (dawn), ticked filled (fill), orderPaid (tip)
  */
@@ -9,7 +9,8 @@ function orderSlot(i) {
   const os = S.st.orders, o = os[i], missed = o && o.status === 'missed';
   const grp = missed ? z => z.status === 'missed' : o && o.status === 'open' ? z => z.status === 'open' : z => z.status !== 'missed';
   const j = os.slice(0, i).filter(grp).length;
-  return missed ? { x: 22, y: 236 + j * 100, s: .55 } : { x: 228, y: 240 + Math.min(j, 2) * 168, s: 1 };
+  // v6: up to 4 open notes in a 2 x 2 grid left of the board; missed notes shrink into a row below for their last day
+  return missed ? { x: 20 + Math.min(j, 3) * 108, y: 512, s: .5 } : { x: 20 + (j % 2) * 214, y: 178 + Math.floor(Math.min(j, 3) / 2) * 164, s: .95 };
 }
 function orderRect(i) { const q = orderSlot(i); return { x: q.x, y: q.y, w: 212 * q.s, h: 162 * q.s }; }
 // the open order note under a hut-space point, or null
@@ -53,7 +54,7 @@ function drawOrders() {
     ctx.restore(); // noteCard
     ctx.restore();
   });
-  const q = S.st.orderQueue.length; if (q) txt('+' + q, 214, 262, fHand(34), PAL.red, { align: 'right' });
+  const q = S.st.orderQueue.length; if (q) txt('+' + q, 444, 160, fHand(36), PAL.red, { align: 'right' });
 }
 // tonight's order pay, one blush slip per order beside the box
 function drawPaidSlips() {

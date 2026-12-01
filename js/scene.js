@@ -1,5 +1,5 @@
 /* Kässeli client: js/scene.js
- * Owns: models of what is visible (shelf, alp cellar, cans, ready Mutschli), the herd, alp drawing (fence, cellar rack, two Kessi, gauges, choices, cans, ready row, down arrow).
+ * Owns: models of what is visible (shelf, alp cellar, cans, ready Mutschli), the herd (dry-cow marks), alp drawing (fence, cellar rack, the one Kessi, gauge, choices, cans, ready row, down arrow).
  * Exports (shared classic-script scope): wheelVar wheelSprite modelShelf modelRack shelfModel rackModel ageMarks spotPos canPos canStep readyPos readyStep alpRackPos cowSlot fenceEnd
  *   syncCows updateCows drawCows tapCow drawFence drawAlpRack drawKettles drawGauges drawChoice drawReady drawCans drawRec drawAlpHops ahop kettleIn drawDownArrow
  * Consumes events: none (reads S.st and S.vis)
@@ -67,6 +67,9 @@ function drawCows() {
   if (S.endWalk) return;
   const dy = AY(), list = cows.filter(c => !S.hideCows.has(c.name)).sort((a, b) => a.y - b.y);
   for (const c of list) A.drawSprite(ctx, c.grey ? 'cow-grey' : 'cow', c.x, c.y + dy, { seed: c.seed, scale: c.s, flip: c.flip, shadow: true, pose: { head: c.head, tail: c.tail, ear: c.ear, tag: c.tag } });
+  // a cow that gave no milk this morning: '0' in pencil over her back, for the morning (event 'dry')
+  const dry = S.vis && S.vis.dry;
+  if (dry && S.phase === 'make') for (const c of list) { const t = dry[c.name]; if (t != null && gnow > t) txt(T('noMilk'), c.x, c.y + dy - 150 * c.s, fHand(26), PAL.red, { align: 'center', upto: clamp((gnow - t) / 400, 0, 1), alpha: .85 }); }
 }
 function tapCow(i) { const c = cows[i]; if (!c) return false; c.look = gnow; c.earT = gnow; c.tailT = gnow + 200; au('sfx', 'cowTap', i); return true; }
 
@@ -94,16 +97,15 @@ function drawAlpRack() {
   for (let i = 0; i < rows; i++) gfill(ctx, rectPts(r.x + 6, r.y + dy + 40 + i * 36, r.w - 12, 4), mix(PAL.barn, PAL.paper, .2), 3210 + i, { amp: .4, mottle: false, brush: false });
   txt(T('keller'), r.x + 4, r.y + dy - 8, fHand(30), PAL.red);
   const cap = E.cellarCap(st), used = {};
-  for (const w of st.cellar) used[w.slot] = w;
+  for (const w of st.cellar) if (w.at === 'cellar') used[w.slot] = w; // a wheel out on the wagon or shelf holds no slot (v6)
   for (let s = 0; s < cap; s++) {
     const [x, y] = alpRackPos(s), w = used[s];
     if (w && (w.pending || S.hideCans.has(w.uid))) { pline(ell(x, y + dy - 14, 26, 11, 14).concat([[x + 26, y + dy - 14]]), PAL.paper, 1.6, 3260 + s, 1, .9, [5, 4]); txt(T('morgen'), x, y + dy - 8, fHand(20), PAL.paper, { align: 'center' }); }
-    else if (w && w.at === 'cellar') {
+    else if (w) {
       if (drag && drag.uid === w.uid && drag.moved) continue;
       const f = clamp((gnow - (S.vis.flash[w.uid] || -1e9)) / 500, 0, 1), sq = f < 1 ? Math.sin(f * Math.PI) * .12 : 0;
       A.drawSprite(ctx, wheelSprite(w), x, y + dy, { seed: A.strSeed(w.uid), scale: .9, variant: wheelVar(w), squash: sq }); ageMarks(x, y + dy, w.age, .9, w.berg);
-    } else if (w) { dashedOval(x, y + dy, 3230 + s, .35); } // out on the wagon or the shelf
-    else dashedOval(x, y + dy, 3230 + s, .5);
+    } else dashedOval(x, y + dy, 3230 + s, .5);
   }
   // cellar door(s) in the barn's stone base
   const L = lay(), bx = L.barn.x, by = L.barn.y + 152 + dy;
@@ -112,61 +114,50 @@ function drawAlpRack() {
     gfill(ctx, [[x, by], [x, by - 26], [x + 8, by - 36], [x + 22, by - 36], [x + 30, by - 26], [x + 30, by]], mix(PAL.stone, PAL.ink, .5), 3240 + k2, { amp: .6, mottle: false });
   }
 }
-// the lean-to against the barn; it grows to the right when the second Kessi comes
+// the lean-to against the barn over the one Kessi (v6: the second kettle is cut)
 function drawKettles() {
-  const st = S.st, Ks = lay().alp.kettles, dy = AY(), lv = st.lv.kessi, two = !!st.lv.kessi2;
-  const tim = PAL.barn, dark = mix(PAL.barn, PAL.ink, .3), K = Ks[0], y = K.y + dy;
-  const kb = clamp((gnow - (S.vis.builtT.kessi2b || -1e9)) / 700, 0, 1), xr = two ? lerp(K.x + 104, Ks[1].x + 104, kb < 1 ? easeBack(kb) : 1) : K.x + 104;
+  const st = S.st, K = lay().alp.kettles[0], dy = AY(), lv = st.lv.kessi;
+  const tim = PAL.barn, dark = mix(PAL.barn, PAL.ink, .3), y = K.y + dy, xr = K.x + 104;
   gfill(ctx, rectPts(K.x - 96, y - 132, 8, 132), tim, 3301, { amp: .6, mottle: false });
   gfill(ctx, rectPts(xr - 18, y - 120, 8, 120), tim, 3302, { amp: .6, mottle: false });
-  gfill(ctx, [[K.x - 120, y - 150], [xr, y - 128 + (two ? -8 : 0)], [xr, y - 118 + (two ? -8 : 0)], [K.x - 120, y - 138]], dark, 3303 + (two ? 1 : 0), { amp: .8, mottle: false });
+  gfill(ctx, [[K.x - 120, y - 150], [xr, y - 128], [xr, y - 118], [K.x - 120, y - 138]], dark, 3303, { amp: .8, mottle: false });
   if (lv >= 2) { const k = clamp((gnow - (S.vis.builtT.kessi2 || -1e9)) / 600, 0, 1); gfill(ctx, rectPts(K.x + 58, y - 128 - 70 * easeBack(k), 14, 70 * easeBack(k) + 6), mix(PAL.stone, PAL.ink, .35), 3304, { amp: .5, mottle: false }); }
   if (lv >= 3) for (let i = 0; i < 3; i++) gfill(ctx, rectPts(K.x - 86, y - 16 - i * 14, 46, 12), mix(PAL.barn, PAL.paper, .3 + i * .05), 3310 + i, { amp: .5, mottle: false });
-  for (let k = 0; k < (two ? 2 : 1); k++) {
-    const Kk = Ks[k], yk = Kk.y + dy, cap = E.kettleCap(st, k), Kst = st.kettles[k];
-    gfill(ctx, rectPts(Kk.x - 50, yk - 18, 100, 18), mix(PAL.stone, PAL.paper, .3), 3320 + k, { amp: 1, mottle: false });
-    const sc = (k === 1 || lv >= 3) ? 1.12 : 1, fill = Kst.pending ? Math.min(1, (Kst.pending + .2) / cap) : 0;
-    const wt = S.vis.wig['kettle' + k], wig = wt && gnow - wt < 300 ? Math.sin((gnow - wt) / 30) * 3 : 0;
-    const pour = clamp((gnow - (S.vis['pourT' + k] || -1e9)) / 500, 0, 1), sq = pour < 1 ? Math.sin(pour * Math.PI) * .05 : 0;
-    A.drawSprite(ctx, 'kessi', Kk.x + wig, yk - 14, { seed: k ? 32 : 31, scale: sc, squash: sq, pose: { lid: Kst.pending ? fill : 0 } });
-    pline([[Kk.x - 76, yk - 14], [Kk.x - 76, yk - 124], [Kk.x, yk - 124], [Kk.x, yk - 108 * sc]], dark, 3, 3330 + k);
-    if (two && S.vis.kSel === k && S.phase === 'make' && st.cans.length) pline([[Kk.x - 40, yk + 10], [Kk.x + 40, yk + 12]], PAL.red, 2, 3340 + k, 1, .8); // the chosen kettle: a pencil underline
-  }
+  const cap = E.kettleCap(st, 0), Kst = st.kettles[0];
+  gfill(ctx, rectPts(K.x - 50, y - 18, 100, 18), mix(PAL.stone, PAL.paper, .3), 3320, { amp: 1, mottle: false });
+  const sc = lv >= 3 ? 1.12 : 1, fill = Kst.pending ? Math.min(1, (Kst.pending + .2) / cap) : 0;
+  const wt = S.vis.wig.kettle0, wig = wt && gnow - wt < 300 ? Math.sin((gnow - wt) / 30) * 3 : 0;
+  const pour = clamp((gnow - (S.vis.pourT0 || -1e9)) / 500, 0, 1), sq = pour < 1 ? Math.sin(pour * Math.PI) * .05 : 0;
+  A.drawSprite(ctx, 'kessi', K.x + wig, y - 14, { seed: 31, scale: sc, squash: sq, pose: { lid: Kst.pending ? fill : 0 } });
+  pline([[K.x - 76, y - 14], [K.x - 76, y - 124], [K.x, y - 124], [K.x, y - 108 * sc]], dark, 3, 3330);
 }
 function drawGauges() {
-  // each kettle's daily capacity: one ring per can it takes today, filled when poured
-  const st = S.st, dy = AY();
-  lay().alp.kettles.forEach((K, k) => {
-    const cap = E.kettleCap(st, k); if (!cap) return;
-    const G = K.gauge, dx = 22, x0 = G.x - (cap - 1) * dx / 2;
-    for (let i = 0; i < cap; i++) {
-      const x = x0 + i * dx, y = G.y + dy;
-      if (i < st.kettles[k].used) { ctx.fillStyle = PAL.ochre; lumpy(ctx, ell(x, y, 8, 8, 12), 3400 + i + k * 10, .5); ctx.fill(); }
-      else pline(ell(x, y, 8, 8, 12).concat([[x + 8, y]]), PAL.ink, 1.6, 3410 + i + k * 10, 1, .8);
-    }
-  });
+  // the Kessi's daily capacity: one ring per can it takes today, filled when poured
+  const st = S.st, dy = AY(), K = lay().alp.kettles[0], cap = E.kettleCap(st, 0);
+  const G = K.gauge, dx = 22, x0 = G.x - (cap - 1) * dx / 2;
+  for (let i = 0; i < cap; i++) {
+    const x = x0 + i * dx, y = G.y + dy;
+    if (i < st.kettles[0].used) { ctx.fillStyle = PAL.ochre; lumpy(ctx, ell(x, y, 8, 8, 12), 3400 + i, .5); ctx.fill(); }
+    else pline(ell(x, y, 8, 8, 12).concat([[x + 8, y]]), PAL.ink, 1.6, 3410 + i, 1, .8);
+  }
   if (gnow - (S.vis.msgT || -1e9) < 1800 && S.vis.msg) txt(S.vis.msg.text, S.vis.msg.x, S.vis.msg.y + dy, fHand(34), PAL.red, { align: 'center', upto: clamp((gnow - S.vis.msgT) / 300, 0, 1) });
 }
-function choiceOk(st, k, id) {
-  const P = st.kettles[k].pending;
+function choiceOk(st, id) {
+  const P = st.kettles[0].pending;
   return id === 'mutschli' ? P >= 1 : id === 'laib' ? P >= 2 && E.freeSlot(st) >= 0 : E.bergOk(st) && P >= 3 && E.freeSlot(st) >= 0;
 }
-function choicesFor(st, k) { return lay().alp.kettles[k].choice.filter(c => c.id !== 'berg' || E.bergOk(st)); }
+function choicesFor(st) { return lay().alp.kettles[0].choice.filter(c => c.id !== 'berg' || E.bergOk(st)); }
 function drawChoice() {
-  const st = S.st; if (S.phase !== 'make') return;
-  const dy = AY();
-  for (let k = 0; k < 2; k++) {
-    if (!st.kettles[k].pending) continue;
-    const app = clamp((gnow - (S.vis['choiceT' + k] || -1e9)) / 300, 0, 1);
-    for (const c of choicesFor(st, k)) {
-      const ok = choiceOk(st, k, c.id), need = c.id === 'mutschli' ? 1 : c.id === 'laib' ? 2 : 3;
-      gfill(ctx, rectPts(c.x, c.y + dy, c.w, c.h), mix(PAL.stone, PAL.ink, .42), 3500 + k * 3 + (c.id === 'laib' ? 1 : c.id === 'berg' ? 2 : 0), { amp: 1, mottle: false });
-      const a = ok ? 1 : .4, name = T(c.id);
-      txt(name, c.x + c.w / 2, c.y + dy + 36, fHand(fitFont(name, fHand, 34, c.w - 12)), PAL.paper, { align: 'center', alpha: a, upto: app });
-      txt(need === 1 ? T('oneCan') : T('nCans', need), c.x + c.w / 2, c.y + dy + 62, fHand(24), PAL.paper, { align: 'center', alpha: a * .8, upto: app });
-    }
-    if (E.freeSlot(st) < 0 && st.kettles[k].pending >= 2) { const c = lay().alp.kettles[k].choice[1]; txt(T('kellerFull'), c.x + c.w / 2, c.y + c.h + dy + 30, fHand(30), PAL.red, { align: 'center' }); }
+  const st = S.st; if (S.phase !== 'make' || !st.kettles[0].pending) return;
+  const dy = AY(), app = clamp((gnow - (S.vis.choiceT0 || -1e9)) / 300, 0, 1);
+  for (const c of choicesFor(st)) {
+    const ok = choiceOk(st, c.id), need = c.id === 'mutschli' ? 1 : c.id === 'laib' ? 2 : 3;
+    gfill(ctx, rectPts(c.x, c.y + dy, c.w, c.h), mix(PAL.stone, PAL.ink, .42), 3500 + (c.id === 'laib' ? 1 : c.id === 'berg' ? 2 : 0), { amp: 1, mottle: false });
+    const a = ok ? 1 : .4, name = T(c.id);
+    txt(name, c.x + c.w / 2, c.y + dy + 36, fHand(fitFont(name, fHand, 34, c.w - 12)), PAL.paper, { align: 'center', alpha: a, upto: app });
+    txt(need === 1 ? T('oneCan') : T('nCans', need), c.x + c.w / 2, c.y + dy + 62, fHand(24), PAL.paper, { align: 'center', alpha: a * .8, upto: app });
   }
+  if (E.freeSlot(st) < 0 && st.kettles[0].pending >= 2) { const c = lay().alp.kettles[0].choice[1]; txt(T('kellerFull'), c.x + c.w / 2, c.y + c.h + dy + 30, fHand(30), PAL.red, { align: 'center' }); }
 }
 function drawReady() {
   const st = S.st, v = S.vis, dy = AY();
