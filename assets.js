@@ -380,15 +380,16 @@
   function rectPts(x, y, w, h) { return [[x, y], [x + w, y], [x + w, y + h], [x, y + h]]; }
   var hand = function (s) { return s + 'px ' + HANDF; }, mono = function (s) { return '500 ' + s + 'px ' + MONOF; };
   var BOARD = mix(PAL.paper, PAL.barn, 0.06);
-  // the hanging board alone (no strings), box 160x130; v7: face 1 = GESCHLOSSEN (ink, the morning), 2 = OFFEN (red, after the tap)
+  // the hanging board alone (no strings), box 160x130; v7.1: face 1 = GESCHLOSSEN (red pencil, the morning), 2 = OFFEN (ink, after the tap); 3 / 4 = CLOSED / OPEN (EN)
   function drawOffenFace(ctx, seed, pose, variant) {
     var b = [[10, 36], [150, 34], [151, 120], [9, 122]];
     gfill(ctx, b, BOARD, seed + 1, { amp: 1, blobs: 4 });
     plane(ctx, b, [[0, 110], [160, 108], [160, 130], [0, 130]], mix(BOARD, PAL.barn, 0.16), seed + 2);
     dot(ctx, 26, 44, 2.2, mix(PAL.barn, PAL.ink, 0.3)); dot(ctx, 134, 43, 2.2, mix(PAL.barn, PAL.ink, 0.3));
     ctx.save(); ctx.textAlign = 'center'; ctx.textBaseline = 'alphabetic';
-    if (variant !== 2) { fitText(ctx, 'GESCHLOSSEN', hand, 40, 126); ctx.fillStyle = PAL.ink; ctx.fillText('GESCHLOSSEN', 80, 92); }
-    else { fitText(ctx, 'OFFEN', hand, 66, 126); ctx.fillStyle = PAL.red; ctx.translate(80, 100); ctx.rotate(-0.03); ctx.fillText('OFFEN', 0, 0); }
+    var closed = variant === 1 || variant === 3 || !variant, word = variant === 3 ? 'CLOSED' : variant === 4 ? 'OPEN' : closed ? 'GESCHLOSSEN' : 'OFFEN';
+    if (closed) { var cs = fitText(ctx, word, hand, word === 'CLOSED' ? 56 : 40, 126); ctx.fillStyle = PAL.red; ctx.translate(80, 92 + (cs > 44 ? 4 : 0)); ctx.rotate(-0.025); ctx.fillText(word, 0, 0); }
+    else { fitText(ctx, word, hand, 66, 126); ctx.fillStyle = PAL.ink; ctx.translate(80, 100); ctx.rotate(-0.03); ctx.fillText(word, 0, 0); }
     ctx.restore();
   }
   var WAGON = { box: [480, 140], deck: { x: 36, y: 0, w: 428, h: 78 }, standY: 78 };
@@ -769,9 +770,9 @@
     [12, 26].forEach(function (bx, i) { stroke(ctx, [[bx + 3, 4], [bx, 9], [bx, 28]], tw, 1.4, seed + 4 + i); });
     ctx.save(); ctx.globalAlpha = 0.3; for (var k = 0; k < 4; k++) stroke(ctx, [[4 + hsh(seed, k, 5) * 28, 14 + k * 3.5], [8 + hsh(seed, k, 6) * 26, 14 + k * 3.5]], side, 0.9, seed + 10 + k); ctx.restore();
   }
-  var BALES = { box: [176, 104], rows: [4, 4, 3, 1], w: 44, h: 26,
+  var BALES = { box: [176, 130], rows: [4, 4, 4, 2], w: 44, h: 26, // v7.1: up to 14 bales
     slot: function (i, sc) {
-      sc = sc || 1; var r = 0, k = i; while (r < 3 && k >= BALES.rows[r]) { k -= BALES.rows[r]; r++; }
+      sc = sc || 1; var r = 0, k = i; while (r < BALES.rows.length - 1 && k >= BALES.rows[r]) { k -= BALES.rows[r]; r++; }
       var n = BALES.rows[r], dx = (k - (n - 1) / 2) * BALES.w + (hsh(i, 7, 6500) - 0.5) * 2 + (r === 1 ? 2 : 0);
       return [dx * sc, -r * BALES.h * sc];
     } };
@@ -890,9 +891,9 @@
     var M = MANIFEST[id]; g.save(); g.translate(x, y); g.scale(sc, sc); g.translate(-M.anchor[0] * M.box[0], -M.anchor[1] * M.box[1]); M.draw(g, seed, null, variant); g.restore(); return true;
   }
   var OFFEN = { box: [160, 130], nail: [80, 4], hit: { x: -72, y: 30, w: 144, h: 94 } };
-  function drawOffen(g, x, y, scale, t, swing) {
+  function drawOffen(g, x, y, scale, t, swing, en) {
     var sc = scale || 1; t = Math.max(0, Math.min(1, t || 0));
-    var cx = Math.cos(t * Math.PI), sx = Math.max(0.05, Math.abs(cx)), face = cx >= 0 ? 1 : 2;
+    var cx = Math.cos(t * Math.PI), sx = Math.max(0.05, Math.abs(cx)), face = (cx >= 0 ? 1 : 2) + (en ? 2 : 0);
     g.save(); g.translate(x, y); if (swing) g.rotate(swing); g.scale(sc, sc);
     stroke(g, [[-54 * sx, 41], [0, 0], [54 * sx, 40]], mix(PAL.ink, PAL.barn, 0.3), 1.4, 5101);
     g.save(); g.scale(sx, 1);
@@ -939,7 +940,7 @@
   }
   function drawBale(g, x, y, scale, seed) { return drawSprite(g, 'bale', x, y, { seed: seed == null ? 6700 : seed, scale: scale || 1 }); }
   function drawBaleStack(g, x, y, scale, n) {
-    var sc = scale || 1; n = Math.max(0, Math.min(12, n | 0)); if (!n) return;
+    var sc = scale || 1; n = Math.max(0, Math.min(BALES.rows.reduce(function (a, b) { return a + b; }, 0), n | 0)); if (!n) return;
     var base = Math.min(4, n); shadow(g, x, y - 1, (base * 22 + 8) * sc, 5 * sc, 6799);
     for (var i = 0; i < n; i++) { var p = BALES.slot(i, sc); drawBale(g, x + p[0], y + p[1], sc, 6700 + (i % 5)); }
   }
@@ -990,13 +991,115 @@
     return cv;
   }
 
+  // ------------------------------------------------------------ v7.1 Frank, a black fluffy cat (decorative), and a mouse
+  // drawFrank(g, x, y, scale, o): anchor = between his feet on the ground; at scale 1 he sits about 72 px tall (a wagon wheel), walks about 84 px long.
+  //   o.pose 'walk' | 'sit' | 'lick' | 'crouch' | 'pounce' | 'look'; o.frame (walk 0..3, crouch wiggle); o.facing 1 right / -1 left;
+  //   o.tail 0..1 (sit: the curl lifts; walk: tail up when 1); o.blink 0..1 (eyes close); o.seed.
+  // No outlines: one ink-dark fur colour (never #000), a lighter flat fur shape for depth, amber eyes with a slit.
+  var FRANK = { box: [110, 90], hit: { x: -40, y: -76, w: 80, h: 78 } };
+  var FUR = mix(PAL.ink, PAL.barn, 0.16), FURD = mix(PAL.ink, PAL.barn, 0.02), FURL = mix(PAL.ink, PAL.stone, 0.26), EYE = mix(PAL.ochre, PAL.paper, 0.12);
+  // a fluffy ellipse: scalloped edge (alternating radius), no outline
+  function fluffPts(cx, cy, rx, ry, n, fl, rot) {
+    var p = [], c = Math.cos(rot || 0), s = Math.sin(rot || 0), m = n * 4; n = Math.max(6, Math.round(n / 2));
+    for (var i = 0; i < m; i++) { var a = i / m * Math.PI * 2, fr = (i / m * n) % 1, k = 1 + fl * Math.sin(Math.PI * fr), x = Math.cos(a) * rx * k, y = Math.sin(a) * ry * k; p.push([cx + x * c - y * s, cy + x * s + y * c]); }
+    return p;
+  }
+  function fluff(g, cx, cy, rx, ry, color, seed, n, fl, rot) { return gfill(g, fluffPts(cx, cy, rx, ry, n || 20, fl == null ? 0.09 : fl, rot), color, seed, { amp: 0.5, mottle: false, brush: false, step: 4 }); }
+  // the big tail: overlapping fluffy puffs along a quadratic curve
+  function fTail(g, p0, p1, p2, r0, r1, seed, col) {
+    for (var i = 0; i <= 10; i++) { var t = i / 10, u = 1 - t, x = u * u * p0[0] + 2 * u * t * p1[0] + t * t * p2[0], y = u * u * p0[1] + 2 * u * t * p1[1] + t * t * p2[1], r = r0 + (r1 - r0) * t + Math.sin(t * Math.PI) * 1.5; fluff(g, x, y, r, r, col || FUR, seed + i, 10, 0.1); }
+  }
+  function fEar(g, x, y, s, rot, seed) {
+    g.save(); g.translate(x, y); g.rotate(rot || 0);
+    gfill(g, [[-6 * s, 0], [1 * s, -13 * s], [6 * s, 1]], FUR, seed, { amp: 0.3, mottle: false, brush: false });
+    gfill(g, [[-2.5 * s, -1], [0.8 * s, -8 * s], [3 * s, -1]], mix(PAL.blush, PAL.ink, 0.55), seed + 1, { amp: 0.2, mottle: false, brush: false });
+    g.restore();
+  }
+  function fEye(g, x, y, blink, seed) {
+    if (blink > 0.6) { stroke(g, [[x - 3.4, y], [x, y + 1.4], [x + 3.4, y]], FURL, 1.3, seed); return; }
+    var ry = 2.9 * (1 - blink);
+    g.fillStyle = EYE; lumpy(g, ellipsePts(x, y, 3.4, ry, 10), seed, 0.15, 2); g.fill();
+    g.fillStyle = PAL.ink; lumpy(g, ellipsePts(x + 0.4, y, 0.9, Math.max(0.5, ry * 0.85), 8), seed + 1, 0.1, 2); g.fill();
+  }
+  // side head, facing right, centre (hx, hy)
+  function fHead(g, hx, hy, blink, seed, tilt, earsBack) {
+    g.save(); g.translate(hx, hy); g.rotate(tilt || 0);
+    fEar(g, -5, -8, 1, earsBack ? -0.9 : -0.25, seed + 1); fEar(g, 5, -9, 1, earsBack ? -0.5 : 0.2, seed + 3);
+    var hp = fluff(g, 0, 0, 13, 12, FUR, seed + 5, 18, 0.1);
+    gfill(g, ellipsePts(6, 5, 7, 5, 10), FURL, seed + 6, { amp: 0.4, mottle: false, brush: false }); // cheek ruff
+    fEye(g, 6, -1.5, blink, seed + 7);
+    dot(g, 13, 2, 1.5, mix(PAL.blush, PAL.ink, 0.35)); // nose
+    g.restore(); return hp;
+  }
+  // front head (looking at you)
+  function fFace(g, hx, hy, blink, seed) {
+    fEar(g, hx - 8, hy - 7, 1, -0.35, seed + 1); fEar(g, hx + 8, hy - 7, 1, 0.35, seed + 3);
+    fluff(g, hx, hy, 14, 12.5, FUR, seed + 5, 18, 0.1);
+    gfill(g, ellipsePts(hx, hy + 6, 8, 5, 10), FURL, seed + 6, { amp: 0.4, mottle: false, brush: false });
+    fEye(g, hx - 5.5, hy - 1, blink, seed + 7); fEye(g, hx + 5.5, hy - 1, blink, seed + 8);
+    dot(g, hx, hy + 4, 1.6, mix(PAL.blush, PAL.ink, 0.35));
+  }
+  function fLeg(g, x, y0, y1, w, col, seed, dx) { dx = dx || 0; gfill(g, [[x - w / 2, y0], [x + w / 2, y0], [x + w * 0.4 + dx, y1 - 3], [x + w * 0.55 + dx, y1], [x - w * 0.55 + dx, y1], [x - w * 0.4 + dx, y1 - 3]], col, seed, { amp: 0.3, mottle: false, brush: false }); }
+  function drawFrank(g, x, y, scale, o) {
+    o = o || {}; var s = scale || 1, pose = o.pose || 'sit', f = o.frame || 0, seed = o.seed || 7001, bl = o.blink || 0, tl = o.tail || 0;
+    g.save(); g.translate(x, y); g.scale(s * (o.facing < 0 ? -1 : 1), s);
+    if (pose !== 'pounce') shadow(g, pose === 'sit' || pose === 'lick' || pose === 'look' ? 2 : 0, 0, pose === 'walk' ? 34 : 26, 4.5, seed);
+    if (pose === 'walk') {
+      var ph = f * Math.PI / 2;
+      fLeg(g, -16, -18, 0, 7, FURD, seed + 1, Math.sin(ph + Math.PI) * 4); fLeg(g, 14, -18, 0, 7, FURD, seed + 2, Math.sin(ph) * 4);
+      if (tl > 0.5) fTail(g, [-26, -32], [-40, -54], [-30, -74], 7.5, 6, seed + 10); else fTail(g, [-26, -30], [-46, -34], [-52, -20 + Math.sin(ph) * 3], 7.5, 6, seed + 10);
+      var bp = fluff(g, 0, -27 + Math.abs(Math.sin(ph)) * 1.2, 30, 15, FUR, seed + 3, 26, 0.08);
+      plane(g, bp, [[-34, -36], [34, -38], [34, -46], [-34, -46]], FURL, seed + 4); // fur depth on the back
+      fLeg(g, -10, -18, 0, 7.5, FUR, seed + 5, Math.sin(ph) * 5); fLeg(g, 20, -18, 0, 7.5, FUR, seed + 6, Math.sin(ph + Math.PI) * 5);
+      gfill(g, ellipsePts(20, -22, 9, 8, 10), FURL, seed + 7, { amp: 0.4, mottle: false, brush: false }); // chest
+      fHead(g, 30, -40 + Math.sin(ph * 2) * 0.8, bl, seed + 20);
+    } else if (pose === 'sit' || pose === 'lick' || pose === 'look') {
+      // tail curls round the feet; tl lifts the tip
+      fTail(g, [-12, -5], [6, 2], [26, -4 - tl * 12], 6.5, 5.5, seed + 10);
+      var hp2 = fluff(g, -4, -24, 20, 22, FUR, seed + 3, 24, 0.08); // haunch
+      plane(g, hp2, [[-30, -36], [-12, -44], [-14, -16], [-30, -14]], FURL, seed + 4);
+      fluff(g, 7, -36, 14, 19, FUR, seed + 5, 20, 0.08); // chest
+      gfill(g, ellipsePts(11, -32, 7, 11, 10), FURL, seed + 6, { amp: 0.4, mottle: false, brush: false }); // chest ruff
+      fLeg(g, 8, -18, 0, 7, FUR, seed + 7); 
+      if (pose === 'lick') { fLeg(g, 16, -20, -38, 7, FUR, seed + 8, 4); fHead(g, 15, -52, 1, seed + 20, 0.35); dot(g, 24, -42, 1.8, mix(PAL.blush, PAL.red, 0.3)); }
+      else { fLeg(g, 15, -18, 0, 7, FUR, seed + 8); if (pose === 'look') fFace(g, 9, -58, bl, seed + 20); else fHead(g, 12, -58, bl, seed + 20, -0.05); }
+    } else if (pose === 'crouch') {
+      var wg = Math.sin(f * 2.2) * 3;
+      fTail(g, [-28, -12], [-46, -10], [-56, -14 + Math.sin(f * 3) * 4], 6, 5, seed + 10);
+      fluff(g, -18 + wg, -15, 13, 12, FUR, seed + 2, 16, 0.1); // raised haunch, wiggling
+      var cp = fluff(g, 0, -11, 28, 10, FUR, seed + 3, 24, 0.08);
+      plane(g, cp, [[-30, -18], [30, -20], [30, -24], [-30, -24]], FURL, seed + 4);
+      fLeg(g, 20, -6, 0, 7, FUR, seed + 5, 3);
+      fHead(g, 28, -16, 0, seed + 20, 0.05, true);
+    } else if (pose === 'pounce') {
+      fTail(g, [-26, -30], [-46, -34], [-60, -28], 7, 5.5, seed + 10);
+      fLeg(g, -22, -26, -10, 7, FURD, seed + 1, -10); fLeg(g, 26, -32, -18, 7, FUR, seed + 2, 12);
+      var pp = fluff(g, 0, -32, 34, 12, FUR, seed + 3, 26, 0.08, -0.15);
+      plane(g, pp, [[-36, -40], [36, -48], [36, -54], [-36, -50]], FURL, seed + 4);
+      fLeg(g, 30, -36, -24, 7.5, FUR, seed + 5, 12);
+      fHead(g, 34, -44, 0, seed + 20, 0.2, true);
+    }
+    g.restore();
+  }
+  // drawMouse(g, x, y, scale, o): a small grey field mouse, anchor = ground under its belly; o.frame wiggles the tail, o.facing
+  function drawMouse(g, x, y, scale, o) {
+    o = o || {}; var s = scale || 1, f = o.frame || 0, col = mix(PAL.stone, PAL.paper, 0.38), seed = o.seed || 7101;
+    g.save(); g.translate(x, y); g.scale(s * (o.facing < 0 ? -1 : 1), s);
+    shadow(g, 0, 0, 10, 2, seed);
+    stroke(g, [[-8, -3], [-14, -2 + Math.sin(f * 4) * 2], [-20, -5 + Math.sin(f * 4 + 1) * 3]], mix(col, PAL.blush, 0.4), 1.1, seed + 1);
+    gfill(g, [[-9, -1], [-6, -8], [2, -9], [9, -4], [10, -2], [3, 0]], col, seed + 2, { amp: 0.3, mottle: false, brush: false });
+    dot(g, 1.5, -9, 2.8, mix(col, PAL.blush, 0.5)); dot(g, 6.5, -5.5, 0.9, PAL.ink); dot(g, 10, -2.6, 0.9, mix(PAL.blush, PAL.ink, 0.3));
+    g.restore();
+  }
+
   var API = {
     PAL: PAL, MANIFEST: MANIFEST, HELI_HOOK: HELI_HOOK, drawSprite: drawSprite, load: load, setRes: setRes,
     hsh: hsh, jit: jit, strSeed: strSeed, mix: mix, lumpyPts: lumpyPts, lumpy: lumpy, pathOf: pathOf, gfill: gfill, plane: plane,
     ellipsePts: ellipsePts, shadow: shadow, stroke: stroke, dot: dot, grainTile: grainTile,
     OFFEN: OFFEN, WAGON: WAGON, drawOffen: drawOffen, drawWagon: drawWagon, drawBrett: drawBrett, drawKuehl: drawKuehl, drawWegweiser2: drawWegweiser2,
     ATTI: ATTI, drawAtti: drawAtti, drawAttiHead: drawAttiHead,
-    KESSITAG: KESSITAG, drawKessiTag: drawKessiTag, drawPaddle: drawPaddle, drawSteam: drawSteam, BALES: BALES, drawBale: drawBale, drawBaleStack: drawBaleStack, drawStar: drawStar, drawHighlight: drawHighlight
+    KESSITAG: KESSITAG, drawKessiTag: drawKessiTag, drawPaddle: drawPaddle, drawSteam: drawSteam, BALES: BALES, drawBale: drawBale, drawBaleStack: drawBaleStack, drawStar: drawStar, drawHighlight: drawHighlight,
+    FRANK: FRANK, drawFrank: drawFrank, drawMouse: drawMouse
   };
   // ?atti=young picks the young Ätti everywhere (the client can also set A.ATTI_VARIANT)
   API.ATTI_VARIANT = (function () { try { return new URLSearchParams(location.search).get('atti') === 'young' ? 'young' : 'old'; } catch (e) { return 'old'; } })();

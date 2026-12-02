@@ -119,12 +119,12 @@ const S = {
 };
 function loadProfile() { try { return PF ? PF.load() : null; } catch (e) { return null; } }
 function saveProfile() { try { if (PF && S.profile) PF.save(S.profile); } catch (e) { } }
-S.profile = loadProfile() || { best: 0, summers: 0, mute: false, lang: 'de', mark: 400, tutDone: false, bestStars: 0 };
+S.profile = loadProfile() || { best: 0, summers: 0, mute: false, lang: 'en', mark: 400, tutDone: false, bestStars: 0 };
 
 function freshVis() {
   return { rec: {}, spawn: {}, frozen: null, cross: {}, gaps: [], coins: [], hops: [], log: {}, tipA: 0, bhop: 0,
     cashShown: S.st ? S.st.cash : 0, ahops: [], madeT: {}, orderT: {}, foldT: {}, missT: {}, tickT: {}, paid: [], tipping: false, take: null, builtT: {}, flash: {}, wig: {}, msg: null, note1: 0, note2: 0,
-    alpQ: [], alpSeen: 0, popup: null, postT: {}, boxWait: false, stackT: {}, whops: [], heu: null, dry: {}, hungry: {}, leftNote: null, hayShown: null, hayT: {}, hayGone: [], stirT: -1e9 };
+    alpQ: [], alpSeen: 0, popup: null, postT: {}, rowX: {}, fridge: null, boxWait: false, stackT: {}, whops: [], heu: null, dry: {}, hungry: {}, leftNote: null, hayShown: null, hayT: {}, hayGone: [], stirT: -1e9 };
 }
 
 // ---------------------------------------------------------------- layout (one source of truth)
@@ -167,8 +167,8 @@ function lay() {
   L.wagon = portrait ? { x: 10, y: LH - 6, s: .9 } : { x: 10, y: 896, s: 1 };
   // v7: every build stands on the alp (alp space): the Kühlschrank beside the barn, the Hofladen sign / Wegweiser on the path right of the wagon
   L.builds = { schild: { x: 494, y: 676, w: 96, h: 124 }, wegweiser2: { x: 545, y: 802, s: .62 }, kuehl: { x: 516, y: 642, s: .85 } };
-  // v7: the order post on the alp, in the sky left of the Lenzerhorn, above the barn (alp space)
-  L.post = { x: 26, y: 182, w: 320, h: 192 }; // two columns x two rows of notes; drawPost shrinks it to the notes that hang
+  // v7.1: the open orders as small notes in one row along the top (screen space, both views), right-aligned, ending left of the slip and the tin
+  L.row = { x1: LW - 352, y: 8, w: 152, h: 82, gap: 10, max: portrait ? 2 : 4 };
   // alp view (= the title framing, cam 0). Everything here moves with the hill layer. v5: two kettles, the fence and cows moved right.
   L.alp = {
     door: [300, 600], cans: { x: 204, y: 700, dx: 44, dy: 58, w: 260 },
@@ -177,9 +177,9 @@ function lay() {
     downArrow: { x: 20, y: 20, w: 150, h: 120 },
     fence: { y: 584, x0: 990, ends: [1220, 1410, 1590] },
     ready: { x: 610, y: 800, w: 330 },
-    slots: [[1070, 660], [1150, 770], [1050, 860], [1300, 670], [1320, 820], [1470, 650], [1500, 770], [1440, 870]],
+    slots: [[1070, 660], [1150, 770], [1050, 860], [1300, 670], [1320, 820], [1500, 690], [1494, 858], [1440, 870]], // v7.1: Weide L3 = 7 cows (slots 5, 6 inside the L3 fence end 1590)
     note: [990, 450],
-    hay: { x: 858, y: 660, s: .85, bw: 37, bh: 24, per: 4 } // the bale stack on the open ground right of the Kessi (A.drawBaleStack anchor, bottom centre), up to 12
+    hay: { x: 858, y: 660, s: .85, bw: 37, bh: 24, per: 4 } // the bale stack on the open ground right of the Kessi (A.drawBaleStack anchor, bottom centre), up to TUNE.hayMax (14 in v7.1)
   };
   L.alp.kettles.forEach(K => {
     K.drop = { x: K.x - 110, y: K.y - 190, w: 220, h: 200 };
@@ -190,7 +190,7 @@ function lay() {
   return LY;
 }
 // v6: the language toggle, top centre on every view (screen space); the wagon body (tap = travel)
-function langRect() { return { x: LW / 2 - 80, y: 4, w: 160, h: 46 }; }
+function langRect() { return portrait ? { x: LW / 2 - 80, y: 4, w: 160, h: 46 } : { x: 196, y: 4, w: 150, h: 46 }; } // v7.1: top left, clear of the order row
 function wagonRect() { const W0 = lay().wagon; return { x: W0.x, y: W0.y - 140 * W0.s, w: 480 * W0.s, h: 140 * W0.s }; }
 const PARA = { far: .07, horn: .12, mid: .16, hill: .2, ground: 1 };
 const camOff = f => (1 - S.cam) * lay().D * f;

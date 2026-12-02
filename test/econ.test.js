@@ -141,34 +141,52 @@ t('sunday and rain rungs, sign rungs', () => {
 });
 t('upgrades and costs', () => {
   let s = E.newRun(2); s.phase = 'evening'; s.cash = 1000;
-  const costs = {}; for (const id of ['kessi', 'kessi', 'keller', 'keller', 'weide', 'schild', 'schild', 'kuehl']) { const r = A(s, { t: 'buy', id }); (costs[id] = costs[id] || []).push(r.events[0].cost); s = r.state; }
+  const costs = {}; for (const id of ['kessi', 'kessi', 'keller', 'keller', 'weide', 'weide', 'schild', 'schild', 'kuehl']) { const r = A(s, { t: 'buy', id }); (costs[id] = costs[id] || []).push(r.events[0].cost); s = r.state; }
   const T = E.TUNE.ups; assert.deepStrictEqual(costs, { kessi: T.kessi.costs, keller: T.keller.costs, weide: T.weide.costs, schild: T.schild.costs, kuehl: T.kuehl.costs });
   for (const id of ['kessi', 'keller', 'weide', 'schild', 'kuehl']) assert.strictEqual(E.act(s, { t: 'buy', id }).why, 'max');
-  assert.strictEqual(E.cowCap(s), 5); assert.strictEqual(E.cellarCap(s), E.TUNE.cellar[2]); assert.strictEqual(E.kettleCap(s, 0), 6);
+  assert.strictEqual(E.cowCap(s), 7); assert.strictEqual(E.cellarCap(s), E.TUNE.cellar[2]); assert.strictEqual(E.kettleCap(s, 0), 6);
   assert.strictEqual(E.hof(s), Object.values(costs).flat().reduce((a, b) => a + b, 0), 'Hof = every upgrade at its price');
   const poor = E.newRun(2); poor.phase = 'evening'; poor.cash = 29;
   assert.strictEqual(E.act(poor, { t: 'buy', id: 'kessi' }).why, 'cash');
   assert.ok(!E.act(E.newRun(2), { t: 'buy', id: 'kessi' }).ok, 'only in the evening');
 });
-t('Weide: one expansion, 3 then 5 cows; a cow arrives by helicopter at dawn', () => {
+t('Weide: two expansions, 3 then 5 then 7 cows; a cow arrives by helicopter at dawn (v7.1)', () => {
   let s = E.newRun(2); s.phase = 'evening'; s.cash = 1000; s.cans = [];
+  assert.deepStrictEqual(E.TUNE.meadow, [3, 5, 7]);
   s = A(s, { t: 'buy', id: 'kuh' }).state;
   assert.strictEqual(E.act(s, { t: 'buy', id: 'kuh' }).why, 'weide voll');
-  s = A(s, { t: 'buy', id: 'weide' }).state; s = A(s, { t: 'buy', id: 'kuh' }).state; s = A(s, { t: 'buy', id: 'kuh' }).state;
+  let r = A(s, { t: 'buy', id: 'weide' }); assert.deepStrictEqual([r.events[0].id, r.events[0].cost], ['weide', E.TUNE.ups.weide.costs[0]]); s = r.state;
+  assert.strictEqual(E.cowCap(s), 5); s = A(s, { t: 'buy', id: 'kuh' }).state; s = A(s, { t: 'buy', id: 'kuh' }).state;
+  assert.strictEqual(E.act(s, { t: 'buy', id: 'kuh' }).why, 'weide voll');
+  r = A(s, { t: 'buy', id: 'weide' }); assert.deepStrictEqual([r.events[0].id, r.events[0].cost], ['weide', E.TUNE.ups.weide.costs[1]]); s = r.state;
+  assert.strictEqual(s.lv.weide, 3); assert.strictEqual(E.cowCap(s), 7);
+  s = A(s, { t: 'buy', id: 'kuh' }).state; s = A(s, { t: 'buy', id: 'kuh' }).state;
   assert.strictEqual(E.act(s, { t: 'buy', id: 'kuh' }).why, 'weide voll'); assert.strictEqual(E.act(s, { t: 'buy', id: 'weide' }).why, 'max');
-  const r = A(s, { t: 'nextDay' });
-  assert.strictEqual(r.events.filter(e => e.type === 'heli').length, 3); assert.strictEqual(r.state.cows.length, 5);
-  assert.deepStrictEqual(r.state.cows.map(c => c.paid), [0, 0, 25, 30, 35]);
+  r = A(s, { t: 'nextDay' });
+  assert.strictEqual(r.events.filter(e => e.type === 'heli').length, 5); assert.strictEqual(r.state.cows.length, 7);
+  const p = k => E.TUNE.cowCost + E.TUNE.cowStep * k;
+  assert.deepStrictEqual(r.state.cows.map(c => c.paid), [0, 0, p(0), p(1), p(2), p(3), p(4)]);
 });
-t('Heu: bales at 2.- / 3.- / 4.-, one per buy, in the evening, up to 12; the tip charges nothing', () => {
+t('Heu: bales at 2.- / 3.- / 4.-, one per buy, in the evening, up to 14 (v7.1: two a cow for seven cows); the tip charges nothing', () => {
   assert.deepStrictEqual([1, 8, 9, 16, 17, 24].map(E.heuPer), [2, 2, 3, 3, 4, 4]);
   let s = withCans(E.newRun(2), 0); s.cash = 50; s.day = 12;
   assert.strictEqual(s.hay, E.TUNE.startHay); assert.strictEqual(E.act(s, { t: 'buy', id: 'heu' }).why, 'phase');
   let r = A(A(s, { t: 'close' }).state, { t: 'tip' }); assert.ok(!r.events.some(e => e.type === 'heu')); s = r.state; assert.strictEqual(s.cash, 50);
   r = A(s, { t: 'buy', id: 'heu' }); assert.deepStrictEqual([r.events[0].id, r.events[0].cost, r.events[0].hay], ['heu', 3, 3]); s = r.state;
   assert.strictEqual(s.cash, 47); assert.strictEqual(s.heuPaid, 3); assert.strictEqual(E.hof(s), 0, 'hay is not on the Hof');
-  s.hay = 12; assert.strictEqual(E.act(s, { t: 'buy', id: 'heu' }).why, 'max');
+  assert.strictEqual(E.TUNE.hayMax, 14);
+  s.hay = 13; r = A(s, { t: 'buy', id: 'heu' }); assert.strictEqual(r.events[0].hay, 14); s = r.state;
+  assert.strictEqual(E.act(s, { t: 'buy', id: 'heu' }).why, 'max');
   s.hay = 0; s.cash = 2; assert.strictEqual(E.act(s, { t: 'buy', id: 'heu' }).why, 'cash');
+});
+t('a full Weide (7 cows) on a full hayloft (14 bales): two nights fed, nobody hungry, the loft empty (v7.1)', () => {
+  let s = E.newRun(2); ['Wachtel', 'Albula', 'Wanda', 'Fiona', 'Stella'].forEach(n => s.cows.push({ name: n, paid: E.TUNE.cowCost })); s.lv.weide = 3; s.cowsBought = 5;
+  assert.strictEqual(E.cowCap(s), 7); s.hay = E.TUNE.hayMax;
+  let r = A(evening(s), { t: 'nextDay' }); let ate = r.events.find(e => e.type === 'ate');
+  assert.deepStrictEqual([ate.fed, ate.hungry.length, ate.left], [7, 0, 7]); s = r.state;
+  r = A(evening(s), { t: 'nextDay' }); ate = r.events.find(e => e.type === 'ate');
+  assert.deepStrictEqual([ate.fed, ate.hungry.length, ate.left], [7, 0, 0]);
+  assert.ok(!r.events.some(e => e.type === 'hungry')); assert.strictEqual(r.state.cows.length, 7);
 });
 t('three cows unfed two nights leave the same morning, one cowLeft each, each its own cow (v7 §A)', () => {
   let s = E.newRun(2); ['Fiona', 'Stella', 'Wanda'].forEach((n, k) => s.cows.push({ name: n, paid: 25 + 5 * k })); s.lv.weide = 2; s.cowsBought = 3;

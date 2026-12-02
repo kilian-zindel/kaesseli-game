@@ -15,6 +15,14 @@ function devState(st) {
   syncCows();
   return true;
 }
+// the policy stocks the dearest next sale first (a test player's choice, not the game's)
+function dearestStack(st) {
+  const L = E.ladders(st), on = {};
+  st.shelf.forEach((it, i) => { const g = E.goodOf(st, 'shelf', i).good; on[g] = (on[g] || 0) + 1; });
+  let best = null, bp = 0;
+  for (const z of stacksOf(st)) { const p = (L[z.good] || [])[on[z.good] || 0] || 0; if (p > bp) { bp = p; best = z.good; } }
+  return best;
+}
 // a simple player for tests and the Director's scripts: one step per call
 const ACT_BUY = ['kuh', 'kessi', 'keller', 'weide', 'schild', 'kuehl'];
 function act() {
@@ -28,18 +36,22 @@ function act() {
       const P = st.kettles[0].pending;
       if (st.cans.length && st.kettles[0].used < E.kettleCap(st, 0)) { kettleTap(); return 'pour'; }
       if (P) {
-        if (P >= 3 && E.bergOk(st) && E.freeSlot(st) >= 0 && st.day <= E.TUNE.days - 5) { makeAll('berg'); return 'berg'; }
-        if (P >= 2 && E.freeSlot(st) >= 0 && st.day <= E.TUNE.days - 2) { makeAll('laib'); return 'laib'; }
-        makeAll('mutschli'); return 'mutschli';
+        if (P >= 3 && E.bergOk(st) && E.freeSlot(st) >= 0 && st.day <= E.TUNE.days - 5) { make('berg'); return 'berg'; }
+        if (P >= 2 && E.freeSlot(st) >= 0 && st.day <= E.TUNE.days - 2) { make('laib'); return 'laib'; }
+        make('mutschli'); return 'mutschli';
       }
       const w = st.cellar.find(c => c.at === 'cellar' && !c.pending && E.wheelGood(c) !== 'reift' && (c.age >= 4 || (E.freeSlot(st) < 0 && c.age >= 2) || st.day >= E.TUNE.days));
       if (w && st.wagon.length < 10) { loadWheel(w.slot); return 'wheel'; }
-      for (const o of postOpen()) { const need = o.items.filter(it => !it.uid).map(it => it.good), onW = stacksOf(st).reduce((a, z) => a + (need.indexOf(z.good) >= 0 ? z.n : 0), 0);
-        const alp = need.some(g => (g === 'mutschli' && st.ready.length) || (g === 'milch' && st.cans.length) || st.cellar.some(c => c.at === 'cellar' && !c.pending && E.wheelGood(c) === g));
-        if (alp && onW < need.length && !S.vis['pt' + o.id + st.day]) { S.vis['pt' + o.id + st.day] = 1; postTap(o.id); return 'post'; } }
+      // an order wants a wheel of an age that waits in the cellar and is not on the wagon yet: one onto the wagon
+      const have = {}; stacksOf(st).forEach(z => { have[z.good] = (have[z.good] || 0) + z.n; });
+      for (const o of E.openOrders(st)) for (const it of o.items) { if (it.uid) continue; if (have[it.good] > 0) { have[it.good]--; continue; }
+        const cw = st.cellar.find(c => c.at === 'cellar' && !c.pending && E.wheelGood(c) === it.good); if (cw) { loadWheel(cw.slot); return 'wheel'; } }
+      if (st.ready.length) { loadReady(0); return 'load'; }
+      if (st.cans.length) { loadCan(st.cans.length - 1); return 'load'; }
       wagonGo(); return 'down';
     }
-    for (const o of st.orders) { const f = o.status === 'open' && E.findFill(st, o.id); if (f && f.from !== 'cellar') { pullAllForOrder(o.id); return 'fill'; } }
+    for (const o of E.openOrders(st)) if (pickFill(o.id)) { pullForOrder(o.id); return 'fill'; }
+    if (st.shelf.length < E.shelfCap(st)) { const g = dearestStack(st); if (g) { const i = stackIndexOf(g); if (i >= 0 && tapStack(i)) return 'stock'; } }
     closeDay(); return 'close';
   }
   if (ph === 'dusk') { tip(); return 'tip'; }
@@ -49,14 +61,14 @@ function act() {
   return 'wait';
 }
 window.__GAME = {
-  v: 7,
+  v: 7.1,
   get S() { return S; }, get phase() { return S.phase; }, get st() { return S.st; }, get view() { return S.view; },
   act, targets, devState, get unrendered() { return S.unrendered; },
   get speed() { return S.speed; }, set speed(x) { S.speed = clamp(+x || 1, .25, 16); },
   get seed() { return S.seed; }, get busy() { return S.busy || S.sliding; },
   get tut() { return S.tut ? { step: S.tut.i, id: tutStep() && tutStep().id, target: tutTarget() } : null; },
-  tutSkip: () => tutSkip(), attiTap: () => attiTap(), atti: () => ATTI_S, attiOverlap: () => attiOverlapsCow(),
-  begin, goUp, goDown, toKettle, pullCan, make, kettleTap, makeAll, wagonGo, postTap, pullAllForOrder, buyHayTonight, dismissPopup, loadCan, loadReady, loadWheel, tapStack, dragStack, unstock, fillOrder, pullForOrder, closeDay, tip, buy, nextDay, slide, restart, setLang,
+  tutSkip: () => tutSkip(), attiTap: () => attiTap(), atti: () => ATTI_S, frank: () => FRANK_S, frankStart: k => frankStart(k), frankTap: () => frankTap(), attiOverlap: () => attiOverlapsCow(),
+  begin, goUp, goDown, toKettle, pullCan, make, kettleTap, wagonGo, miniTap, pickFill, buyHayTonight, dismissPopup, loadCan, loadReady, loadWheel, tapStack, dragStack, unstock, fillOrder, pullForOrder, closeDay, tip, buy, nextDay, slide, restart, setLang,
   toScreen: (x, y) => [x * scale + offX, y * scale + offY], layout: () => lay(),
   _dbg: () => ({ waits: waits.length, tws: tws.length, gnow, phase: S.phase, busy: S.busy, sliding: S.sliding, boost: S.boost })
 };

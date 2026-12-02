@@ -1,7 +1,7 @@
 /* Kässeli: profile.js. What the alp remembers between summers: best score, summers count, mute, language, Ätti's mark. Nothing else.
  *
  * window.KProfile (also module.exports under node):
- *   var p = KProfile.load();   // {v:2, best, summers, mute, lang:'de'|'en', mark, tutDone, bestStars}  (v6: the tutorial is offered until tutDone)
+ *   var p = KProfile.load();   // {v:2, best, summers, mute, lang:'en'|'de' (default en, v7.1), mark, tutDone, bestStars}  (v6: the tutorial is offered until tutDone)
  *   p.summers++; KProfile.save(p);   // true if it reached localStorage
  *   KProfile.reset();          // back to defaults (dev, ?fresh)
  *   KProfile.setMemoryOnly(true)  // ?fresh: never touch storage this session
@@ -12,13 +12,13 @@
   var KEY = 'kaesseli.v2';
   var mem = null, memOnly = false;
 
-  function defaults() { return { v: 2, best: 0, summers: 0, mute: false, lang: 'de', mark: 400, tutDone: false, bestStars: 0 }; }
+  function defaults() { return { v: 2, best: 0, summers: 0, mute: false, lang: 'en', mark: 400, tutDone: false, bestStars: 0 }; }
   function num(x, d) { return typeof x === 'number' && isFinite(x) && x >= 0 ? Math.floor(x) : d; }
   function clean(o) {
     var d = defaults();
     if (!o || typeof o !== 'object') return d;
     d.best = num(o.best, 0); d.summers = num(o.summers, 0); d.mute = !!o.mute;
-    d.lang = o.lang === 'en' ? 'en' : 'de'; d.mark = Math.max(400, num(o.mark, 400));
+    d.lang = o.lang === 'de' ? 'de' : 'en'; d.mark = Math.max(400, num(o.mark, 400));
     d.tutDone = !!o.tutDone || d.summers > 0; d.bestStars = Math.min(3, num(o.bestStars, 0));
     return d;
   }

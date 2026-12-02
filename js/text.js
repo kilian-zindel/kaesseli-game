@@ -40,7 +40,7 @@ const TXT = {
     kellerVoll: ['Laib bleibt auf dem Wagen, Keller voll', 'Laibe bleiben auf dem Wagen, Keller voll'],
     heu: (n, m) => 'Heu ' + n + (n === 1 ? ' Kuh -' : ' Kühe -') + m, heuShort: m => 'nur ' + m + ' in der Kasse', cowGoes: n => n + ' geht morgen.',
     cowGone1: n => n + ' ist gegangen.', cowGone2: 'Es fehlte das Heu.',
-    einkommen: 'Einkommen', hof: 'Hof', ruf: p => 'Ruf ' + p + '% x3', ordersFilled: (a, b) => 'Bestellungen erfüllt ' + a + ' / ' + b,
+    einkommen: 'Einkommen', hof: 'Hof', geld: 'Geld', hofTotal: 'Hof total', zusammen: 'Zusammen', punkte: 'Punkte', fillLine: (a, b, p) => 'Bestellungen ' + a + '/' + b + ' = ' + p + '%', nextStars: (n, s) => 'Noch ' + n + ' bis ' + s + (s === 1 ? ' Stern' : ' Sterne'), ruf: p => 'Ruf ' + p + '% x3', ordersFilled: (a, b) => 'Bestellungen erfüllt ' + a + ' / ' + b,
     kessiRate: n => 'Kessi-Leistung ' + n + ' Kannen / Tag', shake: 'Ätti schüttelt den Kopf.', close1: 'Fast. Ätti wartet auf 400.-',
     star1: 'Ätti nickt.', star2: 'Ätti lacht.', star3: 'Ätti zieht den Hut.',
     tips: ['Sonntags kommen mehr Leute.', 'Der Kühlschrank hält Milch über Nacht.', 'Stammkunden zahlen mehr.', 'Das Schild bringt eine Sprosse mehr.',
@@ -48,20 +48,20 @@ const TXT = {
       'Eine Kuh gibt null bis zwei Kannen.', 'Mutschli halten zwei Tage.', 'Tipp die Kuh an.', 'Der Wagen fährt, wenn man ihn antippt.',
       'Ätti weiss mehr, als er sagt.', 'Ein voller Keller ist ein guter Keller.', 'Bestellungen stapeln sich im August.'],
     // tutorial (Ätti speaks; at most two short lines)
-    t_up: ['Rauf zur Alp.', 'Die Kühe warten.'], t_kessi: ['Milch in den Kessi.', 'Ein Tipp giesst alles.'], t_mutschli: ['1 Kanne = 1 Mutschli.', 'Ein Tipp macht alle.'],
-    t_load: ['Antippen lädt auf den Wagen.', 'Meine 2 Mutschli von gestern auch.'], t_wagon: ['Tipp den Wagen.', 'Er lädt alles und fährt.'],
-    t_shelf: ['Ware ins Regal.', 'Tippen: eins. Ziehen: alle.'], t_sign: ['Dreh das Schild um.', 'Der Rest geht selbst ins Regal.'], t_day: ['Jeder Verkauf zahlt weniger.', 'Die Tafel zeigt es.'], t_box: ['Das ist die Kasse.', 'Tipp sie an.'], t_cow: ['Kauf eine Kuh.'],
-    t_order: ['Eine Bestellung!', 'Tipp irgendwo.'], t_post: ['Hier hängen die Bestellungen.', 'Tipp: sie lädt, was sie braucht.'], t_laib: ['2 Kannen = 1 Laib.', 'Er reift im Keller.'], t_load2: ['Die Mutschli und die Milch', 'auf den Wagen.'],
-    t_fill: ['Tipp die Bestellung.', 'Sie nimmt vom Wagen, was passt.'], t_alt: ['Die Bestellung will den Laib.', 'Tipp sie am Brett.'], t_free: ['Mach, was du willst.', 'Dann zur Hütte.'],
+    t_up: ['Rauf zur Alp.', 'Die Kühe warten.'], t_kessi: ['Milch in den Kessi.', 'Ein Tipp, eine Kanne.'], t_mutschli: ['1 Kanne = 1 Mutschli.', 'Ein Tipp, ein Mutschli.'],
+    t_load: ['Antippen lädt auf den Wagen.', 'Meine 2 Mutschli von gestern auch.'], t_wagon: ['Tipp den Wagen.', 'Er fährt zur Hütte.'],
+    t_shelf: ['Ware ins Regal.', 'Tippen: eins. Ziehen: alle.'], t_sign: ['Dreh das Schild um.', 'Verkauft wird, was im Regal liegt.'], t_day: ['Jeder Verkauf zahlt weniger.', 'Die Tafel zeigt es.'], t_box: ['Das ist die Kasse.', 'Tipp sie an.'], t_cow: ['Kauf eine Kuh.'],
+    t_order: ['Eine Bestellung!', 'Tipp irgendwo.'], t_row: ['Die Bestellung oben will 2 Mutschli.', 'Lad sie auf den Wagen.'], t_laib: ['2 Kannen = 1 Laib.', 'Er reift im Keller.'], t_load2: ['Die Mutschli und die Milch', 'auf den Wagen.'],
+    t_fill: ['Tipp die Bestellung oben.', 'Ein Tipp, ein Stück.'], t_alt: ['Die Bestellung will den Laib.', 'Tipp ihn im Keller an.'], t_shelf2: ['Der Rest ins Regal.'], t_free: ['Mach, was du willst.', 'Dann zur Hütte.'],
     t_done: ['Erledigt!'], t_kessi2: ['Ein grösserer Kessi.', 'Die Bestellung zahlt ihn.'], t_end: ['Ätti schaffte 400.- in einem Sommer.', 'Schaffst du mehr?'],
     t_night: ['Gute Nacht.'], t_hay: ['Kühe brauchen Heu.', 'Kauf 3 Ballen.'], t_hay3: ['Heu für heute Nacht.', 'Ziehen kauft genug.'],
     t_kessi3: ['Wieder Milch in den Kessi.'], t_make3: ['Mutschli oder Laib?', 'Du entscheidest.'], t_load3: ['Die Milch auf den Wagen.', 'Sonst wird sie sauer.'],
     // Ätti on the farm (tap him)
     a_tips: ['Ein Ballen Heu pro Kuh und Nacht.', 'Ein Laib im Keller wird jeden Tag besser.', 'Bergkäse ab Keller 2.', 'Die Tafel kennt die Preise.',
-      'Am Sonntag kommt das Dorf.', 'Die Weide hat Platz für fünf.', 'Stammkunden geben ein Häkchen mehr.', 'Ein grösserer Kessi, mehr Käse.'],
+      'Am Sonntag kommt das Dorf.', 'Die Weide hat Platz für ' + E.TUNE.meadow[E.TUNE.meadow.length - 1] + ' Kühe.', 'Stammkunden geben ein Häkchen mehr.', 'Ein grösserer Kessi, mehr Käse.', 'Frank jagt wieder Mäuse.', 'Der Kühlschrank hält Mutschli und Milch frisch.'],
     a_due: (b, g) => b + ' wartet auf ' + g + '.', a_dueToday: 'Heute ist Schluss.', a_dueTomorrow: 'Morgen ist Schluss.',
     a_heu: (m) => 'Heu heute Abend: ' + m + '.', a_kellerFull: 'Der Keller ist voll. Verkauf einen Laib.', a_kessi: 'Der Kessi ist noch nicht voll.',
-    a_shelf: 'Das Regal ist leer.', a_hay: n => 'Heu fehlt für heute Nacht: ' + n + ' Ballen.', a_hungry: n => n + ' ist hungrig. Kauf Heu.', a_cans: 'Die Milch wird sonst sauer.'
+    a_shelf: 'Das Regal ist leer.', signClosed: 'GESCHLOSSEN', signOpen: 'OFFEN', a_hay: n => 'Heu fehlt für heute Nacht: ' + n + ' Ballen.', a_hungry: n => n + ' ist hungrig. Kauf Heu.', a_cans: 'Die Milch wird sonst sauer.'
   },
   en: {
     g_milch: 'Milk', g_mutschli: 'Mutschli', g_jung: 'young', g_halbhart: 'half', g_alt: 'old', g_berg: 'Bergkäse', g_reift: 'ripening',
@@ -75,7 +75,7 @@ const TXT = {
     spilled: ['can spilled', 'cans spilled'], kept: ['kept cool overnight', 'kept cool overnight'], unsold: ['left over', 'left over'],
     night: 'GOOD NIGHT >', alpabzug: 'ALPABZUG >', again: 'AGAIN >', dayDone: d => 'DAY ' + d + ' DONE',
     until: d => 'by day ' + d, dueShort: d => 'by ' + d, pays: m => 'pays ' + m, newOrder: 'new order', orderLate: 'missed',
-    up_kessi2: 'Chimney', up_kessi3: 'Wood, big Kessi', up_keller: 'Keller', up_weide: 'Pasture', up_kuehl: 'Cool box',
+    up_kessi2: 'Chimney', up_kessi3: 'Wood, big Kessi', up_keller: 'Keller', up_weide: 'Pasture', up_kuehl: 'Fridge',
     up_schild2: 'Hofladen sign', up_schild3: 'Road sign', up_kessiB: 'Second Kessi', weideFull: 'pasture full', needKessi3: 'big Kessi first', more: 'more',
     cowTomorrow: n => n + ', tomorrow',
     atti1: 'Ätti made 400.- in one summer.', atti2: 'Can you make more?', attiMark: m => 'Ätti made ' + m + ' in one summer.',
@@ -87,29 +87,29 @@ const TXT = {
     kellerVoll: ['wheel stays on the wagon, cellar full', 'wheels stay on the wagon, cellar full'],
     heu: (n, m) => 'Hay ' + n + (n === 1 ? ' cow -' : ' cows -') + m, heuShort: m => 'only ' + m + ' in the tin', cowGoes: n => n + ' leaves tomorrow.',
     cowGone1: n => n + ' has left.', cowGone2: 'There was no hay.',
-    einkommen: 'Income', hof: 'Farm', ruf: p => 'Trust ' + p + '% x3', ordersFilled: (a, b) => 'Orders filled ' + a + ' / ' + b,
+    einkommen: 'Income', hof: 'Farm', geld: 'Money', hofTotal: 'Farm total', zusammen: 'Together', punkte: 'Points', fillLine: (a, b, p) => 'Orders ' + a + '/' + b + ' = ' + p + '%', nextStars: (n, s) => n + ' more for ' + s + (s === 1 ? ' star' : ' stars'), ruf: p => 'Trust ' + p + '% x3', ordersFilled: (a, b) => 'Orders filled ' + a + ' / ' + b,
     kessiRate: n => 'Kessi ' + n + ' cans / day', shake: 'Ätti shakes his head.', close1: 'Close. Ätti waits for 400.-',
     star1: 'Ätti nods.', star2: 'Ätti laughs.', star3: 'Ätti raises his hat.',
-    tips: ['More people come on Sundays.', 'The cool box keeps milk overnight.', 'Regulars pay more.', 'The sign adds a rung.',
+    tips: ['More people come on Sundays.', 'The fridge keeps milk overnight.', 'Regulars pay more.', 'The sign adds a rung.',
       'Hay gets dearer in August.', 'Bergkäse needs four days.', 'Old cheese pays the most.', 'Fewer people come in the rain.',
       'A cow gives zero to two cans.', 'Mutschli keep two days.', 'Tap a cow.', 'Tap the wagon and it goes.',
       'Ätti knows more than he says.', 'A full cellar is a good cellar.', 'Orders pile up in August.'],
-    t_up: ['Up to the alp.', 'The cows are waiting.'], t_kessi: ['Milk into the Kessi.', 'One tap pours it all.'], t_mutschli: ['1 can = 1 Mutschli.', 'One tap makes them all.'],
-    t_load: ['A tap loads the wagon.', 'My 2 Mutschli from yesterday too.'], t_wagon: ['Tap the wagon.', 'It loads up and goes.'],
-    t_shelf: ['Goods onto the shelf.', 'Tap: one. Drag: all.'], t_sign: ['Flip the sign.', 'The rest goes on the shelf itself.'], t_day: ['Every sale pays less.', 'The board shows it.'], t_box: ['This is the cash box.', 'Tap it.'], t_cow: ['Buy a cow.'],
-    t_order: ['An order!', 'Tap anywhere.'], t_post: ['The orders hang here.', 'Tap one: it loads what it needs.'], t_laib: ['2 cans = 1 wheel.', 'It ripens in the cellar.'], t_load2: ['The Mutschli and the milk', 'onto the wagon.'],
-    t_fill: ['Tap the order.', 'It takes what fits from the wagon.'], t_alt: ['The order wants the wheel.', 'Tap it on the post.'], t_free: ['Do as you like.', 'Then down to the hut.'],
+    t_up: ['Up to the alp.', 'The cows are waiting.'], t_kessi: ['Milk into the Kessi.', 'One tap, one can.'], t_mutschli: ['1 can = 1 Mutschli.', 'One tap, one Mutschli.'],
+    t_load: ['A tap loads the wagon.', 'My 2 Mutschli from yesterday too.'], t_wagon: ['Tap the wagon.', 'It rolls down to the hut.'],
+    t_shelf: ['Goods onto the shelf.', 'Tap: one. Drag: all.'], t_sign: ['Flip the sign.', 'What is on the shelf sells.'], t_day: ['Every sale pays less.', 'The board shows it.'], t_box: ['This is the cash box.', 'Tap it.'], t_cow: ['Buy a cow.'],
+    t_order: ['An order!', 'Tap anywhere.'], t_row: ['The order up top wants 2 Mutschli.', 'Load them onto the wagon.'], t_laib: ['2 cans = 1 wheel.', 'It ripens in the cellar.'], t_load2: ['The Mutschli and the milk', 'onto the wagon.'],
+    t_fill: ['Tap the order up top.', 'One tap, one piece.'], t_alt: ['The order wants the wheel.', 'Tap it in the cellar.'], t_shelf2: ['The rest onto the shelf.'], t_free: ['Do as you like.', 'Then down to the hut.'],
     t_done: ['Done!'], t_kessi2: ['A bigger Kessi.', 'The order pays for it.'], t_end: ['Ätti made 400.- in one summer.', 'Can you make more?'],
     t_night: ['Good night.'], t_hay: ['Cows need hay.', 'Buy 3 bales.'], t_hay3: ['Hay for tonight.', 'A drag buys enough.'],
     t_kessi3: ['Milk into the Kessi again.'], t_make3: ['Mutschli or a wheel?', 'Your choice.'], t_load3: ['The milk onto the wagon.', 'Otherwise it sours.'],
     a_tips: ['One bale of hay per cow a night.', 'A wheel in the cellar gets better every day.', 'Bergkäse from Keller 2.', 'The board knows the prices.',
-      'On Sunday the village comes.', 'The pasture has room for five.', 'Regulars give one more tick.', 'A bigger Kessi, more cheese.'],
+      'On Sunday the village comes.', 'The pasture has room for ' + E.TUNE.meadow[E.TUNE.meadow.length - 1] + ' cows.', 'Regulars give one more tick.', 'A bigger Kessi, more cheese.', 'Frank is hunting mice again.', 'The fridge keeps Mutschli and milk fresh.'],
     a_due: (b, g) => b + ' is waiting for ' + g + '.', a_dueToday: 'Today is the last day.', a_dueTomorrow: 'Tomorrow is the last day.',
     a_heu: (m) => 'Hay tonight: ' + m + '.', a_kellerFull: 'The cellar is full. Sell a wheel.', a_kessi: 'The Kessi is not full yet.',
-    a_shelf: 'The shelf is empty.', a_hay: n => 'Not enough hay for tonight: ' + n + ' bales short.', a_hungry: n => n + ' is hungry. Buy hay.', a_cans: 'Otherwise the milk sours.'
+    a_shelf: 'The shelf is empty.', signClosed: 'CLOSED', signOpen: 'OPEN', a_hay: n => 'Not enough hay for tonight: ' + n + ' bales short.', a_hungry: n => n + ' is hungry. Buy hay.', a_cans: 'Otherwise the milk sours.'
   }
 };
-function LANG() { return S.profile && S.profile.lang === 'en' ? 'en' : 'de'; }
+function LANG() { return S.profile && S.profile.lang === 'de' ? 'de' : 'en'; } // v7.1: English by default; a saved 'de' wins
 function setLang(l) { S.profile.lang = l === 'en' ? 'en' : 'de'; saveProfile(); }
 function T(key, ...a) {
   const v = TXT[LANG()][key] != null ? TXT[LANG()][key] : TXT.de[key];

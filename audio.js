@@ -25,7 +25,7 @@
   var S = { timer: null, herd: 4, herdNext: [],
             duskPlayed: false, endUntil: 0, heli: null, bedNext: 0, bedN: 0, lastBell: -99,
             calmN: 0, farNext: 0, stingAt: -1e9, stingEnd: 0, stingN: 0, morn: [] };
-  var STING_COOLDOWN = 180, STING_CHANCE = { atti: 0.8, cow: 0.6, order: 0.6 };
+  var STING_COOLDOWN = 90, STING_CHANCE = { atti: 0.9, cow: 0.75, order: 0.75 };
   var MORN_KEY = 'kaesseli.morning';
 
   try { muted = !!(root.localStorage && root.localStorage.getItem(STORE_KEY) === '1'); } catch (e) { /* private mode */ }
@@ -823,10 +823,6 @@
     },
     cowLeave: function (t, v) {   // one low, long moo, falling at the end
       moo(t, 4, { pitch: 0.82, len: 1.45, v: v });
-    },
-    rooster: function (t, v) {   // a Güggel two farms down: ki-ke-ri-kiiii, far, a little silly at the end
-      rooster(t, v);
-      if (Math.random() < 0.35) rooster(t + rnd(3, 5), v * 0.45, 0.94);   // another one, further off, answers
     }
   };
   // per-SFX level trims (measured: peaks land in -6..-12 dBFS)
@@ -834,7 +830,7 @@
                 gravel: 0.71, stick: 1.16, bikebell: 0.45, tyre: 1.94, cardoor: 0.42, scuff: 1.48, clinkMuffled: 2.17,
                 tip: 1.8, note: 2.21, pin: 0.6, nail: 0.5, build: 1.25, spoil: 0.5, overflow: 0.5, tidy: 0.88,
                 skip: 0.67, refuse: 0.68, slip: 1.3, cowTap: 1, chalk: 1.3, can: 2.4, dawnBell: 1.0, signFlip: 2.4, wagon: 1.4, pour: 1.0, press: 0.8, wheel: 1.6,
-                attiHum: 0.13, starTick: 5.0, starBell: 0.8, cowLeave: 0.5, rooster: 0.45 };
+                attiHum: 0.13, starTick: 5.0, starBell: 0.8, cowLeave: 0.5 };
 
   function horn(t, v) {   // Postauto: C#5 E5 A5, far, the Lenzerhorn answers
     v = v == null ? 1 : v;
@@ -851,42 +847,6 @@
     });
   }
 
-  // the crow: one buzzy sawtooth through two beak formants, four syllables, the last one long with a wobble
-  function rooster(t, v, pm) {
-    pm = (pm || 1) * jit(1, 0.04);
-    var SY = [[0.1, 520, 610, 0.55], [0.09, 590, 680, 0.7], [0.12, 640, 760, 0.85], [0.78, 0, 0, 1]];
-    var gap = 0.04, total = 0, i;
-    for (i = 0; i < SY.length; i++) total += SY[i][0] + gap;
-    var end = t + total + 0.3;
-    var out = G(1, N.sfxIn), lp = F('lowpass', 2100, 0.5, out), e = G(0.5, N.echo); lp.connect(e);
-    var env = G(0), f1 = F('bandpass', 1050, 2.2, lp), f2 = F('bandpass', 2300, 3, G(0.6, lp)), body = F('lowpass', 900, 0.6, G(0.35, lp));
-    env.connect(f1); env.connect(f2); env.connect(body);
-    var o = ctx.createOscillator(); o.type = 'sawtooth'; o.connect(env);
-    var buzz = ctx.createOscillator(), bz = G(0); buzz.frequency.value = jit(31, 0.05); buzz.connect(bz); bz.connect(o.frequency);
-    var br = G(0, lp), bf = F('bandpass', 1500, 1, br); Nz('pink', t, end, bf);   // breath under the voice
-    env.gain.setValueAtTime(0, t); br.gain.setValueAtTime(0, t);
-    var th = t;
-    for (i = 0; i < SY.length; i++) {
-      var d = SY[i][0], pk = v * SY[i][3] * jit(1, 0.05), last = i === SY.length - 1;
-      if (!last) {
-        o.frequency.setValueAtTime(SY[i][1] * pm, th); o.frequency.linearRampToValueAtTime(SY[i][2] * pm, th + d);
-        bz.gain.setValueAtTime(SY[i][1] * pm * 0.02, th);
-        env.gain.setTargetAtTime(pk, th, 0.01); env.gain.setTargetAtTime(0, th + d - 0.015, 0.012);
-      } else {   // kiiiii: up, hold, then a sagging fall with a widening wobble
-        o.frequency.setValueAtTime(700 * pm, th);
-        o.frequency.linearRampToValueAtTime(880 * pm, th + 0.12);
-        o.frequency.linearRampToValueAtTime(840 * pm, th + d * 0.55);
-        o.frequency.exponentialRampToValueAtTime(500 * pm, th + d);
-        bz.gain.setValueAtTime(15 * pm, th); bz.gain.linearRampToValueAtTime(40 * pm, th + d);
-        env.gain.setTargetAtTime(pk, th, 0.015);
-        env.gain.setTargetAtTime(pk * 0.75, th + d * 0.5, 0.15);
-        env.gain.setTargetAtTime(0, th + d * 0.82, 0.05);
-      }
-      br.gain.setTargetAtTime(pk * 0.12, th, 0.02); br.gain.setTargetAtTime(0, th + d - 0.02, 0.02);
-      th += d + gap;
-    }
-    o.start(t); o.stop(end); buzz.start(t); buzz.stop(end);
-  }
   // a moo: sawtooth glottis through two gliding formants ("m" nasal, "oo", then closing). Per-cow pitch.
   function moo(t, i, x) {
     var r = mulberry(hash('kaesseli.moo.' + i)), f0 = (78 + r() * 45) * 0.9, d = 1.0 + r() * 0.5;
@@ -1001,15 +961,14 @@
     sortQ();
   }
   function morningNow() {
-    var W = [['bell', 0.35], ['rooster', 0.35], ['none', 0.3]], h = S.morn;
-    if (h.length >= 2 && h[h.length - 1] === h[h.length - 2]) W = W.filter(function (w) { return w[0] !== h[h.length - 1]; });
+    var W = [['bell', 0.55], ['none', 0.45]], h = S.morn;   // v7.1: no rooster; never three bells in a row
+    if (h.length >= 2 && h[h.length - 1] === 'bell' && h[h.length - 2] === 'bell') W = [['none', 1]];
     var sum = W.reduce(function (a, w) { return a + w[1]; }, 0), r = Math.random() * sum, pick = W[W.length - 1][0];
     for (var i = 0; i < W.length; i++) { if (r < W[i][1]) { pick = W[i][0]; break; } r -= W[i][1]; }
     h.push(pick); S.morn = h.slice(-2);
     try { root.localStorage.setItem(MORN_KEY, JSON.stringify(S.morn)); } catch (e) { /* private mode */ }
     var t = now();
     if (pick === 'bell') SFX.dawnBell(t + 0.4, LEVEL.dawnBell * jit(1, 0.05));
-    else if (pick === 'rooster') SFX.rooster(t + rnd(0.8, 2.2), LEVEL.rooster * jit(1, 0.05));
     if (S.bedNext < t + 8 && CALM_MODES[mode]) S.bedNext = t + (pick === 'none' ? 4 : 9);   // let it ring before the bed
     return pick;
   }

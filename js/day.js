@@ -1,6 +1,7 @@
 /* Kässeli client: js/day.js
  * Owns: the tip (the meaningful moment, v7: automatic) with the Heu line, the evening on the alp (buy), the night and the dawn on the alp (v7), the helicopter cow (in and out), the Alpabzug tally with stars, restart.
  * Exports (shared classic-script scope): tip buy nextDay heliSeq heliLeaveSeq drawHeli summerSeq drawEnd restart drawWashes
+ * v7.1: the Kühlschrank night (goods float in, back out at dawn) and S.frost for the frost marks.
  * Consumes events: orderPaid tipped heu bought dawn aged cured ready heli cowLeft dry can order orderMissed orderGone end
  */
 'use strict';
@@ -89,6 +90,10 @@ async function nextDay() {
   await tween(900, t => { S.wash = .7 * t; S.dusk = 1 - t; });
   v.hayShown = S.st.hay;
   if (ate) { await sleep(300); await hayNight(ate); }
+  // v7.1 (bible §C): the Kühlschrank keeps the milk and the Mutschli on the wagon: they float in one by one, the door closes
+  const pre = S.st, cold = pre.lv.kuehl ? pre.wagon.filter(it => it.good === 'milch' || it.good === 'mutschli') : [];
+  S.frost = pre.lv.kuehl ? { day: res.state.day, uids: new Set(cold.map(it => it.uid).concat(pre.shelf.filter(it => it.good === 'milch' || it.good === 'mutschli').map(it => it.uid))) } : null;
+  if (cold.length) await fridgeIn(cold);
   await sleep(700);
   // tonight's leavers stay on the meadow (drawn from S.ground) until their own helicopter takes them; the herd closes up after the last one
   const leavers = res.events.filter(e => e.type === 'cowLeft');
@@ -110,8 +115,40 @@ async function nextDay() {
   }
   await tween(1100, t => { S.wash = .7 * (1 - t); });
   S.wash = 0;
+  if (v.fridge && v.fridge.inside.size) await fridgeOut();
   await morning(ordEv);
   return true;
+}
+// ---------------------------------------------------------------- the Kühlschrank at night (v7.1 §C): goods float in at night and back out at dawn
+function fridgeDoor() { const r = lay().builds.kuehl; return [r.x - 50 * r.s + 42 * r.s, r.y - 130 * r.s + 68 * r.s]; } // the door's centre (alp space)
+async function fridgeIn(items) {
+  const v = S.vis, F = v.fridge = { door: 0, inside: new Set() };
+  au('sfx', 'pick'); await tween(260, t => { F.door = t; });
+  for (const it of items) {
+    const sp = goodSprite(it.good), si = Math.max(0, stackIndexOf(it.good)), from = stackPos(si);
+    F.inside.add(it.uid); S.vis.stackT[it.good] = gnow;
+    whop(sp[0], sp[1], from, fridgeDoor(), { s: .7, dur: 560, arc: 60, fade: 1 });
+    sleep(420).then(() => au('sfx', 'drop', it.good));
+    await sleep(260);
+  }
+  await sleep(500);
+  au('sfx', 'wheel'); await tween(260, t => { F.door = 1 - t; });
+}
+async function fridgeOut() {
+  const v = S.vis, F = v.fridge; if (!F) return;
+  const back = S.st.wagon.filter(it => F.inside.has(it.uid));
+  F.inside = new Set(back.map(it => it.uid)); if (!back.length) { v.fridge = null; return; }
+  au('sfx', 'pick'); await tween(260, t => { F.door = t; });
+  for (const it of back) {
+    const sp = goodSprite(it.good);
+    const si = stackIndexOf(it.good), to = stackPos(si >= 0 ? si : wagonStacks().length);
+    whop(sp[0], sp[1], fridgeDoor(), to, { s: .85, dur: 520, arc: 70 });
+    sleep(500).then(() => { F.inside.delete(it.uid); landOnWagon(it.good, 0); });
+    await sleep(240);
+  }
+  await sleep(420);
+  au('sfx', 'wheel'); await tween(260, t => { F.door = 1 - t; });
+  v.fridge = null;
 }
 function drawWashes() {
   if (S.dawnTint > 0 && typeof drawDawnTint === 'function') drawDawnTint(ctx, S.dawnTint);
@@ -191,22 +228,46 @@ function drawHeli() {
 }
 
 // ---------------------------------------------------------------- Alpabzug: Einkommen, Hof, Ruf, the stars, two small stats
+// v7.1: the tally as a paper receipt (econ tally: geld, hofItems, hofTotal, subtotal, fill, faktor, score, stars, next); the client never computes the score.
+// Older tally fields (einkommen, hof, ruf) still render, so the card works before and after the econ change.
+const HOF_EN = { 'Kühe': 'Cows', 'Kuh': 'Cow', 'Keller': 'Cellar', 'Weide': 'Pasture', 'Kühlschrank': 'Fridge', 'Schild': 'Sign', 'Hofladen-Schild': 'Hofladen sign', 'Wegweiser': 'Road sign', 'Heu': 'Hay', 'Laibe': 'Wheels', 'Laib': 'Wheel', 'Kamin': 'Chimney' };
+function hofLabel(it) {
+  let l = it.label != null ? String(it.label) : (it.id ? it.id.charAt(0).toUpperCase() + it.id.slice(1) : '') + (it.lv ? ' L' + it.lv : '');
+  if (LANG() === 'en') l = l.split(' ').map(w => HOF_EN[w] || w).join(' ');
+  return l.replace(/ x(\d)/, ' ×$1');
+}
+function tallyLines(ta) {
+  const geld = ta.geld != null ? ta.geld : ta.einkommen, items = ta.hofItems || null, hofT = ta.hofTotal != null ? ta.hofTotal : ta.hof;
+  const L = [{ l: T('geld'), r: money(geld) }];
+  if (items && items.length) { L.push({ l: T('hof'), head: 1 }); items.forEach(it => L.push({ l: hofLabel(it), r: money(it.value), ind: 1 })); L.push({ l: T('hofTotal'), r: money(hofT) }); }
+  else L.push({ l: T('hof'), r: money(hofT) });
+  L.push({ rule: 1 });
+  if (ta.subtotal != null) L.push({ l: T('zusammen'), r: money(ta.subtotal) });
+  if (ta.fill) L.push({ l: T('fillLine', ta.fill.done, ta.fill.posted, ta.fill.pct), r: ta.faktor != null ? '×' + (+ta.faktor).toFixed(2) : '' });
+  else L.push({ l: T('ruf', ta.ruf), r: money(ta.rufBonus) });
+  L.push({ rule: 2 });
+  L.push({ l: T('punkte'), r: 'SCORE', big: 1 });
+  return L;
+}
 async function summerSeq(e) {
   S.phase = 'end';
   const p = S.profile, prev = p.best || 0, ta = e.tally;
   p.summers = (p.summers || 0) + 1; if (e.score > prev) p.best = e.score; p.bestStars = Math.max(p.bestStars || 0, ta.stars);
   saveProfile();
-  S.summer = { t: gnow, e, ta, prevBest: prev, best: p.best, shown: 0, starT: [] };
+  S.summer = { t: gnow, e, ta, prevBest: prev, best: p.best, shown: 0, starT: [], lines: 0 };
   au('setMode', 'end'); au('summer', e.score >= prev);
   S.endWalk = { t: gnow };
   await sleep(900);
-  await tween(1500, t => { S.summer.shown = Math.round(e.score * easeOut(t)); });
+  // the receipt ticks in line by line, like the cash box
+  const n = tallyLines(ta).length;
+  for (let k = 1; k <= n; k++) { S.summer.lines = k; au('coin', k, 'exact'); await sleep(170); }
+  await tween(1200, t => { S.summer.shown = Math.round(e.score * easeOut(t)); });
   for (let k = 0; k < 3; k++) { await sleep(350); S.summer.starT[k] = gnow; if (k < ta.stars) au('sfx', 'starTick', k); }
   if (ta.stars === 3) au('sfx', 'starBell');
   await sleep(300);
   S.summer.doneT = gnow; S.vis.eveT = gnow;
 }
-function endCard() { return { x: 540, y: 50, w: 520, h: 560 }; }
+function endCard() { return { x: 520, y: 22, w: 560, h: 680 }; }
 function drawEnd() {
   const E0 = S.summer; if (!E0) return;
   const w = S.endWalk, dy = AY();
@@ -217,29 +278,39 @@ function drawEnd() {
       A.drawSprite(ctx, c.grey ? 'cow-grey' : 'cow', x, 850 + dy + (k % 2) * 8, { seed: c.seed, scale: .8, shadow: true, pose: { step: el / 900 + k * .3, head: .1, tag: c.tag, flower: true } });
     });
   }
-  const C = endCard(), x = C.x, y = C.y, cw = C.w, ta = E0.ta;
-  noteCard(x, y, cw, C.h, 2200, -.006, PAL.paper); ctx.restore();
-  txt(T('alpabzugT'), x + 30, y + 58, fHand(50), PAL.red);
-  const rows = [[T('einkommen'), ta.einkommen], [T('hof'), ta.hof], [T('ruf', ta.ruf), ta.rufBonus]];
-  rows.forEach((r, i) => { txt(r[0], x + 30, y + 110 + i * 40, fHand(36), PAL.ink); txt(money(r[1]), x + cw - 30, y + 110 + i * 40, fHand(36), PAL.ink, { align: 'right' }); });
-  pline(sline(x + 30, y + 214, x + cw - 30, y + 214), PAL.ink, 1.2, 2210, 1, .6);
-  txt(T('sommer'), x + 30, y + 258, fHand(44), PAL.red); txt(money(E0.shown), x + cw - 30, y + 258, fHand(44), PAL.red, { align: 'right' });
+  const C = endCard(), x = C.x, y = C.y, cw = C.w, ta = E0.ta, lines = tallyLines(ta), lh = Math.min(28, 330 / lines.length), fs = lh > 25 ? 19 : 16;
+  noteCard(x, y, cw, C.h, 2200, -.004, PAL.paper); ctx.restore();
+  txt(T('alpabzugT'), x + 30, y + 54, fHand(48), PAL.red);
+  let yy = y + 92;
+  lines.forEach((ln, i) => {
+    if (i >= E0.lines) return;
+    if (ln.rule) { pline(sline(x + 30, yy - 8, x + cw - 30, yy - 8), PAL.ink, 1.2, 2210 + i, 1, .7); if (ln.rule === 2) pline(sline(x + 30, yy - 3, x + cw - 30, yy - 3), PAL.ink, 1.2, 2220 + i, 1, .7); yy += 10; return; }
+    if (ln.big) {
+      yy += 14;
+      txt(ln.l, x + 30, yy + 8, fHand(40), PAL.red); txt(String(E0.shown), x + cw - 30, yy + 8, fHand(44), PAL.red, { align: 'right' });
+      yy += 24; return;
+    }
+    const lx = x + 30 + (ln.ind ? 24 : 0), f = fMono(ln.head ? fs : fs);
+    txt(ln.l, lx, yy + 12, fMono(fitFont(ln.l, fMono, fs, cw - 200 - (ln.ind ? 24 : 0))), PAL.ink, { alpha: ln.ind ? .85 : 1 });
+    if (ln.r) txt(ln.r, x + cw - 30, yy + 12, f, PAL.ink, { align: 'right' });
+    yy += lh;
+  });
   // three stars, revealed one by one: ochre when earned, empty pencil when not
+  const sy = Math.max(yy + 64, y + 470);
   for (let k = 0; k < 3; k++) {
     const st = E0.starT[k]; if (st == null) continue;
-    const sx = x + cw / 2 + (k - 1) * 96, sy = y + 330, p = clamp((gnow - st) / 260, 0, 1), sc = k < ta.stars ? 1 + Math.sin(p * Math.PI) * .15 : 1;
+    const sx = x + cw / 2 + (k - 1) * 96, p = clamp((gnow - st) / 260, 0, 1), sc = k < ta.stars ? 1 + Math.sin(p * Math.PI) * .15 : 1;
     ctx.save(); ctx.globalAlpha *= p;
-    if (A.drawStar) A.drawStar(ctx, sx, sy, 70 * sc, k < ta.stars, 7310 + k);
+    if (A.drawStar) A.drawStar(ctx, sx, sy, 64 * sc, k < ta.stars, 7310 + k);
     else pline(ell(sx, sy, 32, 32, 5).concat([[sx + 32, sy]]), PAL.red, 2, 7310 + k);
     ctx.restore();
   }
   if (E0.doneT) {
     const up = clamp((gnow - E0.doneT) / 500, 0, 1);
     const verdict = ta.stars ? T('star' + ta.stars) : E0.e.score < E.TUNE.shake ? T('shake') : T('close1');
-    txtA(verdict, x + cw / 2, y + 410, 34, PAL.red, { align: 'center', upto: up });
-    txt(T('ordersFilled', ta.filled, ta.posted), x + 30, y + 466, fMono(15), PAL.ink, { alpha: .8 * up });
-    txt(T('kessiRate', ta.kessi), x + 30, y + 492, fMono(15), PAL.ink, { alpha: .8 * up });
-    txt(T('best', money(E0.best)), x + cw - 30, y + 492, fHand(28), PAL.red, { align: 'right', upto: up });
+    txtA(verdict, x + cw / 2, sy + 70, 32, PAL.red, { align: 'center', upto: up });
+    if (ta.next && ta.next.need > 0 && ta.stars < 3) txt(T('nextStars', ta.next.need, ta.next.stars), x + cw / 2, sy + 108, fHand(30), PAL.ink, { align: 'center', upto: up });
+    txt(T('best', money(E0.best)), x + cw - 30, y + C.h - 22, fHand(26), PAL.red, { align: 'right', upto: up });
   }
 }
 function restart() {

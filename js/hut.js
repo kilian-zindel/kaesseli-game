@@ -44,8 +44,19 @@ function drawShelf() {
     const r = v.rec[it.uid]; if (!r) return;
     drawRec(r, it.sprite, it.variant, 0, 0);
     if (it.wheel) ageMarks(r.x, r.y, it.age, 1, it.berg);
-    if (it.old) txt(T('gestern'), r.x, r.y - 56, fHand(24), PAL.red, { align: 'center' });
+    if (it.old) txt(T('gestern'), r.x, r.y - 64, fHand(24), PAL.red, { align: 'center' });
+    if (S.frost && S.frost.day === st.day && S.frost.uids.has(it.uid)) drawFrost(r.x, r.y, A.strSeed(it.uid));
   });
+}
+// v7.1: a small frost mark on a good the Kühlschrank kept overnight: pale blue-white flat flecks on its upper edge
+const FROST = ['#EEF3F4', '#CFDCE4'];
+function drawFrost(x, y, seed) {
+  for (let k = 0; k < 11; k++) {
+    const fx = x - 24 + hsh(seed, k, 91) * 48, fy = y - 36 + hsh(seed, k, 92) * 12, r = 2.6 + hsh(seed, k, 93) * 3;
+    ctx.fillStyle = FROST[k % 2]; lumpy(ctx, ell(fx, fy, r, r * .75, 7), seed + k, .5); ctx.fill();
+  }
+  const sx = x + 14, sy = y - 30; // one small six-point fleck
+  for (let a = 0; a < 3; a++) { const an = a * Math.PI / 3 + .2; pline([[sx - Math.cos(an) * 8, sy - Math.sin(an) * 8], [sx + Math.cos(an) * 8, sy + Math.sin(an) * 8]], FROST[0], 2, seed + 20 + a); }
 }
 // v7: the builds stand on the alp (alp space, moved by AY)
 function drawAlpBuilds() {
@@ -63,6 +74,15 @@ function drawAlpBuilds() {
     const r = B.kuehl, p = pop('kuehl');
     ctx.save(); ctx.translate(r.x, r.y); ctx.scale(1 + (1 - p) * .1, Math.max(.05, p)); ctx.translate(-r.x, -r.y);
     if (A.drawKuehl) A.drawKuehl(ctx, r.x, r.y, r.s); else gfill(ctx, rectPts(r.x - 45, r.y - 117, 90, 117), mix(PAL.barn, PAL.ink, .3), 3821, { amp: .6, mottle: false });
+    // v7.1: the door swings open at night and at dawn (flat planes: the dark inside, the door turned out to the left)
+    const F = v.fridge, d = F ? F.door : 0;
+    if (d > .02) {
+      const k = r.s, x0 = r.x - 50 * k, y0 = r.y - 130 * k, dx = 16 * k, dy = 32 * k, dw = 52 * k, dh = 72 * k;
+      gfill(ctx, rectPts(x0 + dx, y0 + dy, dw, dh), mix(PAL.ink, PAL.barn, .35), 3822, { amp: .4, mottle: false, brush: false });
+      gfill(ctx, rectPts(x0 + dx + 4, y0 + dy + dh * .45, dw - 8, 3), mix(PAL.nickel, PAL.ink, .4), 3824, { amp: .2, mottle: false, brush: false }); // a shelf inside
+      const out = dw * Math.sin(d * Math.PI * .45) * .55;
+      gfill(ctx, [[x0 + dx, y0 + dy], [x0 + dx - out, y0 + dy + 6], [x0 + dx - out, y0 + dy + dh - 6], [x0 + dx, y0 + dy + dh]], mix(PAL.barn, PAL.paper, .14), 3823, { amp: .4, mottle: false, brush: false });
+    }
     ctx.restore();
   }
   ctx.restore();
@@ -80,8 +100,8 @@ function drawSign() {
   const ws = v.wig.sign; if (ws && gnow - ws < 700) swing = Math.sin((gnow - ws) / 70) * .06 * (1 - (gnow - ws) / 700);
   // an idle nudge when the shelf is stocked and nothing happens: the sign wants a tap
   if (S.phase === 'make' && S.view === 'hut' && !S.busy && (S.st.shelf.length || S.st.wagon.length) && gnow - S.lastInput > 6000) { const p = ((gnow - S.lastInput - 6000) % 2400) / 2400; if (p < .3) swing = Math.sin(p / .3 * Math.PI * 3) * .05; }
-  if (A.drawOffen) A.drawOffen(ctx, s.x, s.y, 1, S.sign, swing);
-  else { const h = signHit(); gfill(ctx, rectPts(h.x, h.y, h.w, h.h), mix(PAL.barn, PAL.paper, .6), 3830, { amp: .8, mottle: false }); txt(S.sign > .5 ? 'OFFEN' : 'GESCHLOSSEN', s.x, h.y + 56, fHand(S.sign > .5 ? 40 : 26), S.sign > .5 ? PAL.red : PAL.ink, { align: 'center' }); }
+  if (A.drawOffen) A.drawOffen(ctx, s.x, s.y, 1, S.sign, swing, LANG() === 'en');
+  else { const h = signHit(); gfill(ctx, rectPts(h.x, h.y, h.w, h.h), mix(PAL.barn, PAL.paper, .6), 3830, { amp: .8, mottle: false }); txt(S.sign > .5 ? T('signOpen') : T('signClosed'), s.x, h.y + 56, fHand(S.sign > .5 ? 40 : 26), S.sign > .5 ? PAL.ink : PAL.red, { align: 'center' }); }
 }
 function drawChalkTake() {
   const c = lay().chalk, t = S.vis.take; if (!t) return;

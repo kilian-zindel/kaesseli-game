@@ -1,6 +1,6 @@
 /* Kässeli client: js/flow.js
  * Owns: evening ghosts (v7: all on the alp), Gion's notes, run start and boot, the title extras (Ätti's mark, DE · EN), the slides, the alp actions (kettles, make), the OFFEN sign and the sales reveal.
- * Exports (shared classic-script scope): ghosts otherViewGhost drawGhosts drawNotes drawTitleV5 langRect startRun boot begin slide goUp goDown playAlpQ morningCans say apply unrendered canMake toKettle pullCan make closeDay finishReveal STOP
+ * Exports (shared classic-script scope): ghosts ghostLabel drawGhosts drawNotes drawTitleV5 langRect startRun boot begin slide goUp goDown playAlpQ morningCans say apply unrendered canMake toKettle pullCan kettleTap make wagonGo closeDay finishReveal STOP
  * Consumes events: can pour made shut sale unsold kept sour kitchen back spilled dusk (go via goUp)
  */
 'use strict';
@@ -25,6 +25,12 @@ function ghosts(view) {
   }
   return out;
 }
+// the paper price tag under a ghost (alp space); v7.1: it is a buy target too (bible §C)
+function ghostLabel(g) {
+  const full = (g.id === 'kuh' && g.chk.why === 'weide voll') || (g.id === 'heu' && g.chk.why === 'max');
+  const ps = full ? (g.id === 'heu' ? T('heuFull') : T('weideFull')) : money(g.cost), w2 = Math.max(measure(ps, fHand(38)), measure(g.label, fHand(28))) + 26, px = clamp(g.px, w2 / 2 + 6, LW - w2 / 2 - 6);
+  return { full, ps, w2, px, rect: { x: px - w2 / 2, y: g.py - 74, w: w2, h: 80 } };
+}
 function drawGhosts() {
   const dy = S.view === 'alp' ? AY() : 0, st = S.st, L = lay();
   if (S.view === 'alp') st.cowsPending.forEach((c, k) => { const p = cowSlot(st.cows.length + k); ctx.save(); ctx.globalAlpha = .5; dashedCow(p.x, p.y + dy, p.s); ctx.restore(); txt(T('cowTomorrow', c.name), p.x, p.y + dy - 100 * p.s, fHand(28), PAL.red, { align: 'center' }); });
@@ -41,8 +47,7 @@ function drawGhosts() {
       if (st.lv.schild === 1) { const r = L.builds.schild; pline([[r.x + 40, r.y + r.h], [r.x + 40, r.y + 10]], PAL.ink, 1.6, 4022, 1, a, [7, 6]); pline(rectPts(r.x, r.y + 14, r.w, 32).concat([[r.x, r.y + 14]]), PAL.ink, 1.6, 4023, 1, a, [7, 6]); }
       else { const r = L.builds.wegweiser2, k = r.s / .72; pline([[r.x, r.y], [r.x, r.y - 140 * k]], PAL.ink, 1.6, 4024, 1, a, [7, 6]); pline([[r.x - 60 * k, r.y - 120 * k], [r.x + 50 * k, r.y - 120 * k], [r.x + 62 * k, r.y - 108 * k], [r.x + 50 * k, r.y - 96 * k], [r.x - 60 * k, r.y - 96 * k], [r.x - 60 * k, r.y - 120 * k]], PAL.ink, 1.6, 4025, 1, a, [7, 6]); }
     }
-    const full = (g.id === 'kuh' && g.chk.why === 'weide voll') || (g.id === 'heu' && g.chk.why === 'max');
-    const ps = full ? (g.id === 'heu' ? T('heuFull') : T('weideFull')) : money(g.cost), w2 = Math.max(measure(ps, fHand(38)), measure(g.label, fHand(28))) + 26, px = clamp(g.px, w2 / 2 + 6, LW - w2 / 2 - 6);
+    const { full, ps, w2, px } = ghostLabel(g);
     gfill(ctx, rectPts(px - w2 / 2, g.py - 74, w2, 80), PAL.paper, 4050 + g.id.length, { amp: .8, mottle: false, brush: false });
     txt(g.label, px, g.py - 46, fHand(fitFont(g.label, fHand, 28, w2 - 10)), PAL.ink, { align: 'center', alpha: ok ? .9 : .6 });
     txt(ps, px, g.py - 8, fHand(38), PAL.red, { align: 'center', alpha: ok || full ? 1 : .55 });
@@ -57,7 +62,7 @@ function drawNotes() {
   // v7: the first message waits for the opening to settle, then stays on the alp for the whole first morning
   if (S.phase === 'make' && S.view === 'alp' && gnow > S.settleT) {
     if (!v.noteA) v.noteA = gnow;
-    noteLines([T('attiMark', money(st.target)), T('atti2')], 520, 100, v.noteA, 40);
+    noteLines([T('attiMark', money(st.target)), T('atti2')], 470, 140, v.noteA, 40);
   }
   if (S.phase === 'make' && S.view === 'alp' && gnow > S.settleT && !(v.note1Done && gnow - v.note1Done > 2600)) {
     if (!v.note1) v.note1 = gnow;
@@ -94,7 +99,7 @@ function drawLang() {
 // ---------------------------------------------------------------- runs
 function startRun(seed, tutorial) {
   S.seed = seed >>> 0; S.st = E.newRun(S.seed, { target: E.TUNE.stars[0], tutorial: !!tutorial }); S.seed = S.st.seed; S.vis = freshVis();
-  S.dayInfo = { kind: E.kindOf(S.st, 1) }; S.dusk = 0; S.wash = 0; S.dawnTint = 0; S.sign = 0; S.summer = null; S.endWalk = null; S.ground = {};
+  S.dayInfo = { kind: E.kindOf(S.st, 1) }; S.dusk = 0; S.wash = 0; S.dawnTint = 0; S.sign = 0; S.summer = null; S.endWalk = null; S.ground = {}; S.frost = null;
   S.hideCows = new Set(); S.hideCans = new Set(S.st.cans.map(c => c.uid));
   S.vis.alpQ = S.st.cans.map((c, i) => ({ type: 'can', uid: c.uid, cow: c.cow, idx: i }));
   syncCows();
@@ -151,7 +156,7 @@ async function morning(ordEv) {
   S.settleT = Math.min(S.settleT, gnow + 200);
   S.busy = false; S.lastInput = gnow;
 }
-// one tap anywhere: the notes fly to the order post (bible v7 §B); the tap does nothing else
+// one tap anywhere: the notes fly up into the order row (bible v7.1 §B); the tap does nothing else
 function dismissPopup() {
   const p = S.vis.popup; if (!p || p.outT) return false;
   p.outT = gnow; au('sfx', 'note'); S.lastInput = gnow;
@@ -180,18 +185,8 @@ async function goDown() {
   if (S.busy || S.sliding || S.view !== 'alp' || S.phase !== 'make') return false;
   au('sfx', 'wagon'); return slide('hut');
 }
-// v7: the wagon tap on the alp loads every loose can and ready Mutschli, then rolls down (one tap)
-function wagonGo() {
-  if (S.view !== 'alp') return goUp();
-  if (!canLoad()) return false;
-  let n = 0;
-  for (let g = 0; g < 40 && S.st.ready.length; g++) { if (!loadReady(0, n)) break; n++; }
-  for (let g = 0; g < 40 && S.st.cans.length; g++) { if (!loadCan(S.st.cans.length - 1, n)) break; n++; }
-  if (!n) return goDown();
-  S.busy = true;
-  sleep(Math.min(900, 300 + n * 70)).then(() => { S.busy = false; goDown(); });
-  return true;
-}
+// v7.1: the wagon tap only travels (bible §A: nothing is loaded by itself)
+function wagonGo() { return S.view === 'alp' ? goDown() : goUp(); }
 async function playAlpQ() {
   const v = S.vis, q = v.alpQ; v.alpQ = []; if (!q.length) { syncCows(); return; }
   const cans = []; let left = q.filter(e => e.type === 'cowLeft').length;
@@ -231,15 +226,8 @@ function toKettle(i, k) {
   attiDid('kessi');
   return true;
 }
-// v7: a Kessi tap pours in all the milk that fits, the cans hop in one after another
-function kettleTap() {
-  const st = S.st, cap = E.kettleCap(st, 0); if (!canMake() || S.view !== 'alp') return false;
-  if (!st.cans.length || st.kettles[0].used >= cap) return pullCan();
-  let n = 0;
-  for (let g = 0; g < 12 && st.cans.length && S.st.kettles[0].used < cap; g++) { const i = S.st.cans.length - 1; S.vis.hopDelay = n * 110; if (!toKettle(i, 0)) break; n++; }
-  S.vis.hopDelay = 0;
-  return n > 0;
-}
+// v7.1: a Kessi tap pours ONE can (bible §A); a full Kessi wiggles and says so
+function kettleTap() { if (!canMake() || S.view !== 'alp') return false; return pullCan(); }
 function pullCan() { const n = S.st.cans.length; if (!n) { S.vis.wig.kettle0 = gnow; au('sfx', 'refuse'); return false; } return toKettle(n - 1, 0); }
 function make(kind, k) {
   if (!canMake() || S.view !== 'alp') return false;
@@ -250,16 +238,6 @@ function make(kind, k) {
   for (const e of r.events) if (e.type === 'made') { S.vis.madeT[e.uid] = gnow + dl; if (dl) sleep(dl).then(() => au('sfx', 'press')); else au('sfx', 'press'); S.vis.pourT0 = gnow; S.vis.stirT = gnow; } else unrendered(e);
   return true;
 }
-// v7: a tag tap makes the biggest batch the milk in the Kessi allows (Mutschli: all of it; Laib / Bergkäse: while the cans and the Keller last)
-function makeAll(kind) {
-  if (!canMake() || S.view !== 'alp') return false;
-  let n = 0;
-  for (let g = 0; g < 8 && S.st.kettles[0].pending; g++) { S.vis.hopDelay = n * 160; if (!(n ? makeQuiet(kind) : make(kind))) break; n++; }
-  S.vis.hopDelay = 0;
-  return n > 0;
-}
-function makeQuiet(kind) { const P = S.st.kettles[0].pending, need = kind === 'mutschli' ? 1 : kind === 'laib' ? 2 : 3; if (P < need || (kind !== 'mutschli' && E.freeSlot(S.st) < 0)) return false; return make(kind); }
-
 // ---------------------------------------------------------------- the day: the OFFEN sign, the sales reveal (<= 6 s, tap to skip)
 function hopOutWagon(uid, to) {
   const s = wagonDrop(uid); if (!s) return;
@@ -275,31 +253,13 @@ function hopOut(uid, to, where) {
   v.hops.push({ sprite: it.sprite, variant: it.variant, x0: r.x, y0: r.y, x1, y1, t: gnow, dur: 900, s: 1 });
   delete v.rec[uid];
 }
-// v7: OFFEN fills any free shelf spot from the wagon, dearest first (what you stocked by hand stays), then the day plays by itself:
+// v7.1: OFFEN sells only what the player put on the shelf (bible §A); then the day plays by itself:
 // the sales, the dusk, the cash box counting itself, and the slide back up to the alp for the evening
-function dearestStack() {
-  const st = S.st, L = E.ladders(st), on = {};
-  st.shelf.forEach((it, i) => { const g = E.goodOf(st, 'shelf', i).good; on[g] = (on[g] || 0) + 1; });
-  let best = null, bp = 0;
-  for (const z of stacksOf(st)) { const p = (L[z.good] || [])[on[z.good] || 0] || 0; if (p > bp) { bp = p; best = z.good; } }
-  return best;
-}
-async function autoStock() {
-  let n = 0;
-  for (let g = 0; g < 8 && S.st.shelf.length < E.shelfCap(S.st); g++) {
-    const good = dearestStack(); if (!good) break;
-    if (!stockOne(good, true)) break; n++;
-    await sleep(140);
-  }
-  if (n) await sleep(260);
-  return n;
-}
 async function closeDay() {
   if (!canMake() || S.view !== 'hut') return false;
   S.busy = true; S.lastInput = gnow; S.vis.note2Done = gnow;
   au('sfx', 'signFlip'); S.vis.wig.sign = gnow + 350;
-  await tween(350, t => { S.sign = t; });
-  try { await autoStock(); } finally { S.busy = false; }
+  try { await tween(350, t => { S.sign = t; }); } finally { S.busy = false; }
   const pre = S.st, res = E.act(pre, { t: 'close' }); if (!res.ok) return false;
   // the reveal can never hang the game: a real-time watchdog speeds it up, then finishes it from the events
   const tok = { done: false, res };

@@ -12,7 +12,8 @@
  * One Kessi (v6). A wheel out of the cellar (wagon, shelf) holds no slot (slot -1); coming back it takes any free slot or stays on the wagon.
  * Heu (v6.1): bales bought one per buy{id:'heu'} in the evening (heuPer by day), stacked up to hayMax. Each night every cow on the alp eats one,
  *   oldest first ('ate'). An unfed cow gives no milk next morning ('hungry'); unfed two nights running she leaves ('cowLeft'; never the last cow).
- * Score (v6 §C): Einkommen (sales + orders) + Hof (price paid for upgrades and cows still owned) + Ruf% x 3. Stars by TUNE.stars.
+ * Score (v7.1): (Geld = cash at the end + Hof = line items owned at the price paid, starting cows at cowCost) x (1 + orders filled/posted).
+ *   tally() also keeps the old fields (einkommen, ruf, rufBonus = the order bonus). Stars by TUNE.stars.
  * Helpers: ladders kindOf tierOf goodOf stacks kettleCap cellarCap cowCap shelfCap cost canBuy score tally stars heuPer cellarValue findFill openOrders orderPay TUNE
  */
 (function (root) {
@@ -33,20 +34,20 @@
     tiers: [[0, 1, 'jung'], [2, 3, 'halbhart'], [4, 1e9, 'alt']],
     bergAge: 4, bergKeller: 2,
     mutschliKeeps: 2, kuehlMutschli: 2, kuehlMilk: 1,
-    kettle: [2, 4, 6], cellar: [3, 6, 12], meadow: [3, 5], schildRungs: [0, 1, 2], shelf: [5], extraDrop: 0, // v7: shelf is one row of 5 (brett cut); // extra rungs (sign, Sunday) continue the last drop times extraDrop
+    kettle: [2, 4, 6], cellar: [3, 6, 12], meadow: [3, 5, 7], schildRungs: [0, 1, 2], shelf: [5], extraDrop: 0, // v7: shelf is one row of 5 (brett cut); // extra rungs (sign, Sunday) continue the last drop times extraDrop
     // id: start level, max level, costs per next level, requirement
     ups: {
-      kessi: { lv0: 1, max: 3, costs: [30, 80] },
+      kessi: { lv0: 1, max: 3, costs: [30, 60] },
       keller: { lv0: 1, max: 3, costs: [50, 120] },
-      weide: { lv0: 1, max: 2, costs: [40] },
+      weide: { lv0: 1, max: 3, costs: [40, 80] },
       schild: { lv0: 1, max: 3, costs: [30, 45] },
       kuehl: { lv0: 0, max: 1, costs: [20] }
     },
     heu: [[8, 2], [16, 3], [1e9, 4]], // price of a bale: up to day 8 2.-, up to 16 3.-, then 4.-
-    startHay: 2, hayMax: 12, hungryLeave: 2,
-    stars: [400, 1050, 1650], rufK: 3, // star thresholds (1 = Ätti's mark); below shake = Ätti shakes his head
-    shake: 250,
-    cowCost: 25, cowStep: 5,
+    startHay: 2, hayMax: 14, hungryLeave: 2,
+    stars: [300, 700, 1400], rufK: 3, // v7.1: score = (Geld + Hof) x (1 + fill) // star thresholds (1 = Ätti's mark); below shake = Ätti shakes his head
+    shake: 200,
+    cowCost: 20, cowStep: 0, // v7.1: one flat price, so cows six and seven pay for the big Kessi
     // v6 regulars: a new order every 2 days from day 2, every day from day 10, one or two a day from day 16; at most 4 open; due <= last day
     orderFirst: 2, orderDaily: 10, orderDouble: 16, orderDoubleP: 0.5, orderLast: 22, orderOpenMax: 4, orderDue: [6, 7], orderPayK: 1.4, orderTrustK: 0.25,
     orderBuyers: ['Hotel am See', 'Familie Caflisch', 'Skihaus Scharmoin', 'Restaurant Lai', 'Pfarrhaus Lantsch'],
@@ -58,7 +59,7 @@
         ['alt', 'alt', 'berg', 'mutschli'], ['halbhart', 'alt', 'jung', 'mutschli'], ['berg', 'halbhart', 'mutschli', 'milch']] // trust 2 adds a fifth
     },
     orderExtra: { early: 'mutschli', mid: 'jung', late: 'halbhart' },
-    target: 400, // Ätti's mark
+    target: 300, // Ätti's mark (= the first star)
     startCows: ['Bella', 'Nora'],
     cowNames: ['Wachtel', 'Albula', 'Wanda', 'Fiona', 'Stella', 'Nelke']
   };
@@ -163,17 +164,32 @@
   }
   function wheelValue(w) { var g = wheelGood(w); return g === 'reift' ? 0 : TUNE.ladders[g][0]; }
   function cellarValue(st) { return st.cellar.reduce(function (s, w) { return s + (w.pending ? 0 : wheelValue(w)); }, 0); }
-  // Hof: the price paid for every upgrade and every cow still owned
-  function hof(st) {
-    var h = 0;
-    for (var id in TUNE.ups) { var u = TUNE.ups[id]; for (var l = u.lv0; l < st.lv[id]; l++) h += u.costs[l - u.lv0]; }
-    st.cows.concat(st.cowsPending).forEach(function (c) { if (c.name !== st.cowLeaves) h += c.paid || 0; });
-    return h;
+  // Hof (v7.1): line items of everything owned, each at the price paid. Every upgrade level is a line; the cows are one line,
+  // bought cows at their price, the starting cows at TUNE.cowCost; a cow leaving tonight no longer counts.
+  var UPLABEL = { kessi: 'Kessi', keller: 'Keller', weide: 'Weide', schild: 'Schild', kuehl: 'Kühlschrank' };
+  function hofItems(st) {
+    var items = [];
+    for (var id in TUNE.ups) {
+      var u = TUNE.ups[id];
+      for (var l = u.lv0; l < st.lv[id]; l++) items.push({ id: id, lv: l + 1, label: u.max > 1 ? UPLABEL[id] + ' Stufe ' + (l + 1) : UPLABEL[id], value: u.costs[l - u.lv0] });
+    }
+    var n = 0, v = 0;
+    st.cows.concat(st.cowsPending).forEach(function (c) { if (c.name === st.cowLeaves) return; n++; v += c.paid || TUNE.cowCost; });
+    if (n) items.push({ id: 'kuh', lv: n, label: n === 1 ? '1 Kuh' : n + ' Kühe', value: v });
+    return items;
   }
+  function hof(st) { return hofItems(st).reduce(function (a, it) { return a + it.value; }, 0); }
   function ruf(st) { return st.posted ? Math.round(100 * st.filledN / st.posted) : 0; }
+  // Score (v7.1): (Geld + Hof) x (1 + share of orders filled). 0 posted counts as 100%.
   function tally(st) {
-    var t = { einkommen: st.earned, hof: hof(st), ruf: ruf(st), filled: st.filledN, posted: st.posted, kessi: kettleCap(st, 0), cows: st.cows.length };
-    t.rufBonus = t.ruf * TUNE.rufK; t.score = t.einkommen + t.hof + t.rufBonus; t.stars = stars(t.score); return t;
+    var items = hofItems(st), hofTotal = items.reduce(function (a, it) { return a + it.value; }, 0);
+    var pct = st.posted ? st.filledN / st.posted : 1, subtotal = st.cash + hofTotal, faktor = 1 + pct;
+    var t = { einkommen: st.earned, hof: hofTotal, ruf: ruf(st), filled: st.filledN, posted: st.posted, kessi: kettleCap(st, 0), cows: st.cows.length,
+      geld: st.cash, hofItems: items, hofTotal: hofTotal, subtotal: subtotal,
+      fill: { done: st.filledN, posted: st.posted, pct: Math.round(100 * pct) }, faktor: Math.round(faktor * 100) / 100 };
+    t.score = Math.round(subtotal * faktor); t.rufBonus = t.score - subtotal; t.stars = stars(t.score);
+    var nx = TUNE.stars[t.stars]; t.next = nx === undefined ? null : { stars: t.stars + 1, need: nx - t.score };
+    return t;
   }
   function stars(sc) { var n = 0; TUNE.stars.forEach(function (x) { if (sc >= x) n++; }); return n; }
   function score(st) { return tally(st).score; }
@@ -481,7 +497,7 @@
   var API = {
     TUNE: TUNE, GOODS: GOODS, UPGRADES: UPGRADES, newRun: newRun, act: act, ladders: ladders, kindOf: kindOf, tierOf: tierOf, wheelGood: wheelGood,
     goodOf: goodOf, stacks: stacks, kettleCap: kettleCap, cellarCap: cellarCap, cowCap: cowCap, shelfCap: shelfCap, bergOk: bergOk, cost: cost, canBuy: canBuy,
-    score: score, tally: tally, stars: stars, hof: hof, ruf: ruf, heuPer: heuPer, ordersToday: ordersToday, cellarValue: cellarValue, freeSlot: freeSlot, cowsTotal: cowsTotal, findFill: findFill, openOrders: openOrders, orderPay: orderPay
+    score: score, tally: tally, stars: stars, hof: hof, hofItems: hofItems, ruf: ruf, heuPer: heuPer, ordersToday: ordersToday, cellarValue: cellarValue, freeSlot: freeSlot, cowsTotal: cowsTotal, findFill: findFill, openOrders: openOrders, orderPay: orderPay
   };
   if (root) root.Econ = API;
   if (typeof module !== 'undefined' && module.exports) module.exports = API;

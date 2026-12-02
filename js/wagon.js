@@ -8,7 +8,12 @@
 const STACK_SPRITE = { milch: ['kanne', 1], mutschli: ['mutschli', 1], jung: ['laib', 1], halbhart: ['laib', 2], alt: ['laib', 3], berg: ['berg', 4], reift: ['berg', 4] };
 function stacksOf(st) { return E.stacks(st).map(s => ({ good: s.good, uids: s.idx.map(i => st.wagon[i].uid), n: s.n })); }
 // what the wagon shows: the live state, or the frozen pre-close load while the day plays
-function wagonStacks() { const fr = S.vis && S.vis.frozen; return fr && fr.wagon ? fr.wagon.filter(s => s.uids.length) : stacksOf(S.st); }
+function wagonStacks() {
+  const fr = S.vis && S.vis.frozen; if (fr && fr.wagon) return fr.wagon.filter(s => s.uids.length);
+  const F = S.vis && S.vis.fridge, all = stacksOf(S.st); if (!F || !F.inside.size) return all;
+  // v7.1: what sleeps in the Kühlschrank is not on the wagon
+  return all.map(s => { const uids = s.uids.filter(u => !F.inside.has(u)); return { good: s.good, uids, n: uids.length }; }).filter(s => s.n);
+}
 function wagonFreeze(pre) { return stacksOf(pre); }
 function wagonDrop(uid) { const fr = S.vis.frozen; if (!fr || !fr.wagon) return null; for (const s of fr.wagon) { const i = s.uids.indexOf(uid); if (i >= 0) { s.uids.splice(i, 1); s.n = s.uids.length; return s; } } return null; }
 function deck() { const W0 = lay().wagon, D = (A.WAGON && A.WAGON.deck) || { x: 36, w: 428 }; return { x: W0.x + D.x * W0.s, w: D.w * W0.s, y: W0.y - 140 * W0.s + ((A.WAGON && A.WAGON.standY) || 78) * W0.s }; }

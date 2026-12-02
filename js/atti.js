@@ -1,56 +1,60 @@
 /* Kässeli client: js/atti.js
- * Owns: Ätti on the farm after the tutorial (bible v6 §E): a slow stroll between a few spots on the current view, stops and looks (cows on the alp,
- *   the shelf at the hut), never on the chalk board, steps aside when you drag near him. Tap him: he tips his hat and says one line (4 s):
- *   a nudge about the current state if there is one, else a tip from the pool. Non-essential: he never blocks a game target (hit last).
+ * Owns: Ätti on the alp after the tutorial (v7.1 §C): strolls between six named spots (barn door, wagon side, Kessi, hay, fence, cows), never the same twice,
+ *   pauses 3 to 8 s facing what he looks at, 80 px clear of the screen edges, never in a cow. Tap him: he tips his hat and says one line (4 s). Hit last.
  * Exports (shared classic-script scope): ATTI_S updateAtti drawAtti attiTarget attiTap attiStepAside attiLine attiOverlapsCow (v6.1: alp only, routes around cows)
  * Consumes events: none (reads S.st)
  */
 'use strict';
-// v6.1: Ätti walks on the alp only. He picks free spots in a meadow box and never overlaps a cow: his destination avoids every cow slot,
-// and every frame his next step is checked against every cow and every cow slot (cows arrive, leave and re-lay): blocked = pause, then a detour or a new spot.
-// He keeps off the Kessi menu, the cans, the Keller rack, the ready row, the hay and the wagon (all left of x 980 or below y 880).
-const ATTI_BOX = { x0: 960, x1: 1585, y0: 612, y1: 880 }; // right of the hay stack (x <= 935)
+// v7.1 (bible §C): Ätti strolls between six named spots spread across the alp, never the same one twice in a row, pauses 3 to 8 s
+// and faces what he looks at. Every spot sits at least 80 px inside the screen, so he never walks toward an edge. He still never
+// overlaps a cow (each step is checked; blocked = pause, then another spot) and keeps off the Kühlschrank and the sign.
+const ATTI_SPOTS = [
+  { id: 'barn', x: 352, y: 628, face: -1 },   // by the barn door
+  { id: 'wagon', x: 528, y: 884, face: -1 },  // the wagon side, on the path
+  { id: 'kessi', x: 792, y: 712, face: -1 },  // beside the Kessi
+  { id: 'hay', x: 872, y: 556, face: -1 },    // above the hay stack (14 bales reach y 572)
+  { id: 'fence', x: 1064, y: 562, face: 1 },  // behind the fence
+  { id: 'cows', x: 1288, y: 562, face: 1 }    // watching the cows over the fence
+];
+const ATTI_M = 80;
 const ATTI_SCALE = { alp: .72, hut: .8 };
 const ATTI_S = { alp: null, hut: null, tipT: -1e9, line: null, lineT: -1e9, pool: 0 };
 const attiRect = (x, y, s) => ({ x: x - 30 * s, y: y - 156 * s, w: 60 * s, h: 156 * s });
 function cowRect(x, y, s) { return { x: x - 74 * s, y: y - 100 * s, w: 148 * s, h: 100 * s }; }
 const rHit = (a, b, m) => a.x < b.x + b.w + m && b.x < a.x + a.w + m && a.y < b.y + b.h + m && b.y < a.y + a.h + m;
-// the cows that are really there now (and the slots a cow could fill, for destinations)
-// the cows there now, plus the slots where a cow arrives next (bought tonight, or the next one to buy)
-function cowBoxes(all) {
+// the cows there now (hidden ones too: a cow still in the helicopter net lands there), the leavers still on the meadow
+function cowBoxes() {
   const out = []; if (!S.st) return out;
-  const n = S.st.cows.length, upto = Math.min(5, E.cowsTotal(S.st) + (all ? 1 : 0));
-  for (let i = n; i < upto; i++) { const p = cowSlot(i); out.push(cowRect(p.x, p.y, p.s)); }
-  for (const c of cows) out.push(cowRect(c.x, c.y, c.s)); // hidden ones too: a cow still in the helicopter net lands there
-  for (const nm in (S.ground || {})) { const g = S.ground[nm]; out.push(cowRect(g.x, g.y, g.s)); } // leaving cows still on the meadow
+  for (const c of cows) out.push(cowRect(c.x, c.y, c.s));
+  for (const nm in (S.ground || {})) { const g = S.ground[nm]; out.push(cowRect(g.x, g.y, g.s)); }
   return out;
 }
-// v7: he also keeps off the order post, the Kühlschrank and the Wegweiser (all left of his meadow box; checked anyway)
-function keepOff() { const L = lay(), B = L.builds, P = L.post; return [P, { x: B.kuehl.x - 50, y: B.kuehl.y - 120, w: 100, h: 122 }, { x: B.schild.x - 10, y: B.schild.y - 30, w: 130, h: B.schild.h + 40 }]; }
-function attiClear(x, y, all) {
-  if (x < ATTI_BOX.x0 || x > ATTI_BOX.x1 || y < ATTI_BOX.y0 || y > ATTI_BOX.y1) return false;
-  if (x < 990 && y > 728) return false; // the ready row
-  const r = attiRect(x, y, ATTI_SCALE.alp); if (keepOff().some(k => rHit(r, k, 10))) return false;
-  return !cowBoxes(all).some(c => rHit(r, c, 6));
+function keepOff() { const B = lay().builds, K = lay().alp.kettles[0], out = [{ x: K.x - 100, y: K.y - 150, w: 200, h: 150 }]; /* the Kessi and its frame: he walks around, never through */ if (S.st && S.st.lv.kuehl) out.push({ x: B.kuehl.x - 46, y: B.kuehl.y - 112, w: 92, h: 112 });
+  if (S.st && S.phase === 'evening') for (const g of ghosts('alp')) out.push(ghostLabel(g).rect); // never under an evening price tag
+  return out; }
+const attiX = x => clamp(x, ATTI_M, LW - ATTI_M);
+function attiClear(x, y) {
+  if (x < ATTI_M || x > LW - ATTI_M) return false;
+  const r = attiRect(x, y, ATTI_SCALE.alp); if (keepOff().some(k => rHit(r, k, 4))) return false;
+  return !cowBoxes().some(c => rHit(r, c, 4));
 }
-// the herd re-laid (a cow left, one arrived): if he now stands in a cow, he is put on a free spot before the next frame
-function attiResolve() { const a = ATTI_S.alp; if (!a || attiClear(a.x, a.y, true)) return; const [x, y] = freeSpot((S.seed || 1) * 13 + (a.k++)); a.x = x; a.y = y; a.path = []; }
-function attiOverlapsCow() { const a = ATTI_S.alp; if (!a || !attiOn()) return false; const r = attiRect(a.x, a.y, ATTI_SCALE.alp); return cowBoxes(false).some(c => rHit(r, c, 0)); }
-function pathClear(x0, y0, x1, y1) { const n = Math.max(2, Math.ceil(Math.hypot(x1 - x0, y1 - y0) / 12)); for (let i = 1; i <= n; i++) if (!attiClear(lerp(x0, x1, i / n), lerp(y0, y1, i / n), true)) return false; return true; }
+function attiOverlapsCow() { const a = ATTI_S.alp; if (!a || !attiOn()) return false; const r = attiRect(a.x, a.y, ATTI_SCALE.alp); return cowBoxes().some(c => rHit(r, c, 0)); }
+function pathClear(x0, y0, x1, y1) { const n = Math.max(2, Math.ceil(Math.hypot(x1 - x0, y1 - y0) / 12)); for (let i = 1; i <= n; i++) if (!attiClear(lerp(x0, x1, i / n), lerp(y0, y1, i / n))) return false; return true; }
 function attiOn() { return !S.tut && S.st && S.phase !== 'title' && S.phase !== 'end' && S.phase !== 'boot' && S.phase !== 'night'; }
-function freeSpot(seedK) {
-  for (let g = 0; g < 40; g++) { const x = lerp(ATTI_BOX.x0 + 20, ATTI_BOX.x1 - 10, hsh(seedK, g, 81)), y = lerp(ATTI_BOX.y0 + 10, ATTI_BOX.y1 - 10, hsh(seedK, g, 82)); if (attiClear(x, y, true)) return [x, y]; }
-  return [1560, 700];
+function attiInit() {
+  const k = Math.floor(hsh(S.seed || 1, 3, 80) * ATTI_SPOTS.length);
+  for (let g = 0; g < ATTI_SPOTS.length; g++) { const p = ATTI_SPOTS[(k + g) % ATTI_SPOTS.length]; if (attiClear(p.x, p.y)) return { x: p.x, y: p.y, spot: p.id, path: [], face: p.face, wait: 2500, walkT: 0, k: 0 }; }
+  const p = ATTI_SPOTS[0]; return { x: p.x, y: p.y, spot: p.id, path: [], face: p.face, wait: 2500, walkT: 0, k: 0 };
 }
-function attiInit() { const [x, y] = freeSpot((S.seed || 1) + 7); return { x, y, path: [], face: -1, wait: 2500, walkT: 0, k: 0 }; }
-// a route to a free spot: straight if clear, else through one waypoint that clears both legs
+// the next spot: random, never the one he stands at (or just left), reachable on a straight line or through one other spot
 function attiRoute(a, avoid) {
-  for (let g = 0; g < 24; g++) {
-    const sk = (S.seed || 1) * 31 + (a.k++);
-    let [x, y] = freeSpot(sk);
-    if (avoid && Math.hypot(x - avoid[0], y - avoid[1]) < 260) continue;
-    if (pathClear(a.x, a.y, x, y)) { a.path = [[x, y]]; return true; }
-    for (let w = 0; w < 12; w++) { const wx = lerp(ATTI_BOX.x0, ATTI_BOX.x1, hsh(sk, w, 83)), wy = lerp(ATTI_BOX.y0, ATTI_BOX.y1, hsh(sk, w, 84)); if (attiClear(wx, wy, true) && pathClear(a.x, a.y, wx, wy) && pathClear(wx, wy, x, y)) { a.path = [[wx, wy], [x, y]]; return true; } }
+  const order = ATTI_SPOTS.map((p, i) => ({ p, r: hsh((S.seed || 1) * 31 + a.k, i, 86) })).sort((u, w) => u.r - w.r).map(u => u.p);
+  a.k++;
+  for (const p of order) {
+    if (p.id === a.spot || !attiClear(p.x, p.y)) continue;
+    if (avoid && Math.hypot(p.x - avoid[0], p.y - avoid[1]) < 200) continue;
+    if (pathClear(a.x, a.y, p.x, p.y)) { a.path = [[p.x, p.y]]; a.goal = p; return true; }
+    for (const w of ATTI_SPOTS) if (w !== p && w.id !== a.spot && attiClear(w.x, w.y) && pathClear(a.x, a.y, w.x, w.y) && pathClear(w.x, w.y, p.x, p.y)) { a.path = [[w.x, w.y], [p.x, p.y]]; a.goal = p; return true; }
   }
   a.path = []; return false;
 }
@@ -58,21 +62,27 @@ function updateAtti(dt) {
   if (!attiOn()) return;
   const a = ATTI_S.alp || (ATTI_S.alp = attiInit());
   if (gnow - ATTI_S.tipT < 900) return; // he stands still while tipping his hat
-  // a cow came to where he stands (helicopter): step out of the way at once
-  if (!attiClear(a.x, a.y, true)) { const [x, y] = freeSpot((S.seed || 1) * 7 + (a.k++)); a.x = x; a.y = y; a.path = []; return; }
-  if (!a.path.length) { a.wait -= dt * 1000; if (a.wait <= 0) { attiRoute(a); a.wait = 3000 + hsh(a.k, 1, 85) * 4000; } return; }
+  // a cow came to where he stands (helicopter, a new cow): he moves to a free spot at once
+  if (!attiClear(a.x, a.y)) { const p = ATTI_SPOTS.find(q => q.id !== a.spot && attiClear(q.x, q.y)); if (p) { a.x = p.x; a.y = p.y; a.spot = p.id; a.face = p.face; } a.path = []; return; }
+  if (!a.path.length) { a.wait -= dt * 1000; if (a.wait <= 0) { attiRoute(a); a.wait = 3000 + hsh(a.k, 1, 85) * 5000; } return; }
   const t = a.path[0], dx = t[0] - a.x, dy = t[1] - a.y, d = Math.hypot(dx, dy), v = (a.fast ? 120 : 40) * dt;
   a.walkT += dt * 1000; a.face = dx >= 0 ? 1 : -1;
-  if (d <= v) { a.x = t[0]; a.y = t[1]; a.path.shift(); if (!a.path.length) { a.fast = false; a.face = a.x > 1300 ? -1 : 1; } return; }
-  const nx = a.x + dx / d * v, ny = a.y + dy / d * v;
-  if (attiClear(nx, ny, true)) { a.x = nx; a.y = ny; a.blockT = 0; }
-  else { a.blockT = (a.blockT || 0) + dt * 1000; if (a.blockT > 600) { a.blockT = 0; attiRoute(a); } } // blocked: pause, then a detour
+  if (d <= v) {
+    a.x = t[0]; a.y = t[1]; a.path.shift();
+    if (!a.path.length) { a.fast = false; const g = a.goal || ATTI_SPOTS[0]; a.spot = g.id; a.face = g.face; }
+    return;
+  }
+  const nx = attiX(a.x + dx / d * v), ny = a.y + dy / d * v;
+  if (attiClear(nx, ny)) { a.x = nx; a.y = ny; a.blockT = 0; }
+  else { a.blockT = (a.blockT || 0) + dt * 1000; if (a.blockT > 600) { a.blockT = 0; attiRoute(a); } } // blocked: pause, then another spot
 }
 function attiScreen() { const a = ATTI_S.alp; if (!a) return null; return { x: a.x, y: a.y + AY(), s: ATTI_SCALE.alp }; }
 // drawn inside the view pass: alp in screen space (we add AY), hut inside translate(0, GY)
-function drawAtti(view) {
+// layer 'back' = drawn before the fence (he stands behind it), else after the cows
+function drawAtti(view, layer) {
   if (view !== 'alp' || !attiOn() || S.view !== 'alp' && !S.sliding) return;
   const a = ATTI_S[view]; if (!a) return;
+  if ((layer === 'back') !== (a.y < lay().alp.fence.y && a.x > lay().alp.fence.x0 - 30)) return;
   const y = a.y + (view === 'alp' ? AY() : 0), s = ATTI_SCALE[view], tp = (gnow - ATTI_S.tipT) / 900;
   let pose = 'stand', frame = 0;
   if (view === S.view && tp >= 0 && tp < 1) { pose = 'tip'; frame = [0, 1, 2, 3, 3, 2, 1, 0][Math.min(7, Math.floor(tp * 8))]; }
@@ -112,13 +122,14 @@ function attiLine() {
   if (ph === 'make' && S.view === 'hut' && !st.shelf.length && st.wagon.length) { sug('shelf'); return T('a_shelf'); }
   const hung = st.cows.find(c => c.hungry); if (hung) { sug('hay'); return T('a_hungry', hung.name); }
   if ((ph === 'make' || ph === 'evening') && st.hay < st.cows.length) { sug('hay'); return T('a_hay', st.cows.length - st.hay); }
+  if (st.lv.kuehl && !ATTI_S.toldKuehl) { ATTI_S.toldKuehl = true; const P = T('a_tips'); return P[P.length - 1]; }
   const pool = T('a_tips'); return pool[(ATTI_S.pool++) % pool.length];
 }
 function attiTap() {
   if (!attiOn()) return false;
   if (gnow - ATTI_S.tipT < 900) return true;
   ATTI_S.tipT = gnow; ATTI_S.line = attiLine(); ATTI_S.lineT = now + 300;
-  const a = ATTI_S.alp; if (a) { a.path = []; a.wait = 5000; a.face = a.x > 1300 ? -1 : 1; }
+  const a = ATTI_S.alp; if (a) { a.wait = Math.max(a.wait, 5000); if (a.path.length) { a.path = []; a.spot = ''; } }
   au('sfx', 'attiHum');
   return true;
 }
