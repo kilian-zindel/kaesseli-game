@@ -95,6 +95,7 @@ function updateAtti(dt) {
   if (gnow - ATTI_S.tipT < 900) return; // he stands still while tipping his hat
   // a cow came to where he stands (helicopter, a new cow): he moves to a free spot at once
   if (!attiClear(a.x, a.y)) { const p = ATTI_SPOTS.find(q => q.id !== a.spot && attiClear(q.x, q.y)); if (p) { a.x = p.x; a.y = p.y; a.spot = p.id; a.face = p.face; } a.path = []; return; }
+  if (S.heli) return; // v8: he stands and watches the helicopter: no walk across its ear-tag line (day.js heliTagXY)
   if (!a.path.length) { a.wait -= dt * 1000; if (a.wait <= 0) { attiRoute(a); a.wait = 3000 + hsh(a.k, 1, 85) * 5000; } return; }
   const t = a.path[0], dx = t[0] - a.x, dy = t[1] - a.y, d = Math.hypot(dx, dy), v = (a.fast ? 120 : 40) * dt;
   a.walkT += dt * 1000; a.face = dx >= 0 ? 1 : -1;
@@ -117,11 +118,11 @@ function drawAtti(view, layer) {
   const y = a.y + (view === 'alp' ? AY() : 0), s = ATTI_SCALE[view], tp = (gnow - ATTI_S.tipT) / 900;
   let pose = 'stand', frame = 0;
   if (view === S.view && tp >= 0 && tp < 1) { pose = 'tip'; frame = [0, 1, 2, 3, 3, 2, 1, 0][Math.min(7, Math.floor(tp * 8))]; }
-  else if (a.path.length && !a.blockT) { pose = 'walk'; frame = Math.floor(a.walkT / 140) & 3; }
+  else if (a.path.length && !a.blockT && !S.heli) { pose = 'walk'; frame = Math.floor(a.walkT / 140) & 3; }
   if (A.drawAtti) A.drawAtti(ctx, a.x, y, s, { pose, frame, facing: a.face, variant: 'young', hat: true, fade: .18 });
   else gfill(ctx, rectPts(a.x - 20 * s, y - 150 * s, 40 * s, 150 * s), mix(PAL.barn, PAL.ink, .3), 6200, { amp: .6, mottle: false });
   // his line: a small pencil note over his head for 4 s
-  if (ATTI_S.line && view === S.view && now - ATTI_S.lineT < 4000) { // 4 s of real time, whatever the game speed
+  if (ATTI_S.line && (S.view === 'alp' || S.sliding) && now - ATTI_S.lineT < 4000) { // v8: slides with the alp (was cut while sliding up) // 4 s of real time, whatever the game speed
     const ln = ATTI_S.line, f = fHand(30), w = Math.min(560, measure(ln.replace('Ä', 'A'), f) + 36), nx = clamp(a.x - w / 2, 10, LW - w - 10), ny = y - 160 * s - 64;
     const fade = clamp((4000 - (now - ATTI_S.lineT)) / 400, 0, 1);
     ctx.save(); ctx.globalAlpha *= fade;

@@ -116,10 +116,12 @@ function drawLog() {
 }
 function logAdd(k, n) { const v = S.vis; v.log[k] = v.log[k] || { n: 0, t: gnow }; v.log[k].n += n || 1; }
 function drawUpArrow() {
-  if (S.view !== 'hut' || S.sliding || S.phase !== 'make') return;
+  if (S.cam <= 0 || S.phase !== 'make') return; // v8: fades with the camera during a slide (was: cut on / off)
   const U = lay().upArrow, cx = U.x + 44;
+  ctx.save(); ctx.globalAlpha *= S.cam;
   arrowTo(cx, U.y + U.h - 10, cx + 4, U.y + 10, 3950, 1);
   txt(T('toAlp'), cx + 22, U.y + 70, fHand(38), PAL.red);
+  ctx.restore();
 }
 
 // ---------------------------------------------------------------- HUD: tin (always the true cash), day slip
@@ -136,6 +138,7 @@ function drawSlipHud() {
   if (S.phase === 'title' || S.phase === 'boot') return;
   const s = lay().slipH, st = S.st, ev = S.phase === 'evening', end = S.phase === 'end';
   if (end && !(S.summer && S.summer.doneT)) return;
+  if (ev && S.vis.evePending) return; // v8: not at the hut before the slide up (it used to show, vanish and write in again)
   if (!ev && !end) return; // during the day the board's slip says the day; the HUD slip is the evening button
   ctx.save(); ctx.globalAlpha = .5; ctx.fillStyle = PAL.shade; lumpy(ctx, rectPts(s.x + 5, s.y + 6, s.w, s.h), 1010, 1); ctx.fill(); ctx.restore();
   gfill(ctx, rectPts(s.x, s.y, s.w, s.h), PAL.paper, 1011, { amp: 1.2, blobs: 4 });
@@ -145,7 +148,7 @@ function drawSlipHud() {
 }
 // the hay line on the evening slip (v6.1 §C): 'Heu: 3 Ballen übrig', red when it won't feed every cow tonight
 function drawHeuSlip() {
-  if (S.phase !== 'evening' || S.sliding || !S.st) return;
+  if (S.phase !== 'evening' || S.vis.evePending || !S.st) return; // v8: a HUD slip: steady through any slide, shown once the evening is on the alp
   const st = S.st, s = lay().slipH, x = s.x, y = s.y + s.h + 12, w = 224, h = 50, short = st.hay < st.cows.length;
   noteCard(x, y, w, h, 4400, -.008, PAL.paper);
   const ln = T('heuLeft', st.hay);

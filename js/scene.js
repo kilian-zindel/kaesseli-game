@@ -239,8 +239,10 @@ function drawRec(r, sprite, variant, dx, dy, sc) {
 }
 // the way down: a red pencil arrow top-left, the mirror of the hut's 'Alp' arrow
 function drawDownArrow() {
-  if (S.view !== 'alp' || S.sliding || S.phase !== 'make') return;
+  if (S.cam >= 1 || S.phase !== 'make') return; // v8: fades with the camera during a slide (was: cut on / off)
   const U = lay().alp.downArrow, cx = U.x + 44;
+  ctx.save(); ctx.globalAlpha *= 1 - S.cam;
   arrowTo(cx, U.y + 10, cx + 4, U.y + U.h - 10, 3960, 1);
   txtA(T('toHut'), cx + 22, U.y + 70, 38, PAL.red);
+  ctx.restore();
 }

@@ -70,6 +70,9 @@ function frankStart(kind, force) { // force (test hook): { out: 'hay' | 'in' }
   FRANK_S.act = { kind, view, x, y, face: x > 800 ? -1 : 1, steps, i: 0, t: gnow, walkT: 0, hide, mouse: null, pause: 0 };
   return true;
 }
+// v8: he is gone the moment his last step lands behind the edge, in the same update. (Before, the act lived one more frame with its step index
+// past the end: frankHide() found no step, so the clip was dropped and he was drawn whole at the hidden point for one frame: the 'Frank flash'.)
+function frankGone() { FRANK_S.act = null; FRANK_S.nextT = gnow + 60000 + hsh(FRANK_S.n, 2, 7720) * 120000; } // gone for 1 to 3 minutes
 function frankPos() { const a = FRANK_S.act; return a ? [a.x, a.y] : null; }
 function updateFrank(dt) {
   if (!S.st) return;
@@ -82,13 +85,13 @@ function updateFrank(dt) {
   }
   if (gnow - FRANK_S.tapT < 1800) return; // he looks at you a moment
   const s = a.steps[a.i];
-  if (!s) { FRANK_S.act = null; FRANK_S.nextT = gnow + 60000 + hsh(FRANK_S.n, 2, 7720) * 120000; return; } // gone for 1 to 3 minutes
+  if (!s) { frankGone(); return; }
   if (s.to) {
     // he pauses while Ätti crosses close in front of him (alp), then carries on
     if (a.view === 'alp' && typeof ATTI_S !== 'undefined' && ATTI_S.alp && attiOn() && Math.abs(ATTI_S.alp.x - a.x) < 70 && Math.abs(ATTI_S.alp.y - a.y) < 50 && a.pause < 4000) { a.pause += dt * 1000; return; }
     const dx = s.to[0] - a.x, dy = s.to[1] - a.y, d = Math.hypot(dx, dy), v = (a.view === 'hut' ? 120 : 46) * dt * (s.tail ? 1.25 : 1);
     a.walkT += dt * 1000; if (Math.abs(dx) > 1) a.face = dx > 0 ? 1 : -1;
-    if (d <= v) { a.x = s.to[0]; a.y = s.to[1]; a.i++; a.t = gnow; a.pause = 0; } else { a.x += dx / d * v; a.y += dy / d * v; }
+    if (d <= v) { a.x = s.to[0]; a.y = s.to[1]; a.i++; a.t = gnow; a.pause = 0; if (s.out || !a.steps[a.i]) frankGone(); } else { a.x += dx / d * v; a.y += dy / d * v; }
     return;
   }
   if (s.mouse && !a.mouse) { a.mouse = { x: s.mouse.from[0], y: s.mouse.from[1], to: s.mouse.to, t: gnow, f: 0 }; }
@@ -132,7 +135,7 @@ function frankLayer(y) { let k = 0; while (k < FRANK_GROUND.length && y >= FRANK
 function frankHide(a) { const s = a.steps[a.i]; return a.i === 0 ? a.hide[0] : s && (s.out || (a.steps[a.i + 1] && a.steps[a.i + 1].out)) ? a.hide[1] : null; }
 // drawn in the view pass, in screen space; clipped at the edge he hides behind (the barn corner, the hay, a screen edge)
 function drawFrank(view, layer) {
-  const a = FRANK_S.act; if (!a || a.view !== view || !A.drawFrank) return;
+  const a = FRANK_S.act; if (!a || a.view !== view || !A.drawFrank || !a.steps[a.i]) return; // v8: never drawn past his last step (unclipped)
   if (view === 'alp' && layer != null && frankLayer(a.y) !== layer) return;
   const oy = frankOffset(a), sc = FRANK_SC[a.view], c = frankCur();
   ctx.save();

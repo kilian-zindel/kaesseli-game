@@ -31,10 +31,23 @@ function ghostLabel(g) {
   const ps = full ? (g.id === 'heu' ? T('heuFull') : T('weideFull')) : money(g.cost), w2 = Math.max(measure(ps, fHand(38)), measure(g.label, fHand(28))) + 26, px = clamp(g.px, w2 / 2 + 6, LW - w2 / 2 - 6);
   return { full, ps, w2, px, rect: { x: px - w2 / 2, y: g.py - 74, w: w2, h: 80 } };
 }
+// v8: the '<name>, tomorrow' line of a cow bought tonight (alp space): above her dashed outline unless that crosses a cow, a dashed cow or a
+// price tag; then below her, then beside her (the first clear spot). Was always above her, and could sit on the cow standing behind.
+function tomorrowLabel(k) {
+  const st = S.st, p = cowSlot(st.cows.length + k), text = T('cowTomorrow', st.cowsPending[k].name), w = measure(text, fHand(28)), h = 26;
+  const boxes = cows.map(c => cowRect(c.x, c.y, c.s));
+  st.cowsPending.forEach((_, j) => { if (j !== k) { const q = cowSlot(st.cows.length + j); boxes.push(cowRect(q.x, q.y, q.s)); } });
+  for (const g of ghosts('alp')) { boxes.push(ghostLabel(g).rect); if (g.id === 'kuh') { const q = cowSlot(E.cowsTotal(st)); boxes.push(cowRect(q.x, q.y, q.s)); } }
+  const F = lay().alp.fence, fx = fenceEnd(st.lv.weide); boxes.push({ x: fx - 12, y: F.y - 50, w: 24, h: LH }); // the fence's end post
+  const at = (x, y) => ({ text, x, y, rect: { x: x - w / 2, y: y - h + 4, w, h } });
+  const cand = [at(p.x, p.y - 100 * p.s), at(Math.min(p.x, fx - 14 - w / 2), p.y - 100 * p.s), at(p.x, p.y + 30), at(p.x - 74 * p.s - w / 2 - 8, p.y - 40 * p.s), at(p.x + 74 * p.s + w / 2 + 8, p.y - 40 * p.s), at(p.x, p.y - 100 * p.s - 34)];
+  const ok = c => c.rect.x >= 6 && c.rect.x + c.rect.w <= LW - 6 && c.rect.y + c.rect.h <= LH - 4 && !boxes.some(b => rHit(c.rect, b, 2));
+  return cand.find(ok) || cand[0];
+}
 function drawGhosts() {
-  const dy = S.view === 'alp' ? AY() : 0, st = S.st, L = lay();
-  if (S.view === 'alp') st.cowsPending.forEach((c, k) => { const p = cowSlot(st.cows.length + k); ctx.save(); ctx.globalAlpha = .5; dashedCow(p.x, p.y + dy, p.s); ctx.restore(); txt(T('cowTomorrow', c.name), p.x, p.y + dy - 100 * p.s, fHand(28), PAL.red, { align: 'center' }); });
-  for (const g of ghosts()) {
+  const dy = AY(), st = S.st, L = lay();
+  st.cowsPending.forEach((c, k) => { const p = cowSlot(st.cows.length + k), lb = tomorrowLabel(k); ctx.save(); ctx.globalAlpha = .5; dashedCow(p.x, p.y + dy, p.s); ctx.restore(); txt(lb.text, lb.x, lb.y + dy, fHand(28), PAL.red, { align: 'center' }); });
+  for (const g of ghosts('alp')) {
     const ok = g.chk.ok, a = ok ? .8 : .4, wv = S.vis.wig['g' + g.id], wig = wv && gnow - wv < 300 ? Math.sin((gnow - wv) / 30) * 4 : 0;
     ctx.save(); ctx.translate(wig, dy);
     if (g.id === 'kessi') { const K = L.alp.kettles[0]; if (st.lv.kessi === 1) pline([[K.x + 58, K.y - 128], [K.x + 58, K.y - 200], [K.x + 72, K.y - 200], [K.x + 72, K.y - 128]], PAL.ink, 1.6, 4001, 1, a, [7, 6]); else for (let i = 0; i < 3; i++) pline(rectPts(K.x - 86, K.y - 16 - i * 14, 46, 12).concat([[K.x - 86, K.y - 16 - i * 14]]), PAL.ink, 1.4, 4002 + i, 1, a, [5, 5]); }
@@ -58,22 +71,29 @@ function drawGhosts() {
 // ---------------------------------------------------------------- Gion's pencil (first summer, day 1)
 function noteLines(lines, x, y, t0, size) { const up = clamp((gnow - t0) / 900, 0, 1); lines.forEach((ln, i) => txtA(ln, x, y + i * (size || 38), size || 38, PAL.red, { upto: clamp(up * lines.length - i, 0, 1), rot: -.012 })); return up; }
 function drawNotes() {
-  const v = S.vis, st = S.st; if (!st || S.tut || st.day !== 1 || (S.profile.summers > 0 && !Q.fresh) || S.sliding || S.busy) return;
-  // v7: the first message waits for the opening to settle, then stays on the alp for the whole first morning
-  if (S.phase === 'make' && S.view === 'alp' && gnow > S.settleT) {
+  const v = S.vis, st = S.st; if (!st || S.tut || st.day !== 1 || (S.profile.summers > 0 && !Q.fresh)) return;
+  // v8: each note starts once its view rests, then belongs to that view: it slides with it (AY / GY) and fades with the camera, never cut
+  // on / off by a slide or by the busy wait after the way up (they used to blink out for the slide and pop back after it)
+  const rest = !S.sliding && !S.busy, aA = 1 - S.cam, aH = S.cam, dyA = AY(), dyH = GY();
+  if (S.phase === 'make' && S.view === 'alp' && rest && gnow > S.settleT) {
     if (!v.noteA) v.noteA = gnow;
-    noteLines([T('attiMark', money(st.target)), T('atti2')], 470, 140, v.noteA, 40);
+    if (!v.note1 && !(v.note1Done)) v.note1 = gnow;
   }
-  if (S.phase === 'make' && S.view === 'alp' && gnow > S.settleT && !(v.note1Done && gnow - v.note1Done > 2600)) {
-    if (!v.note1) v.note1 = gnow;
-    const [x, y] = lay().alp.note, dy = AY(), up = noteLines([T('noteAlp1'), T('noteAlp2')], x, y + dy, v.note1);
+  if (S.phase === 'make' && S.view === 'hut' && rest && !v.note2Done && !v.note2) v.note2 = gnow;
+  if (S.phase !== 'make') return;
+  if (v.noteA && aA > 0) { ctx.save(); ctx.globalAlpha *= aA; noteLines([T('attiMark', money(st.target)), T('atti2')], 470, 140 + dyA, v.noteA, 40); ctx.restore(); }
+  if (v.note1 && aA > 0 && !(v.note1Done && gnow - v.note1Done > 2600)) {
+    ctx.save(); ctx.globalAlpha *= aA;
+    const [x, y] = lay().alp.note, dy = dyA, up = noteLines([T('noteAlp1'), T('noteAlp2')], x, y + dy, v.note1);
     if (v.note1Done) [T('noteAlp1'), T('noteAlp2')].forEach((ln, i) => strike(x, y + dy + i * 38 - 10, measure(ln, fHand(38)), 4100 + i, clamp((gnow - v.note1Done) / 260, 0, 1)));
-    else if (up >= 1) { arrowTo(x - 10, y + dy + 10, 676, 560 + dy, 4110, clamp((gnow - v.note1 - 900) / 400, 0, 1)); arrowTo(x + 40, y + dy + 52, 420, 770, 4111, clamp((gnow - v.note1 - 1100) / 400, 0, 1)); }
+    else if (up >= 1) { arrowTo(x - 10, y + dy + 10, 676, 560 + dy, 4110, clamp((gnow - v.note1 - 900) / 400, 0, 1)); arrowTo(x + 40, y + dy + 52, 420, 770 + dy, 4111, clamp((gnow - v.note1 - 1100) / 400, 0, 1)); }
+    ctx.restore();
   }
-  if (S.phase === 'make' && S.view === 'hut' && !v.note2Done) {
-    if (!v.note2) v.note2 = gnow;
-    const up = noteLines([T('noteHut1'), T('noteHut2')], 560, 800, v.note2);
-    if (up >= 1) arrowTo(940, 790, 930, 560, 4120, clamp((gnow - v.note2 - 900) / 400, 0, 1));
+  if (v.note2 && aH > 0 && !v.note2Done) {
+    ctx.save(); ctx.globalAlpha *= aH;
+    const up = noteLines([T('noteHut1'), T('noteHut2')], 560, 800 + dyH, v.note2);
+    if (up >= 1) arrowTo(940, 790 + dyH, 930, 560 + dyH, 4120, clamp((gnow - v.note2 - 900) / 400, 0, 1));
+    ctx.restore();
   }
 }
 // ---------------------------------------------------------------- title extras: Ätti's mark, the Allegra line, a tip, Anleitung (DE · EN is drawn on every view: drawLang)

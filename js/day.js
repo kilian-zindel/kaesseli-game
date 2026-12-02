@@ -40,11 +40,12 @@ async function tip() {
   v.tipping = false; v.cashShown = S.st.cash;
   for (const e of res.events) if (e.type !== 'tipped' && e.type !== 'orderPaid' && e.type !== 'heu') unrendered(e);
   await sleep(200);
+  v.evePending = true; // v8: the evening slips (Gute Nacht, hay) wait until the view has slid up to the alp, then write in once
   S.phase = 'evening';
   // v7: the evening is on the alp: the view slides back up by itself
   await sleep(400);
   if (S.view === 'hut') { au('sfx', 'wagon'); await slide('alp'); }
-  v.eveT = gnow;
+  v.eveT = gnow; v.evePending = false;
   S.busy = false; S.lastInput = gnow; return true;
 }
 
@@ -204,7 +205,7 @@ async function heliLeaveSeq(e) {
 function drawLeaving() {
   const dy = AY();
   for (const nm in S.ground) { const c = S.ground[nm]; A.drawSprite(ctx, c.grey ? 'cow-grey' : 'cow', c.x, c.y + dy, { seed: c.seed, scale: c.s, flip: c.flip, shadow: true, pose: { head: .2 } }); }
-  const n = S.vis && S.vis.leftNote; if (!n || S.view !== 'alp' || gnow - n.t > 12000) return;
+  const n = S.vis && S.vis.leftNote; if (!n || gnow - n.t > 12000) return; // v8: in the alp layer (slides with it), no view check that blinks it mid-slide
   const x = 640, y = 140, up = clamp((gnow - n.t) / 900, 0, 1); // v7: in the open sky, clear of the helicopter's path
   txtA(T('cowGone1', n.name), x, y + dy, 36, PAL.red, { upto: up * 2, rot: -.012 });
   txtA(T('cowGone2'), x, y + dy + 38, 36, PAL.red, { upto: up * 2 - 1, rot: -.012 });
@@ -224,7 +225,18 @@ function drawHeli() {
   }
   A.drawSprite(ctx, 'heli', H.x, H.y, { seed: 77, flip: true, pose: { rotor: H.rotor } });
   const n = Math.floor(H.tag.length * H.typed);
-  txt(H.tag.slice(0, n), 520, 870, fMono(24), PAL.ink);
+  if (!n) return;
+  const p = heliTagXY(H); txt(H.tag.slice(0, n), p[0], p[1], fMono(24), PAL.ink);
+}
+// v8: the ear-tag line goes at (520, 870) unless Ätti stands there (the wagon spot): then just right of him (or left of him near the edge).
+// He stands still while the helicopter is there (atti.js), so one pick per flight holds; re-picked only if he is moved onto it (a cow set down where he stood).
+function heliTagXY(H) {
+  const a = typeof ATTI_S !== 'undefined' && attiOn() && ATTI_S.alp, w = measure(H.tag, fMono(24)), b = a ? attiRect(a.x, a.y + AY(), ATTI_SCALE.alp) : null;
+  const rect = x => ({ x, y: 848, w, h: 28 }), clear = x => !b || !rHit(rect(x), b, 10);
+  if (H.tagXY && clear(H.tagXY[0])) return H.tagXY;
+  let x = 520;
+  if (!clear(x)) { const r = b.x + b.w + 16, l = b.x - 16 - w; x = r + w <= LW - 20 ? r : Math.max(20, l); }
+  return (H.tagXY = [x, 870]);
 }
 
 // ---------------------------------------------------------------- Alpabzug: Einkommen, Hof, Ruf, the stars, two small stats

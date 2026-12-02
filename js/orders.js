@@ -54,7 +54,7 @@ const POST_SPRITE = { milch: ['kanne', 1, .5], mutschli: ['mutschli', 1, .62], j
 function wagonMarks() {
   const have = {}; stacksOf(S.st).forEach(z => { have[z.good] = (have[z.good] || 0) + z.n; });
   const out = {};
-  for (const o of shownOrders()) if (o.status === 'open') o.items.forEach((it, k) => { if (!it.uid && have[it.good] > 0) { have[it.good]--; out[o.id + ':' + k] = 1; } });
+  for (const o of rowShown()) if (o.status === 'open') // v8: the row's own notes (shownOrders flips with the slide) o.items.forEach((it, k) => { if (!it.uid && have[it.good] > 0) { have[it.good]--; out[o.id + ':' + k] = 1; } });
   return out;
 }
 function drawOrderRow() {
