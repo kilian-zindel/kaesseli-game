@@ -9,12 +9,12 @@
 // and faces what he looks at. Every spot sits at least 80 px inside the screen, so he never walks toward an edge. He still never
 // overlaps a cow (each step is checked; blocked = pause, then another spot) and keeps off the Kühlschrank and the sign.
 const ATTI_SPOTS = [
-  { id: 'barn', x: 352, y: 628, face: -1 },   // by the barn door
+  { id: 'barn', x: 436, y: 670, face: -1 },   // v7.2: by the barn corner, on the grass in front of the stone base (base bottom y 642)
   { id: 'wagon', x: 528, y: 884, face: -1 },  // the wagon side, on the path
   { id: 'kessi', x: 792, y: 712, face: -1 },  // beside the Kessi
   { id: 'hay', x: 872, y: 556, face: -1 },    // above the hay stack (14 bales reach y 572)
-  { id: 'fence', x: 1064, y: 562, face: 1 },  // behind the fence
-  { id: 'cows', x: 1288, y: 562, face: 1 }    // watching the cows over the fence
+  { id: 'fence', x: 1064, y: 578, face: 1 },  // behind the fence
+  { id: 'cows', x: 1288, y: 578, face: 1 }    // watching the cows over the fence
 ];
 const ATTI_M = 80;
 const ATTI_SCALE = { alp: .72, hut: .8 };
@@ -33,28 +33,59 @@ function keepOff() { const B = lay().builds, K = lay().alp.kettles[0], out = [{ 
   if (S.st && S.phase === 'evening') for (const g of ghosts('alp')) out.push(ghostLabel(g).rect); // never under an evening price tag
   return out; }
 const attiX = x => clamp(x, ATTI_M, LW - ATTI_M);
+// v7.2 (bible §C): the buildings' footprints (alp space). His feet never stand inside one: below the barn's stone base with a margin, never on a sign or the fridge.
+function buildingRects() {
+  const B = lay().builds, K = lay().alp.kettles[0], st = S.st, out = [{ id: 'barn', x: 172, y: 420, w: 312, h: 222 }, { id: 'kessi', x: K.x - 100, y: K.y - 150, w: 200, h: 150 }];
+  if (st && st.lv.kuehl) out.push({ id: 'kuehl', x: B.kuehl.x - 46, y: B.kuehl.y - 112, w: 92, h: 112 });
+  if (st && st.lv.schild === 2) out.push({ id: 'schild', x: B.schild.x, y: B.schild.y, w: B.schild.w, h: B.schild.h });
+  if (st && st.lv.schild >= 3) { const r = B.wegweiser2, k = r.s / .72; out.push({ id: 'wegweiser', x: r.x - 62 * k, y: r.y - 140 * k, w: 124 * k, h: 140 * k }); }
+  return out;
+}
+function feetIn(x, y, m) { m = m || 0; const b = obstacles().builds.find(r => x > r.x - m && x < r.x + r.w + m && y > r.y - m && y < r.y + r.h + m); return b ? b.id : null; }
+function attiFeetIn() { const a = ATTI_S.alp; return a && attiOn() ? feetIn(a.x, a.y, 0) : null; } // test hook
+// the obstacles, computed once per frame (a route checks thousands of points)
+let attiObs = { t: -1 };
+function obstacles() { if (attiObs.t !== gnow || attiObs.st !== S.st) attiObs = { t: gnow, st: S.st, keep: keepOff(), cows: cowBoxes(), builds: buildingRects() }; return attiObs; }
 function attiClear(x, y) {
   if (x < ATTI_M || x > LW - ATTI_M) return false;
-  const r = attiRect(x, y, ATTI_SCALE.alp); if (keepOff().some(k => rHit(r, k, 4))) return false;
-  return !cowBoxes().some(c => rHit(r, c, 4));
+  if (feetIn(x, y, 14)) return false;
+  const O = obstacles(), r = attiRect(x, y, ATTI_SCALE.alp); if (O.keep.some(k => rHit(r, k, 4))) return false;
+  return !O.cows.some(c => rHit(r, c, 4));
 }
 function attiOverlapsCow() { const a = ATTI_S.alp; if (!a || !attiOn()) return false; const r = attiRect(a.x, a.y, ATTI_SCALE.alp); return cowBoxes().some(c => rHit(r, c, 0)); }
-function pathClear(x0, y0, x1, y1) { const n = Math.max(2, Math.ceil(Math.hypot(x1 - x0, y1 - y0) / 12)); for (let i = 1; i <= n; i++) if (!attiClear(lerp(x0, x1, i / n), lerp(y0, y1, i / n))) return false; return true; }
+// v7.2: a leg never crosses the fence line where the fence stands (he goes round its left end), every sample on grass
+function pathClear(x0, y0, x1, y1) {
+  const F = lay().alp.fence; if ((y0 - F.y) * (y1 - F.y) < 0) { const xc = lerp(x0, x1, (F.y - y0) / (y1 - y0)); if (xc > F.x0 - 30) return false; }
+  const n = Math.max(2, Math.ceil(Math.hypot(x1 - x0, y1 - y0) / 12)); for (let i = 1; i <= n; i++) if (!attiClear(lerp(x0, x1, i / n), lerp(y0, y1, i / n))) return false; return true;
+}
+// v7.2: path points between the spots, all on grass: below the sign's left side, in front of the Kessi, between the hay and the fence, at the fence's left end
+const ATTI_WAY = [[436, 836], [672, 778], [960, 704], [958, 578], [300, 700]];
 function attiOn() { return !S.tut && S.st && S.phase !== 'title' && S.phase !== 'end' && S.phase !== 'boot' && S.phase !== 'night'; }
 function attiInit() {
   const k = Math.floor(hsh(S.seed || 1, 3, 80) * ATTI_SPOTS.length);
   for (let g = 0; g < ATTI_SPOTS.length; g++) { const p = ATTI_SPOTS[(k + g) % ATTI_SPOTS.length]; if (attiClear(p.x, p.y)) return { x: p.x, y: p.y, spot: p.id, path: [], face: p.face, wait: 2500, walkT: 0, k: 0 }; }
   const p = ATTI_SPOTS[0]; return { x: p.x, y: p.y, spot: p.id, path: [], face: p.face, wait: 2500, walkT: 0, k: 0 };
 }
-// the next spot: random, never the one he stands at (or just left), reachable on a straight line or through one other spot
+// the next spot: random, never the one he stands at (or just left); v7.2: the shortest chain of clear straight legs through spots and path points (BFS)
+function attiLegs(x, y, p) {
+  const nodes = ATTI_SPOTS.map(q => [q.x, q.y]).concat(ATTI_WAY).filter(q => attiClear(q[0], q[1])), goal = [p.x, p.y];
+  if (pathClear(x, y, goal[0], goal[1])) return [goal];
+  const prev = new Map(), seen = new Set(), queue = [];
+  nodes.forEach((q, i) => { if (pathClear(x, y, q[0], q[1])) { seen.add(i); prev.set(i, -1); queue.push(i); } });
+  while (queue.length) {
+    const i = queue.shift(), q = nodes[i];
+    if (pathClear(q[0], q[1], goal[0], goal[1])) { const out = [goal]; for (let k = i; k >= 0; k = prev.get(k)) out.unshift(nodes[k]); return out.length <= 5 ? out.map(v => [v[0], v[1]]) : null; }
+    nodes.forEach((r, j) => { if (!seen.has(j) && pathClear(q[0], q[1], r[0], r[1])) { seen.add(j); prev.set(j, i); queue.push(j); } });
+  }
+  return null;
+}
 function attiRoute(a, avoid) {
   const order = ATTI_SPOTS.map((p, i) => ({ p, r: hsh((S.seed || 1) * 31 + a.k, i, 86) })).sort((u, w) => u.r - w.r).map(u => u.p);
   a.k++;
   for (const p of order) {
     if (p.id === a.spot || !attiClear(p.x, p.y)) continue;
     if (avoid && Math.hypot(p.x - avoid[0], p.y - avoid[1]) < 200) continue;
-    if (pathClear(a.x, a.y, p.x, p.y)) { a.path = [[p.x, p.y]]; a.goal = p; return true; }
-    for (const w of ATTI_SPOTS) if (w !== p && w.id !== a.spot && attiClear(w.x, w.y) && pathClear(a.x, a.y, w.x, w.y) && pathClear(w.x, w.y, p.x, p.y)) { a.path = [[w.x, w.y], [p.x, p.y]]; a.goal = p; return true; }
+    const legs = attiLegs(a.x, a.y, p); if (legs) { a.path = legs; a.goal = p; return true; }
   }
   a.path = []; return false;
 }

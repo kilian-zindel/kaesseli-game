@@ -61,13 +61,13 @@ function act() {
   return 'wait';
 }
 window.__GAME = {
-  v: 7.1,
+  v: 7.2,
   get S() { return S; }, get phase() { return S.phase; }, get st() { return S.st; }, get view() { return S.view; },
   act, targets, devState, get unrendered() { return S.unrendered; },
   get speed() { return S.speed; }, set speed(x) { S.speed = clamp(+x || 1, .25, 16); },
   get seed() { return S.seed; }, get busy() { return S.busy || S.sliding; },
-  get tut() { return S.tut ? { step: S.tut.i, id: tutStep() && tutStep().id, target: tutTarget() } : null; },
-  tutSkip: () => tutSkip(), attiTap: () => attiTap(), atti: () => ATTI_S, frank: () => FRANK_S, frankStart: k => frankStart(k), frankTap: () => frankTap(), attiOverlap: () => attiOverlapsCow(),
+  get tut() { return S.tut ? { step: S.tut.i, id: tutStep() && tutStep().id, target: tutTarget(), targets: tutTargets(), info: !!(tutStep() && tutStep().info), text: !!(tutStep() && tutStep().text), drawn: !!S.tut.drawn, note: tutNoteRect() } : null; },
+  tutSkip: () => tutSkip(), attiTap: () => attiTap(), atti: () => ATTI_S, frank: () => FRANK_S, frankStart: (k, f) => frankStart(k, f), frankTap: () => frankTap(), attiOverlap: () => attiOverlapsCow(), attiFeetIn: () => attiFeetIn(),
   begin, goUp, goDown, toKettle, pullCan, make, kettleTap, wagonGo, miniTap, pickFill, buyHayTonight, dismissPopup, loadCan, loadReady, loadWheel, tapStack, dragStack, unstock, fillOrder, pullForOrder, closeDay, tip, buy, nextDay, slide, restart, setLang,
   toScreen: (x, y) => [x * scale + offX, y * scale + offY], layout: () => lay(),
   _dbg: () => ({ waits: waits.length, tws: tws.length, gnow, phase: S.phase, busy: S.busy, sliding: S.sliding, boost: S.boost })

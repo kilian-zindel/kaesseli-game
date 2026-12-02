@@ -8,21 +8,35 @@
 // world coords: alp space on the alp (+ AY() on screen), hut space at the hut (+ GY()); scale .6 on the alp, 1.6 at the hut (the hut view is zoomed in)
 const FRANK_SC = { alp: .6, hut: 1.6 }; // v7.1: 1.6x the old 1.0 at the hut (~130 px sitting on screen)
 const FRANK_S = { act: null, nextT: null, tapT: -1e9, n: 0 };
-const fHide = { barn: { x: 478, y: 648, keep: 1 }, wall: { x: 742, y: 786, keep: -1 } }; // keep 1 = visible right of x, -1 = visible left of x
-function hayEdge() { const H = lay().alp.hay, b = (A.BALES && A.BALES.w) || 44; return S.st && S.st.hay > 0 ? { x: H.x - 2 * b * H.s + 6, y: H.y + 4, keep: -1 } : null; }
+// v7.2 (bible §B): he only vanishes behind a real vertical edge that covers him down to his feet, with his feet just above that object's ground line,
+// or at a screen edge. keep 1 = visible right of x, -1 = visible left of x.
+//   alp: the barn's right corner (ground y 634; only without the fridge, which stands in front of that corner), the hay stack's left side
+//   (only with 9+ bales, three rows tall at the left column, ground y 660), else the right screen edge along the lane behind the fence (y 576).
+//   hut: the right screen edge along the bottom lane (in front of the cash box bench); he sits in front of the store, clear of the chalkboard.
+const fHide = { barn: { x: 477, y: 630, keep: 1 }, fenceR: { x: 1600, y: 576, keep: -1 }, hutR: { x: 1600, y: 884, keep: -1 } };
+function hayEdge() { const H = lay().alp.hay, b = (A.BALES && A.BALES.w) || 44; return S.st && S.st.hay >= 9 ? { x: H.x - 2 * b * H.s + 4, y: H.y - 4, keep: -1 } : null; }
+// the alp side he comes from: the barn corner unless the fridge stands in front of it, then the fence lane from the right screen edge
+function alpEnter() { return S.st && S.st.lv.kuehl ? fHide.fenceR : fHide.barn; }
+// the way in / out for an alp edge: [hidden start, first visible point]
+function alpWay(e) {
+  if (e === fHide.barn) return [[e.x - 40, e.y], [e.x + 36, e.y + 2]];
+  if (e === fHide.fenceR) return [[e.x + 50, e.y], [1400, e.y], [958, e.y], [958, 690]]; // along behind the fence, then down left of it and right of the hay
+  return [[e.x + 44, e.y], [e.x - 34, e.y]]; // the hay: behind its left side
+}
 function frankAllowed() {
   const st = S.st; if (!st || S.sliding) return false;
   if (S.tut && st.day === 1) return false; // never on the tutorial's first day
   return S.phase === 'make' || S.phase === 'evening' || S.phase === 'dawn' || S.phase === 'day' || S.phase === 'dusk';
 }
-// Ätti near the alp lane (x 430..860, below y 600) or walking to such a spot: the alp acts wait
+// Ätti where Frank sits, or walking there: the alp acts wait
 function attiInLane() {
   const a = typeof ATTI_S !== 'undefined' && ATTI_S.alp; if (!a || !attiOn()) return false;
-  const near = (x, y) => x > 430 && x < 860 && y > 600;
+  // v7.2: only where he sits (in front of the Kessi) or the walk-down beside the hay; on the way he just pauses at Ätti's feet
+  const near = (x, y) => (x > 520 && x < 760 && y > 680 && y < 800) || (x > 900 && x < 1010 && y > 600 && y < 720);
   return near(a.x, a.y) || a.path.some(p => near(p[0], p[1]));
 }
 // one act = a list of steps: walk to a point, hold a pose for a time, or a scripted bit (the mouse)
-function frankStart(kind) {
+function frankStart(kind, force) { // force (test hook): { out: 'hay' | 'in' }
   const r = k => hsh(FRANK_S.n, k, 7700 + (S.seed || 1) % 997);
   FRANK_S.n++;
   const view = S.view;
@@ -32,27 +46,28 @@ function frankStart(kind) {
   }
   if ((kind === 'stroll' || kind === 'hunt') && (view !== 'alp' || attiInLane() || S.phase === 'evening')) return false; // the evening price tags stand in his lane
   if ((kind === 'sitHut' || kind === 'strollHut') && view !== 'hut') return false;
-  const B = fHide.barn, Wl = fHide.wall, he = hayEdge();
+  const he = hayEdge(), Hr = fHide.hutR;
   let steps, x, y, hide;
-  if (kind === 'stroll') {
-    const mx = 600 + r(2) * 70, out = he && r(3) < .6 ? he : B;
-    x = B.x - 30; y = B.y; hide = [B, out];
-    steps = [{ to: [B.x + 40, B.y + 30] }, { to: [mx, 738] }, { pose: 'sit', ms: 1200 }, { pose: 'lick', ms: 3200 + r(4) * 1500 }, { pose: 'sit', ms: 900 },
-      { to: out === B ? [B.x + 40, B.y + 30] : [out.x - 30, out.y + 20] }, { to: out === B ? [B.x - 40, B.y] : [out.x + 40, out.y] }];
-  } else if (kind === 'hunt') {
-    const from = he || { x: 830, y: 742 };
-    x = B.x - 30; y = B.y; hide = [B, he || B];
-    steps = [{ to: [B.x + 40, B.y + 30] }, { to: [600, 738] }, { pose: 'sit', ms: 1300, mouse: { from: [from.x - 4, Math.max(from.y + 20, 700)], to: [690, 742] } }, { pose: 'sit', ms: 900, face: 1 },
-      { pose: 'crouch', ms: 1500 }, { pounce: [684, 742], ms: 480 }, { pose: 'crouch', ms: 500, caught: true }, { pose: 'sit', ms: 1400, tail: 1 },
-      { to: [B.x + 40, B.y + 30], tail: 1 }, { to: [B.x - 40, B.y], tail: 1 }];
+  if (kind === 'stroll' || kind === 'hunt') {
+    const inE = alpEnter(), outE = force && force.out ? (force.out === 'hay' && he ? he : inE) : he && r(3) < .6 ? he : inE, wIn = alpWay(inE), wOut = alpWay(outE).slice().reverse();
+    x = wIn[0][0]; y = wIn[0][1]; hide = [inE, outE];
+    const walkIn = wIn.slice(1).map(p => ({ to: p })), walkOut = wOut.map((p, i) => i === wOut.length - 1 ? { to: p, out: 1 } : { to: p });
+    if (kind === 'stroll') {
+      const mx = 600 + r(2) * 70;
+      steps = walkIn.concat([{ to: [mx, 738] }, { pose: 'sit', ms: 1200 }, { pose: 'lick', ms: 3200 + r(4) * 1500 }, { pose: 'sit', ms: 900 }], walkOut);
+    } else {
+      const from = he || { x: 830, y: 742 };
+      steps = walkIn.concat([{ to: [600, 738] }, { pose: 'sit', ms: 1300, mouse: { from: [from.x - 4, Math.max(from.y + 20, 700)], to: [690, 742] } }, { pose: 'sit', ms: 900, face: 1 },
+        { pose: 'crouch', ms: 1500 }, { pounce: [684, 742], ms: 480 }, { pose: 'crouch', ms: 500, caught: true }, { pose: 'sit', ms: 1400, tail: 1 }], walkOut.map(s => Object.assign({ tail: 1 }, s)));
+    }
   } else if (kind === 'sitHut') {
-    x = Wl.x + 150; y = Wl.y; hide = [Wl, Wl];
-    steps = [{ to: [650, Wl.y + 6] }, { pose: 'sit', ms: 7000 + r(5) * 6000, curl: 1 }, { pose: 'lick', ms: 3000 }, { pose: 'sit', ms: 5000 + r(6) * 5000, curl: 1 }, { to: [Wl.x + 160, Wl.y] }];
+    x = Hr.x + 90; y = Hr.y; hide = [Hr, Hr];
+    steps = [{ to: [1330, Hr.y] }, { to: [1186, 814] }, { pose: 'sit', ms: 7000 + r(5) * 6000, curl: 1 }, { pose: 'lick', ms: 3000 }, { pose: 'sit', ms: 5000 + r(6) * 5000, curl: 1 }, { to: [1330, Hr.y] }, { to: [Hr.x + 90, Hr.y], out: 1 }];
   } else if (kind === 'strollHut') {
-    x = Wl.x + 150; y = Wl.y; hide = [Wl, Wl];
-    steps = [{ to: [560 + r(7) * 60, 800] }, { pose: 'sit', ms: 1000 }, { pose: 'lick', ms: 3500 }, { pose: 'sit', ms: 1500, curl: 1 }, { to: [Wl.x + 160, Wl.y] }];
+    x = Hr.x + 90; y = Hr.y; hide = [Hr, Hr];
+    steps = [{ to: [1330, Hr.y] }, { to: [1030 + r(7) * 90, 830] }, { pose: 'sit', ms: 1000 }, { pose: 'lick', ms: 3500 }, { pose: 'sit', ms: 1500, curl: 1 }, { to: [1330, Hr.y] }, { to: [Hr.x + 90, Hr.y], out: 1 }];
   } else return false;
-  FRANK_S.act = { kind, view, x, y, face: kind.endsWith('Hut') ? -1 : 1, steps, i: 0, t: gnow, walkT: 0, hide, mouse: null, pause: 0 };
+  FRANK_S.act = { kind, view, x, y, face: x > 800 ? -1 : 1, steps, i: 0, t: gnow, walkT: 0, hide, mouse: null, pause: 0 };
   return true;
 }
 function frankPos() { const a = FRANK_S.act; return a ? [a.x, a.y] : null; }
@@ -109,13 +124,20 @@ function frankRect() {
   const sc = FRANK_SC[a.view], h = (A.FRANK && A.FRANK.hit) || { x: -40, y: -76, w: 80, h: 78 }, oy = frankOffset(a) - (a.hop || 0) * sc;
   return { x: a.x + h.x * sc, y: a.y + oy + h.y * sc, w: h.w * sc, h: h.h * sc };
 }
-// drawn in the view pass, in screen space; clipped at the edge he hides behind (the barn, the hut wall, the hay)
-function drawFrank(view) {
+// v7.2: the alp is drawn back to front; Frank goes in the layer of his feet: 0 behind the fence (y < 584), 1 behind the builds (< 642),
+// 2 behind the Kessi (< 652), 3 behind the hay (< 660), 4 in front of all of them. The hut: one layer.
+const FRANK_GROUND = [584, 642, 652, 660];
+function frankLayer(y) { let k = 0; while (k < FRANK_GROUND.length && y >= FRANK_GROUND[k]) k++; return k; }
+// the edge he hides behind right now: the first step (walking out of hiding) and the last two (walking back in)
+function frankHide(a) { const s = a.steps[a.i]; return a.i === 0 ? a.hide[0] : s && (s.out || (a.steps[a.i + 1] && a.steps[a.i + 1].out)) ? a.hide[1] : null; }
+// drawn in the view pass, in screen space; clipped at the edge he hides behind (the barn corner, the hay, a screen edge)
+function drawFrank(view, layer) {
   const a = FRANK_S.act; if (!a || a.view !== view || !A.drawFrank) return;
+  if (view === 'alp' && layer != null && frankLayer(a.y) !== layer) return;
   const oy = frankOffset(a), sc = FRANK_SC[a.view], c = frankCur();
   ctx.save();
-  const hz = (a.i === 0 ? a.hide[0] : a.i >= a.steps.length - 2 ? a.hide[1] : null);
-  if (hz) { ctx.beginPath(); if (hz.keep > 0) ctx.rect(hz.x, -2000, 4000, 6000); else ctx.rect(-2000, -2000, hz.x + 2000, 6000); ctx.clip(); }
+  const hz = frankHide(a);
+  if (hz) { ctx.beginPath(); if (hz.keep > 0) ctx.rect(hz.x, -2000, 6000, 6000); else ctx.rect(-2000, -2000, hz.x + 2000, 6000); ctx.clip(); }
   if (a.mouse && !a.mouse.gone && A.drawMouse) A.drawMouse(ctx, a.mouse.x, a.mouse.y + oy, sc * 1.5, { frame: a.mouse.f, facing: a.mouse.to[0] < a.mouse.x ? -1 : 1 });
   A.drawFrank(ctx, a.x, a.y + oy - (a.hop || 0) * sc, sc, { pose: c.pose, frame: c.frame, facing: a.face, tail: c.tail, blink: c.blink, seed: 7001 });
   ctx.restore();

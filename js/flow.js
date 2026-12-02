@@ -16,7 +16,7 @@ function ghosts(view) {
     const x0 = fenceEnd(st.lv.weide), x1 = fenceEnd(st.lv.weide + 1); add('weide', T('up_weide'), { x: x0 + 4, y: Al.fence.y - 120, w: Math.max(96, x1 - x0 - 8), h: 150 }, (x0 + x1) / 2, Al.fence.y - 76);
     const n = E.cowsTotal(st);
     { const H = Al.hay, chk = E.canBuy(st, 'heu'); out.push({ id: 'heu', label: T('up_heu'), cost: E.cost(st, 'heu'), chk, hit: { x: H.x - 80, y: H.y - 110, w: 160, h: 122 }, px: H.x + 10, py: H.y + 84, heu: true }); }
-    if (n < 5 && st.cowQueue.length) { const p = cowSlot(n); add('kuh', st.cowQueue[0], { x: p.x - 80, y: p.y - 170, w: 160, h: 180 }, p.x, p.y - 80 * p.s); }
+    if (n < Math.max(...E.TUNE.meadow) && st.cowQueue.length) /* v7.2: up to the biggest pasture (was a hardcoded 5); at cowCap the ghost says 'pasture full' */ { const p = cowSlot(n); add('kuh', st.cowQueue[0], { x: p.x - 80, y: p.y - 170, w: 160, h: 180 }, p.x, p.y - 80 * p.s); }
     // v7: the Kühlschrank beside the barn and the sign / Wegweiser on the path are bought on the alp too
     const B = L.builds;
     add('kuehl', T('up_kuehl'), { x: B.kuehl.x - 46, y: B.kuehl.y - 118, w: 92, h: 120 }, B.kuehl.x, B.kuehl.y - 128);

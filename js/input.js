@@ -8,7 +8,7 @@
 // v6: DE · EN on every view; during the tutorial only the highlighted target (and Überspringen, DE · EN) answers
 function targets() {
   const all = rawTargets(); if (!S.tut) return all;
-  return all.filter(t => t.kind === 'lang' || t.kind === 'skip' || t.kind === 'popup' || tutAllows(t));
+  return all.filter(t => t.kind === 'lang' || t.kind === 'skip' || t.kind === 'popup' || t.kind === 'tutnote' || tutAllows(t));
 }
 function rawTargets() {
   const out = [], st = S.st, ph = S.phase; if (!st || S.sliding) return out;
@@ -16,6 +16,7 @@ function rawTargets() {
   if (S.vis && S.vis.popup && !S.vis.popup.outT) { out.push({ id: 'popup', kind: 'popup', x: -offX / scale, y: -offY / scale, w: W / scale, h: H / scale }); return out; }
   if (ph !== 'boot') out.push(Object.assign({ id: 'lang', kind: 'lang' }, langRect()));
   if (S.tut && ph !== 'title' && ph !== 'end') out.push(Object.assign({ id: 'skip', kind: 'skip' }, tutSkipRect()));
+  { const s = S.tut && tutStep(), nr = s && s.info && tutNoteRect(); if (nr) out.push(Object.assign({ id: 'tutnote', kind: 'tutnote' }, nr)); } // v7.2: an info note waits for a tap on it, even mid-animation
   if (ph === 'title') { out.push(Object.assign({ id: 'anleitung', kind: 'anleitung' }, anleitungRect())); out.push({ id: 'start', kind: 'start', x: 0, y: 0, w: LW, h: LH }); return out; }
   if (ph === 'end') { if (S.summer && S.summer.doneT) out.push(Object.assign({ id: 'restart', kind: 'restart' }, lay().slipH)); return out; }
   if (S.busy || ph === 'day' || ph === 'heli' || ph === 'night') return out;
@@ -43,7 +44,7 @@ function rawTargets() {
     cows.forEach((c, i) => { if (!S.hideCows.has(c.name)) out.push({ id: 'cow' + i, kind: 'cow', i, cx: c.x, cy: c.y + dyA - 50 * c.s, r: Math.max(44, 64 * c.s) }); });
   } else {
     if (ph === 'make') {
-      rowShown().forEach(o => { const r = noteRectOf(o.id); if (r && o.status === 'open') out.push(Object.assign({ id: 'order-' + o.id, kind: 'order', order: o.id }, r)); });
+      hutShown().slice().reverse().forEach(o => { const r = noteRectOf(o.id); if (r && o.status === 'open') out.push(Object.assign({ id: 'order-' + o.id, kind: 'order', order: o.id }, r)); }); // v7.2: full notes left of the board, newest on top
       if (ph === 'make') {
         shelfModel().forEach((it, i) => { if (it) out.push(Object.assign({ id: 'shelf' + i, kind: 'shelf', i, uid: it.uid }, L.shelf[i])); });
         out.push(Object.assign({ id: 'sign', kind: 'sign' }, signHit()));
@@ -71,7 +72,7 @@ function onDown(ev) {
   try { cv.setPointerCapture(ev.pointerId); } catch (e) { }
   au('init'); S.lastInput = gnow;
   const lt = hitTarget(x, y);
-  if (lt && (lt.kind === 'lang' || lt.kind === 'skip' || lt.kind === 'popup')) { activate(lt); return; } // always reachable, even mid-animation
+  if (lt && (lt.kind === 'lang' || lt.kind === 'skip' || lt.kind === 'popup' || lt.kind === 'tutnote')) { activate(lt); return; } // always reachable, even mid-animation
   if (S.phase === 'day') { S.boost = 6; return; } // tap to skip the reveal
   if (S.busy && S.phase !== 'title') { S.boost = 4; return; }
   const t = lt; if (!t) { tutMiss(x, y); return; }
@@ -116,6 +117,7 @@ function activate(t) {
     case 'anleitung': begin(true); break;
     case 'lang': setLang(LANG() === 'en' ? 'de' : 'en'); au('sfx', 'pick'); break;
     case 'skip': tutSkip(); break;
+    case 'tutnote': tutAck(); break;
     case 'popup': dismissPopup(); break;
     case 'wagon': if (now - (S.stackT || -1e9) < 400) break; wagonGo(); break; // v7.1: a wagon tap right after a stack tap is a miss, not travel
     case 'atti': attiTap(); break;
@@ -194,7 +196,8 @@ function draw() {
   const tOut = S.titleOutT ? clamp((gnow - S.titleOutT) / 700, 0, 1) : 1;
   // the alp (skipped when it is off screen)
   if (S.cam < 1) {
-    drawAtti('alp', 'back'); drawFence(st.lv.weide); drawAlpRack(); drawAlpBuilds(); drawFrank('alp'); drawHay(); drawKettles(); drawStir(); drawGauges();
+    // v7.2: Frank in the layer of his feet (frank.js frankLayer); the Kessi before the hay (they never overlap) so he can walk between them
+    drawAtti('alp', 'back'); drawFrank('alp', 0); drawFence(st.lv.weide); drawAlpRack(); drawFrank('alp', 1); drawAlpBuilds(); drawFrank('alp', 2); drawKettles(); drawStir(); drawFrank('alp', 3); drawHay(); drawFrank('alp', 4); drawGauges();
     drawCows(); drawLeaving(); drawAtti('alp'); drawReady(); drawCans(); drawAlpHops();
     if (S.phase === 'evening' && S.view === 'alp' && !S.sliding) drawGhosts();
     if (S.view === 'alp' || S.sliding) drawChoice();
@@ -205,7 +208,7 @@ function draw() {
   if (S.cam > 0 && dyG < LH) {
     blitLayer(Ls.ground, dyG);
     ctx.save(); ctx.translate(0, dyG);
-    drawBoard(); drawShelf(); drawSign(); drawBox(); drawChalkTake(); drawCoins(); drawPaidSlips(); drawLog();
+    drawBoard(); drawShelf(); drawSign(); drawBox(); drawHutOrders(); drawChalkTake(); drawCoins(); drawPaidSlips(); drawLog();
     drawHops();
     ctx.restore();
     drawFrank('hut');

@@ -1,7 +1,7 @@
 /* Kässeli client: js/orders.js
- * Owns: the order notes. v7.1: one row of small notes along the top of both views (goods as sprites, tick = filled, faint ring = on the wagon now, due day, pay, '+N' queued);
+ * Owns: the order notes. v7.2: full notes at the hut, left of the board (drawHutOrders); the mini row only on the alp. v7.1: one row of small notes along the top of both views (goods as sprites, tick = filled, faint ring = on the wagon now, due day, pay, '+N' queued);
  *   on the alp a tap only wiggles; at the hut a tap (or a drop) puts ONE fitting item on the note (wagon first, then shelf). The morning popup (one tap dismisses all), the blush pay slips at the tip.
- * Exports (shared classic-script scope): rowShown rowRect noteRectOf orderRect orderAt drawOrderRow drawNoteFace drawPaidSlips fillOrder pickFill pullForOrder miniTap orderEvent ordersPaid drawPopup
+ * Exports (shared classic-script scope): rowShown rowRect hutShown drawHutOrders noteRectOf orderRect orderAt drawOrderRow drawNoteFace drawPaidSlips fillOrder pickFill pullForOrder miniTap orderEvent ordersPaid drawPopup
  * Consumes events: order orderMissed orderGone (dawn), ticked filled (fill), orderPaid (tip)
  */
 'use strict';
@@ -9,25 +9,57 @@
 // ending left of the evening slip and the tin. A filled note folds into the Kässeli box; '+N' = waiting in the queue or beyond the row.
 function rowOrders() {
   const v = S.vis;
-  return S.st.orders.filter(o => o.status === 'open' || (o.status === 'filled' && S.view === 'hut' && gnow - (v.foldT[o.id] || -1e9) < 650));
+  return S.st.orders.filter(o => o.status === 'open');
 }
 function rowShown() { return rowOrders().slice(0, lay().row.max); }
 function rowRect(j, n) { const R = lay().row; n = n == null ? rowShown().length : n; return { x: R.x1 - (n - j) * (R.w + R.gap) + R.gap, y: R.y, w: R.w, h: R.h }; }
-// the drawn rect of an order's mini note (smoothed x), or null when it is not in the row
-function noteRectOf(id) { const os = rowShown(), j = os.findIndex(o => o.id === id); if (j < 0) return null; const r = rowRect(j, os.length), x = S.vis.rowX[id]; return x != null ? Object.assign(r, { x }) : r; }
+// v7.2 (bible §E): at the hut the open orders hang as full notes (212 x 162, the pre-v7.1 look) in the free strip left of the chalkboard,
+// above the wagon: a zigzag fan, each newer note a little lower and overlapping the one before, newest on top; past 4 a '+N'. Hut space.
+const HUT_NOTES = { max: 4, x: [16, 232], y0: 168, dy: 118, w: 212, h: 162 };
+function hutOrders() { const v = S.vis; return S.st.orders.filter(o => o.status === 'open' || (o.status === 'filled' && gnow - (v.foldT[o.id] || -1e9) < 650)); }
+function hutShown() { return hutOrders().slice(0, HUT_NOTES.max); }
+function hutRect(j) { const N = HUT_NOTES; return { x: N.x[j % 2], y: N.y0 + j * N.dy, w: N.w, h: N.h }; }
+const hutView = () => S.view === 'hut' && !S.sliding;
+// the drawn rect of an order's note on the current view (smoothed), or null when it is not shown
+function noteRectOf(id) {
+  if (hutView()) { const os = hutShown(), j = os.findIndex(o => o.id === id); if (j < 0) return null; const r = hutRect(j), p = S.vis.hutXY && S.vis.hutXY[id]; return p ? Object.assign(r, { x: p[0], y: p[1] }) : r; }
+  const os = rowShown(), j = os.findIndex(o => o.id === id); if (j < 0) return null; const r = rowRect(j, os.length), x = S.vis.rowX[id]; return x != null ? Object.assign(r, { x }) : r;
+}
+function shownOrders() { return hutView() ? hutShown() : rowShown(); }
 function orderRect(i) { const o = S.st.orders[i]; return (o && noteRectOf(o.id)) || rowRect(0, 1); }
-// the open order note under a screen point (hut drops), or null
-function orderAt(x, y) { for (const o of rowShown()) { if (o.status !== 'open') continue; const r = noteRectOf(o.id); if (r && inRect(x, y, r)) return o; } return null; }
+// the open order note under a screen point (hut drops), or null; the top (newest) note wins
+function orderAt(x, y) { const os = shownOrders(); for (let k = os.length - 1; k >= 0; k--) { const o = os[k]; if (o.status !== 'open') continue; const r = noteRectOf(o.id); if (r && inRect(x, y, r)) return o; } return null; }
+function drawHutOrders() {
+  const v = S.vis, st = S.st, L = lay(); if (!st) return;
+  if ((S.phase === 'day' || S.phase === 'dusk' || S.phase === 'evening') && Object.keys(v.log).length) return; // the night's log stands there then
+  const os = hutShown(), dt = Math.min(.05, (gnow - (v.hutT || gnow)) / 1000); v.hutT = gnow; v.hutXY = v.hutXY || {};
+  os.forEach((o, j) => {
+    const t = hutRect(j), p0 = v.hutXY[o.id], k = clamp(dt * 9, 0, 1);
+    v.hutXY[o.id] = p0 ? [lerp(p0[0], t.x, k), lerp(p0[1], t.y, k)] : [t.x, t.y];
+    const r = { x: v.hutXY[o.id][0], y: v.hutXY[o.id][1], w: t.w, h: t.h };
+    const fold = o.status === 'filled' ? clamp((gnow - (v.foldT[o.id] || -1e9)) / 650, 0, 1) : 0;
+    if (fold >= 1) return;
+    const wv = v.wig['o' + o.id], wig = wv && gnow - wv < 300 ? Math.sin((gnow - wv) / 30) * 4 : 0, cx = r.x + r.w / 2, cy = r.y + r.h / 2;
+    ctx.save();
+    if (fold > 0) { const f = easeInOut(fold); ctx.translate(lerp(0, L.box.x - cx, f), lerp(0, L.box.y - 60 - cy, f)); ctx.translate(cx, cy); ctx.scale(1 - f * .8, 1 - f * .85); ctx.translate(-cx, -cy); }
+    ctx.translate(wig, 0);
+    drawNoteFace(o, r, j);
+    ctx.restore(); ctx.restore();
+  });
+  const q = st.orderQueue.length + Math.max(0, hutOrders().filter(o => o.status === 'open').length - os.filter(o => o.status === 'open').length);
+  if (q) { const r = hutRect(Math.max(0, os.length - 1)); txt('+' + q, os.length ? r.x + r.w - 6 : r.x + 20, os.length ? r.y + r.h + 42 : r.y + 40, fHand(40), PAL.red, { align: os.length ? 'right' : 'left' }); }
+}
 const POST_SPRITE = { milch: ['kanne', 1, .5], mutschli: ['mutschli', 1, .62], jung: ['laib', 1, .66], halbhart: ['laib', 2, .66], alt: ['laib', 3, .66], berg: ['berg', 4, .66] };
 // how many of each good the wagon holds now, handed out to the notes' open items in row order (a faint ring = it is on the wagon)
 function wagonMarks() {
   const have = {}; stacksOf(S.st).forEach(z => { have[z.good] = (have[z.good] || 0) + z.n; });
   const out = {};
-  for (const o of rowShown()) if (o.status === 'open') o.items.forEach((it, k) => { if (!it.uid && have[it.good] > 0) { have[it.good]--; out[o.id + ':' + k] = 1; } });
+  for (const o of shownOrders()) if (o.status === 'open') o.items.forEach((it, k) => { if (!it.uid && have[it.good] > 0) { have[it.good]--; out[o.id + ':' + k] = 1; } });
   return out;
 }
 function drawOrderRow() {
-  if (!S.st || S.phase === 'title' || S.phase === 'end' || S.phase === 'boot') return;
+  if (!S.st || S.phase === 'title' || S.phase === 'end' || S.phase === 'boot' || S.cam >= 1) return; // v7.2: no top row at the hut
+  ctx.save(); ctx.globalAlpha *= 1 - S.cam;
   const v = S.vis, st = S.st, os = rowShown(), marks = wagonMarks(), L = lay(), dt = Math.min(.05, (gnow - (v.rowT || gnow)) / 1000); v.rowT = gnow;
   os.forEach((o, j) => {
     const r = rowRect(j, os.length), p = clamp((gnow - (v.postT[o.id] || -1e9)) / 450, 0, 1);
@@ -54,6 +86,7 @@ function drawOrderRow() {
   });
   const q = st.orderQueue.length + Math.max(0, rowOrders().filter(o => o.status === 'open').length - os.filter(o => o.status === 'open').length);
   if (q) { const r = rowRect(0, os.length || 1); txt('+' + q, r.x - 12, r.y + 48, fHand(36), PAL.red, { align: 'right' }); }
+  ctx.restore();
 }
 // one full note (212 x 162 at r), used on the hut post and in the morning popup; leaves one ctx.save open (noteCard)
 function drawNoteFace(o, r, i) {
@@ -124,7 +157,7 @@ function pullForOrder(orderId) {
   return fillOrder(orderId, f.from, f.ref);
 }
 // v7.1: on the alp a note only wiggles (bible §B: no auto-load)
-function miniTap(orderId) { S.vis.wig['o' + orderId] = gnow; au('sfx', 'note'); return true; }
+function miniTap(orderId) { S.vis.wig['o' + orderId] = gnow; if (S.tut) S.tut.ack = true; /* v7.2: the tutorial's circled note */ au('sfx', 'note'); return true; }
 async function orderEvent(e) {
   const v = S.vis;
   if (e.type === 'order') { v.orderT[e.id] = gnow + 1300; v.newOrder = S.st.day; au('sfx', 'slip'); await sleep(200); }
