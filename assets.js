@@ -712,13 +712,17 @@
 
   // ---- v6.1: Kessi picture tags, the stirring paddle, steam, hay bales
   var GOODS_IDX = { mutschli: 0, laib: 1, berg: 2 }, TAGC = mix(PAL.paper, PAL.barn, 0.07);
-  function drawKessiTagBody(ctx, seed, gi, cans, st) {
+  // v8: the bare tag (string loop, card, hole) is shared with the oven's bake tag (js/garden-art.js)
+  function drawTagBase(ctx, seed) {
     // short string loop over the hole
     stroke(ctx, [[44, 14], [47, 2], [53, 2], [56, 14]], mix(PAL.barn, PAL.paper, 0.35), 1.3, seed + 1);
     var tag = [[28, 10], [72, 10], [92, 28], [92, 96], [8, 96], [8, 28]];
     ctx.save(); ctx.globalAlpha = 0.45; ctx.fillStyle = PAL.shade; lumpy(ctx, tag.map(function (p) { return [p[0] + 3, p[1] + 3]; }), seed + 2, 0.8); ctx.fill(); ctx.restore();
     gfill(ctx, tag, TAGC, seed + 3, { amp: 0.8, blobs: 3 });
     dot(ctx, 50, 18, 4.6, mix(PAL.paper, PAL.barn, 0.3)); dot(ctx, 50, 18, 2.4, mix(PAL.paper, PAL.stone, 0.15));
+  }
+  function drawKessiTagBody(ctx, seed, gi, cans, st) {
+    drawTagBase(ctx, seed);
     // the good itself, standing on an invisible line at y 68
     ctx.save();
     if (st === 2) ctx.globalAlpha = 0.45;
@@ -1131,7 +1135,7 @@
     ellipsePts: ellipsePts, shadow: shadow, stroke: stroke, dot: dot, grainTile: grainTile,
     OFFEN: OFFEN, WAGON: WAGON, drawOffen: drawOffen, drawWagon: drawWagon, drawBrett: drawBrett, drawKuehl: drawKuehl, drawWegweiser2: drawWegweiser2,
     ATTI: ATTI, drawAtti: drawAtti, drawAttiHead: drawAttiHead,
-    KESSITAG: KESSITAG, drawKessiTag: drawKessiTag, drawPaddle: drawPaddle, drawSteam: drawSteam, BALES: BALES, drawBale: drawBale, drawBaleStack: drawBaleStack, drawStar: drawStar, drawHighlight: drawHighlight,
+    KESSITAG: KESSITAG, drawKessiTag: drawKessiTag, drawTagBase: drawTagBase, fadeBox: fadeBox, drawPaddle: drawPaddle, drawSteam: drawSteam, BALES: BALES, drawBale: drawBale, drawBaleStack: drawBaleStack, drawStar: drawStar, drawHighlight: drawHighlight,
     FRANK: FRANK, drawFrank: drawFrank, drawMouse: drawMouse
   };
   // ?atti=young picks the young Ätti everywhere (the client can also set A.ATTI_VARIANT)

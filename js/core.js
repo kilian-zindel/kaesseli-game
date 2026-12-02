@@ -19,7 +19,7 @@ const Q = {
   tut: QS.has('tut'), notut: QS.has('notut') // ?tut: start the tutorial at once; ?notut: never offer it
 };
 // ?mock=v8[&scene=1..6][&tree=b]: the v8 art mockup (bible-v8 §I), static hand-placed scenes; null in normal play (js/mock8.js)
-const MOCK8 = QS.get('mock') === 'v8' ? { scene: Math.max(1, Math.min(6, +(QS.get('scene') || 1) || 1)), tree: QS.get('tree') === 'b' ? 'B' : null } : null;
+const MOCK8 = QS.get('mock') === 'v8' ? { scene: Math.max(1, Math.min(7, +(QS.get('scene') || 1) || 1)), tree: QS.get('tree') === 'b' ? 'B' : null } : null;
 if (Q.fresh && PF) { try { PF.setMemoryOnly(true); PF.reset(); } catch (e) { } }
 
 // ---------------------------------------------------------------- fonts

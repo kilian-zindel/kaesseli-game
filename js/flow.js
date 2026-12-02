@@ -20,8 +20,9 @@ function ghosts(view) {
     // v7: the Kühlschrank beside the barn and the sign / Wegweiser on the path are bought on the alp too
     const B = L.builds;
     if (!MOCK8) add('kuehl', T('up_kuehl'), { x: B.kuehl.x - 46, y: B.kuehl.y - 118, w: 92, h: 120 }, B.kuehl.x, B.kuehl.y - 128);
-    if (st.lv.schild === 1) add('schild', T('up_schild2'), { x: B.schild.x - 4, y: B.schild.y - 6, w: B.schild.w + 8, h: B.schild.h + 8 }, 566, 800);
-    else add('schild', T('up_schild3'), { x: B.wegweiser2.x - 52, y: B.wegweiser2.y - 126, w: 104, h: 128 }, 566, 800);
+    if (MOCK8) { /* v8 §J: the sign upgrade is gone */ }
+    else if (st.lv.schild === 1) add('schild', T('up_schild2'), { x: B.schild.x - 4, y: B.schild.y - 6, w: B.schild.w + 8, h: B.schild.h + 8 }, 566, 800);
+    else if (!MOCK8) add('schild', T('up_schild3'), { x: B.wegweiser2.x - 52, y: B.wegweiser2.y - 126, w: 104, h: 128 }, 566, 800);
     if (MOCK8) mockGhosts(out);
   }
   return out;
@@ -254,7 +255,7 @@ function make(kind, k) {
   if (!canMake() || S.view !== 'alp') return false;
   k = 0;
   const r = apply({ t: 'make', kind });
-  if (!r.ok) { au('sfx', 'refuse'); const c = lay().alp.kettles[k].choice.find(x => x.id === kind) || lay().alp.kettles[k].choice[0]; say(/^need/.test(r.why) ? T('nCans', +r.why.split(' ')[1]) : r.why === 'keller voll' ? T('kellerFull') : r.why === 'locked' ? T('locked') : r.why, c.x + c.w / 2, c.y - 40); return false; }
+  if (!r.ok) { au('sfx', 'refuse'); const c = choicesFor(S.st).find(x => x.id === kind) || lay().alp.kettles[k].choice[0]; say(/^need/.test(r.why) ? T('nCans', +r.why.split(' ')[1]) : r.why === 'keller voll' ? T('kellerFull') : r.why === 'locked' ? T('locked') : r.why, c.x + c.w / 2, c.y - 40); return false; }
   const dl = S.vis.hopDelay || 0;
   for (const e of r.events) if (e.type === 'made') { S.vis.madeT[e.uid] = gnow + dl; if (dl) sleep(dl).then(() => au('sfx', 'press')); else au('sfx', 'press'); S.vis.pourT0 = gnow; S.vis.stirT = gnow; } else unrendered(e);
   return true;

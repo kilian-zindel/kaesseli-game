@@ -1,9 +1,10 @@
-/* Kässeli client: js/garden-art.js (v8 art, bible-v8 §D). Pure drawing, no state.
+/* Kässeli client: js/garden-art.js (v8 art, bible-v8 §D + §J). Pure drawing, no state.
  * Every new thing is cut from the same paper as the barn: flat matte gouache (gfill), mottle on, no outlines,
- * exactly one shadow plane (lower right), one flat ground shadow. Nothing bobs, nothing glows.
- * Registers sprites in KAssets.MANIFEST: tree (variant 1 = A, 2 = B), apple, egg, hen (variant = 1 + look + pose*3), zopf, waehe, ofen.
- * Exports on KAssets.G8: TREE drawTree treeApplePos drawTreeApples drawGroundApples drawHen HEN_LOOKS HEN_POSES drawNest drawEgg
- *   OVEN drawOven drawOvenGhost drawOvenSlots drawOvenFire drawOvenGlowPatch drawZopf drawWaehe drawBakeOutline
+ * exactly one shadow plane (lower right), one flat ground shadow. Nothing bobs. The one written exception (§J): the lit oven's
+ * furnace light at night, built from flat hard-edged stepped shapes at falling alpha (no blur, no gradient).
+ * Registers sprites in KAssets.MANIFEST: tree (variant 1 = A, 2 = B), apple, egg, hen (variant = 1 + look + pose*3), zopf, waehe, ofen, baketag (1 zopf, 2 waehe).
+ * Exports on KAssets.G8: TREE drawTree treeCrownRect treeApplePos drawTreeApples drawGroundApples drawHen HEN_LOOKS HEN_POSES drawNest drawEgg
+ *   OVEN drawOven drawOvenGhost ovenDotPos drawOvenDots drawBakeTag ovenTagXY drawOvenFire fireFrame drawOvenLight drawZopf drawWaehe
  */
 (function (root) {
   'use strict';
@@ -22,23 +23,28 @@
   const C = {
     trunk: mix(PAL.barn, PAL.stone, .25), trunkD: mix(PAL.barn, PAL.ink, .25),
     crown: mix(PAL.sage, PAL.ink, .32), crownD: mix(PAL.sage, PAL.ink, .46),
-    apple: mix(PAL.ochre, PAL.sage, .3), cheek: mix(PAL.red, PAL.barn, .3), stalk: PAL.barn,
+    apple: PAL.red, appleD: mix(PAL.red, PAL.ink, .28), cheek: mix(PAL.red, PAL.barn, .3), stalk: PAL.barn,
     straw: mix(PAL.ochre, PAL.paper, .25), strawT: mix(PAL.ochre, PAL.barn, .1),
     egg: PAL.paper, eggD: mix(PAL.paper, PAL.stone, .2),
     beak: mix(PAL.ochre, PAL.paper, .3), comb: mix(PAL.red, PAL.barn, .3), leg: mix(PAL.ochre, PAL.barn, .4),
     stone: mix(PAL.stone, PAL.paper, .3), stoneD: mix(PAL.stone, PAL.ink, .15), slab: mix(PAL.stone, PAL.ink, .2), mouth: mix(PAL.barn, PAL.ink, .5),
-    log: mix(PAL.barn, PAL.ink, .4), fireB: mix(PAL.red, PAL.barn, .2), fireM: PAL.ochre, fireF: mix(PAL.ochre, PAL.paper, .45),
+    log: mix(PAL.barn, PAL.ink, .55), fireB: PAL.red, fireM: mix(PAL.ochre, PAL.paper, .2), fireF: mix(PAL.ochre, PAL.paper, .75),
+    ember: mix(PAL.red, PAL.barn, .45), warm: mix(PAL.ochre, PAL.red, .3), glowM: mix(PAL.red, PAL.ochre, .72), glowC: mix(PAL.ochre, PAL.paper, .55),
     crust: mix(PAL.ochre, PAL.barn, .3), braid: mix(PAL.ochre, PAL.paper, .25), crustD: mix(PAL.ochre, PAL.barn, .5),
     rim: mix(PAL.ochre, PAL.barn, .35), custard: mix(PAL.ochre, PAL.paper, .35), slice: mix(PAL.ochre, PAL.paper, .1)
   };
 
   // ------------------------------------------------------------ the old apple tree (ONE). Local coords: trunk base = (0, 0), alp-space offsets from §D
-  // crown: three ellipses (abs (850,535) (808,556) (918,548) around the trunk base (880,652)), one fill, flat-ish wavy underside
-  const TREE = { base: [880, 652], box: [256, 190], org: [134, 180], ell: [[-30, -117, 72, 50], [-72, -96, 40, 32], [38, -104, 46, 38]], clipY: -64, k: { A: 1, B: .78 },
+  // crown: three ellipses (abs (850,535) (808,556) (918,548) around the trunk base (880,652)), one fill, flat-ish wavy underside.
+  // v8 §J: it towers: variant A = 1.35x §D's crown about its main ellipse, lifted 48 px (top ~y 420, underside ~y 558, x ~734..1000); B = the old .78 study.
+  const TREE = { base: [880, 652], box: [300, 264], org: [156, 250], ell: [[-30, -117, 72, 50], [-72, -96, 40, 32], [38, -104, 46, 38]], clipY: -64, k: { A: 1.35, B: .78 }, lift: { A: 48, B: 0 }, tk: { A: 1.55, B: 1 },
     spots: [[-62, -70], [-30, -60], [6, -76], [40, -66], [68, -82]] };
+  const tK = v => TREE.k[v] || TREE.k.A, tL = v => TREE.lift[v] != null ? TREE.lift[v] : TREE.lift.A;
+  // a point of the authored (§D) crown, moved to the variant's crown
+  function tPt(p, v) { const E1 = TREE.ell[0], k = tK(v); return [E1[0] + (p[0] - E1[0]) * k, E1[1] + (p[1] - E1[1]) * k - tL(v)]; }
   function crownGeom(v) {
-    const k = TREE.k[v] || 1, E1 = TREE.ell[0], es = TREE.ell.map(e => [e[0], e[1], e[2] * k, e[3] * k]);
-    const clipY = E1[1] + (TREE.clipY - E1[1]) * k, cx = -25, cy = E1[1] + 8 * k, pts = [], N = 84;
+    const k = tK(v), es = TREE.ell.map(e => tPt(e, v).concat([e[2] * k, e[3] * k]));
+    const clipY = tPt([0, TREE.clipY], v)[1], cx = tPt([-25, 0], v)[0], cy = es[0][1] + 8 * k, pts = [], N = 96;
     for (let i = 0; i < N; i++) {
       const a = i / N * Math.PI * 2, dx = Math.cos(a), dy = Math.sin(a); let best = 0;
       for (const e of es) {
@@ -47,46 +53,50 @@
         if (D >= 0) best = Math.max(best, (-qb + Math.sqrt(D)) / (2 * qa));
       }
       let x = cx + dx * best, y = cy + dy * best;
-      const wave = clipY + Math.sin(x / 9) * 1.6 + A.jit(911, 1, x / 30) * 4; // apple crowns spread, flat underneath
+      const wave = clipY + Math.sin(x / 11) * 2 + A.jit(911, 1, x / 34) * 5; // apple crowns spread, flat underneath
       if (y > wave) y = wave;
       pts.push([x, y]);
     }
     return { pts, clipY, k };
   }
   function drawTreeBody(g, v) {
-    const G = crownGeom(v);
-    shadow(g, -8, 4, 74, 9, 801);
-    const cp = gfill(g, G.pts, C.crown, 803 + (v === 'B' ? 7 : 0), { amp: 5, step: 14, blobs: 9 });
+    const G = crownGeom(v), tk = TREE.tk[v] || 1, X = p => p.map(q => [q[0] * tk, q[1]]);
+    shadow(g, -6, 4, 74 * tk * 1.15, 10, 801);
+    // trunk + fork first (the crown's underside sits over their tops), then the crown, then the limbs' last 18..24 px over the crown
+    const top = G.clipY - 32, tr = X([[-9, 2], [9, 2], [3, -50], [0, -64], [-6, -64], [-12, -50]]);
+    const main = X([[-6, -60], [0, -62], [4, top + 4], [1, top - 2], [-4, top + 2]]);
+    const lx = -22 * G.k, limb = X([[-11, -54], [-6, -60], [lx + 4, top + 3], [lx - 1, top - 1], [lx - 3, top + 4]]);
+    const trunk = () => {
+      gfill(g, limb, C.trunk, 811, { amp: .6, mottle: false });
+      plane(g, limb, X([[-9, -52], [-4, -62], [lx + 4, top - 4], [lx + 8, top - 4]]), C.trunkD, 812);
+      gfill(g, main, C.trunk, 813, { amp: .6, mottle: false });
+      plane(g, main, X([[-1, -54], [2, -66], [6, top], [1.6, top]]), C.trunkD, 814);
+      gfill(g, tr, C.trunk, 815, { amp: .8, blobs: 3 });
+      plane(g, tr, X([[3, 6], [12, 6], [4, -66], [-1, -66]]), C.trunkD, 816);
+    };
+    const cp = gfill(g, G.pts, C.crown, 803 + (v === 'B' ? 7 : 0), { amp: 5 * G.k, step: 14 * G.k, blobs: 11 });
     // the one plane: lower right of the crown
-    const py = G.clipY - 28 * G.k;
+    const py = G.clipY - 28 * G.k, kx = x => -30 + (x + 30) * G.k;
     g.save(); A.pathOf(g, cp, true); g.clip();
-    g.fillStyle = C.crownD; A.lumpy(g, [[-35, G.clipY + 10], [-36, py + 22 * G.k], [-26, py + 6], [-4, py], [30, py - 4 * G.k], [70, py - 2], [110, py + 6], [110, G.clipY + 10]], 806, 2.4, 10); g.fill();
+    g.fillStyle = C.crownD; A.lumpy(g, [[kx(-35), G.clipY + 12], [kx(-36), py + 22 * G.k], [kx(-26), py + 6], [kx(-4), py], [kx(30), py - 4 * G.k], [kx(70), py - 2], [kx(110), py + 6], [kx(110), G.clipY + 12]], 806, 2.4 * G.k, 10); g.fill();
     g.restore();
-    // trunk: tapered, leaning 6 px left; ONE fork; both limbs run 18 to 24 px up into the crown (drawn over it)
-    const top = G.clipY - 21, tr = [[-9, 2], [9, 2], [3, -46], [0, -58], [-6, -58], [-12, -46]];
-    const main = [[-6, -54], [0, -56], [4, top + 4], [1, top - 2], [-4, top + 2]];
-    const limb = [[-11, -50], [-6, -54], [-25, top + 3], [-30, top - 1], [-31, top + 4]];
-    gfill(g, limb, C.trunk, 811, { amp: .6, mottle: false });
-    plane(g, limb, [[-9, -48], [-4, -56], [-25, top - 4], [-21, top - 4]], C.trunkD, 812);
-    gfill(g, main, C.trunk, 813, { amp: .6, mottle: false });
-    plane(g, main, [[-1, -50], [2, -60], [6, top], [1.6, top]], C.trunkD, 814);
-    gfill(g, tr, C.trunk, 815, { amp: .8, blobs: 3 });
-    plane(g, tr, [[3, 6], [12, 6], [4, -60], [-1, -60]], C.trunkD, 816);
+    trunk();
   }
   add('tree', TREE.box, [TREE.org[0] / TREE.box[0], TREE.org[1] / TREE.box[1]], (g, s, p, v) => { g.save(); g.translate(TREE.org[0], TREE.org[1]); drawTreeBody(g, v === 2 ? 'B' : 'A'); g.restore(); });
   // (x, y) = trunk base; o: {variant 'A'|'B', sway: -1..1 (the shake: 2 frames, a small lean of the whole tree)}
   function drawTree(g, x, y, o) { o = o || {}; return A.drawSprite(g, 'tree', x, y, { res: RK, seed: 800, variant: o.variant === 'B' ? 2 : 1, rot: (o.sway || 0) * .02 }); }
+  // the crown's box in alp space, (x, y) = trunk base (label checks)
+  function treeCrownRect(x, y, v) { const P = crownGeom(v || 'A').pts, xs = P.map(p => p[0]), ys = P.map(p => p[1]); return { x: x + Math.min(...xs), y: y + Math.min(...ys), w: Math.max(...xs) - Math.min(...xs), h: Math.max(...ys) - Math.min(...ys) }; }
   function treeApplePos(i, variant) {
-    const s = TREE.spots[i], k = TREE.k[variant] || 1, c = TREE.ell[0];
-    return [c[0] + (s[0] - c[0]) * k, c[1] + (s[1] - c[1]) * k + 5]; // hung half over the crown edge
+    const p = tPt(TREE.spots[i], variant || 'A'); return [p[0], p[1] + 6]; // hung half over the crown edge
   }
-  function drawTreeApples(g, x, y, n, variant) { for (let i = 0; i < Math.min(5, n); i++) { const p = treeApplePos(i, variant); drawApple(g, x + p[0], y + p[1], { seed: 820 + i, rot: (hsh(i, 3, 821) - .5) * .5 }); } }
+  function drawTreeApples(g, x, y, n, variant) { for (let i = 0; i < Math.min(5, n); i++) { const p = treeApplePos(i, variant); drawApple(g, x + p[0], y + p[1], { seed: 820 + i, rot: (hsh(i, 3, 821) - .5) * .5, scale: 1.15 }); } }
 
-  // ------------------------------------------------------------ apple (box 12 x 11, anchor .5, 1): an old Gravensteiner, yellow green with one flat cheek
+  // ------------------------------------------------------------ apple (box 12 x 11, anchor .5, 1). v8 §J: Swiss-flag red (PAL.red, as the flag), one small darker plane lower right
   function drawAppleBody(g, seed) {
     const body = [[6, 2.2], [8.6, 1.4], [11, 3], [11.8, 6.4], [10.4, 9.6], [6.4, 10.8], [2.2, 10], [.4, 6.6], [1.2, 3], [3.6, 1.4]];
     const bp = gfill(g, body, C.apple, seed, { amp: .3, step: 3, mottle: false, brush: false });
-    g.save(); A.pathOf(g, bp, true); g.clip(); g.fillStyle = C.cheek; A.lumpy(g, [[5.4, 0], [13, 0], [13, 7.6], [9.6, 7.2], [6.6, 4.6]], seed + 1, .4, 3); g.fill(); g.restore();
+    g.save(); A.pathOf(g, bp, true); g.clip(); g.fillStyle = C.appleD; A.lumpy(g, [[13, 4.6], [13, 13], [3.6, 13], [5.4, 10.2], [9.4, 8.6]], seed + 1, .4, 3); g.fill(); g.restore();
     gfill(g, [[5.6, -1.6], [7.4, -1.8], [7.2, 2.4], [5.8, 2.4]], C.stalk, seed + 2, { amp: .15, mottle: false, brush: false });
   }
   add('apple', [12, 11], [.5, 1], (g, s) => drawAppleBody(g, s));
@@ -104,12 +114,14 @@
   const HEN_BODY = [[3, 6], [9, 14], [16, 12], [24, 8], [27, 3], [31, 6], [30, 11], [33, 17], [28, 24], [16, 25], [8, 20]];
   function drawHenBody(g, seed, look, pose) {
     const col = HEN_COL[look] || HEN_COL[0], wing = mix(col, PAL.ink, .15), sd = 860 + look * 20;
-    if (pose === 4) { // roost: legs hidden, sunk 6 px, head tucked in: a lump with a stub tail and a speck of comb
-      const lump = [[4, 18], [9, 21], [16, 18.5], [22, 16.5], [26, 15], [29.5, 16.5], [31.5, 20], [32, 24.5], [28, 29.5], [16, 30.5], [7, 28.5], [3.5, 24]];
-      const lp = gfill(g, lump, col, sd, { amp: .5, step: 4, blobs: 3 });
+    if (pose === 4) { // roost: a sitting hen, legs hidden, head tucked down against the breast: tail wedge up, comb bumps on top, eye shut
+      const body = [[2, 11], [8, 18.5], [14, 16.5], [21, 15], [25, 12], [28.5, 10.4], [32, 12], [33.6, 16.5], [32.6, 21], [33.4, 25.6], [29, 29.6], [16, 30.4], [7, 29], [3.6, 24.5], [5, 19.5]];
+      const lp = gfill(g, body, col, sd, { amp: .4, step: 4, blobs: 3 });
       if (look === 2) flecks(g, lp, sd, 4);
-      plane(g, lump, [[12, 22], [20, 20.5], [27, 23.5], [30, 31], [14, 31]], wing, sd + 2);
-      gfill(g, [[24.6, 15.6], [25.4, 14], [26.6, 13.4], [27.6, 14.4], [28.6, 13.8], [29.4, 15.4]], C.comb, sd + 4, { amp: .15, mottle: false, brush: false });
+      plane(g, body, [[10, 21], [17, 19.2], [24, 20.5], [28, 25], [27, 31], [10, 31]], wing, sd + 2); // the folded wing, the one plane
+      gfill(g, [[25.6, 11.6], [26.2, 9.4], [27.4, 8.4], [28.4, 9.6], [29.4, 8.2], [30.6, 9.4], [31.4, 11.4]], C.comb, sd + 4, { amp: .12, mottle: false, brush: false });
+      gfill(g, [[32.4, 15.6], [34.6, 16.6], [32.6, 17.6]], C.beak, sd + 6, { amp: .05, mottle: false, brush: false });
+      g.save(); g.strokeStyle = PAL.ink; g.lineWidth = 1; g.lineCap = 'round'; g.beginPath(); g.moveTo(28.4, 13.6); g.quadraticCurveTo(29.6, 14.6, 30.8, 13.6); g.stroke(); g.restore();
       return;
     }
     let P = HEN_BODY.map(p => p.slice()), hx = 0, hy = 0, rot = 0;
@@ -162,8 +174,10 @@
     });
   }
 
-  // ------------------------------------------------------------ the Backofen (base centre (518, 644)); local coords: base centre = (0, 0)
-  const OVEN = { box: [136, 116], org: [64, 110], slots: [[-42, -78], [-16, -78], [10, -78]], mouth: [0, -6], drop: { x: 450, y: 520, w: 140, h: 130 } };
+  // ------------------------------------------------------------ the Backofen (base centre (518, 644)); local coords: base centre = (0, 0), authored at §D size.
+  // v8 §J: drawn at OVEN.s = .7 (body ~76 x 50 + slab + chimney). Every alp-space number below is already scaled.
+  const OVEN = { s: .7, box: [136, 116], org: [64, 110], mouth: [0, -6], drop: { x: 470, y: 560, w: 100, h: 92 },
+    dots: { dy: 26, dx: 22, r: 8 }, tag: { dx: -8, y: -170, sc: .74 } };
   const OV = { block: rect(-54, -70, 108, 70), slab: [[-58, -78], [58, -78], [58, -68], [-58, -68]], chim: rect(30, -106, 14, 28),
     mouth: [[-22, -6], [-22, -26], [-18, -36], [-10, -42], [0, -44], [10, -42], [18, -36], [22, -26], [22, -6]] };
   function drawOvenBody(g) {
@@ -181,84 +195,151 @@
     gfill(g, OV.mouth, C.mouth, 903, { amp: .7, mottle: false, brush: false });
   }
   add('ofen', OVEN.box, [OVEN.org[0] / OVEN.box[0], OVEN.org[1] / OVEN.box[1]], g => { g.save(); g.translate(OVEN.org[0], OVEN.org[1]); drawOvenBody(g); g.restore(); });
-  function drawOven(g, x, y) { return A.drawSprite(g, 'ofen', x, y, { res: RK, seed: 890 }); }
+  function drawOven(g, x, y) { return A.drawSprite(g, 'ofen', x, y, { res: RK, seed: 890, scale: OVEN.s }); }
   // before purchase: the whole oven as a dashed pencil outline
   function drawOvenGhost(g, x, y, alpha) {
-    const t = p => p.map(q => [x + q[0], y + q[1]]);
+    const k = OVEN.s, t = p => p.map(q => [x + q[0] * k, y + q[1] * k]);
     dashed(g, t([[-54, 0], [-54, -68], [-58, -68], [-58, -78], [30, -78], [30, -106], [44, -106], [44, -78], [58, -78], [58, -68], [54, -68], [54, 0], [-54, 0]]), PAL.ink, 1.6, 4071, alpha);
     dashed(g, t(OV.mouth), PAL.ink, 1.4, 4072, alpha, [5, 5]);
   }
-  // the three slab spots (milk, egg, apple), feet on the slab top: dashed outlines while empty (owned, make | evening), the goods when loaded
-  // s: {milch, ei, apfel} truthy = loaded; o.empty = draw the empty outlines
-  function drawOvenSlots(g, x, y, s, o) {
-    o = o || {}; s = s || {};
-    const sp = OVEN.slots.map(p => [x + p[0], y + p[1]]);
-    if (s.milch) A.drawSprite(g, 'kanne', sp[0][0], sp[0][1], { res: RK, seed: 905, scale: .45 });
-    else if (o.empty !== false) { const [cx, cy] = sp[0]; dashed(g, [[cx - 7, cy], [cx - 7, cy - 14], [cx - 4, cy - 19], [cx + 4, cy - 19], [cx + 7, cy - 14], [cx + 7, cy], [cx - 7, cy]], PAL.ink, 1.2, 906, .6, [3, 3]); }
-    if (s.ei) drawEgg(g, sp[1][0], sp[1][1], { seed: 907 });
-    else if (o.empty !== false) { const [cx, cy] = sp[1]; dashed(g, ell(cx, cy - 6.5, 4.8, 6.4, 12), PAL.ink, 1.2, 908, .6, [3, 3], true); }
-    if (s.apfel) drawApple(g, sp[2][0], sp[2][1], { seed: 909 });
-    else if (o.empty !== false) { const [cx, cy] = sp[2]; dashed(g, ell(cx, cy - 5.5, 6, 5.2, 12), PAL.ink, 1.2, 910, .6, [3, 3], true); }
+  // the three dots under the oven (milk, egg, apple), the Kessi gauge's style: an ink ring while empty, a flat ochre disc once loaded.
+  // A tiny pencil glyph inside says which is which (a can, an egg, an apple): faint while empty, dark on the disc.
+  function ovenDotPos(x, y, i) { const D = OVEN.dots; return [x + (i - 1) * D.dx, y + D.dy]; }
+  function drawOvenDots(g, x, y, s) {
+    s = s || {}; const D = OVEN.dots;
+    ['milch', 'ei', 'apfel'].forEach((k, i) => {
+      const [cx, cy] = ovenDotPos(x, y, i), on = !!s[k];
+      if (on) { g.fillStyle = PAL.ochre; A.lumpy(g, ell(cx, cy, D.r, D.r, 12), 3400 + i, .5); g.fill(); }
+      else { const lp = A.lumpyPts(ell(cx, cy, D.r, D.r, 12).concat([[cx + D.r, cy]]), 3410 + i, .55, false, 6); g.save(); g.strokeStyle = PAL.ink; g.globalAlpha *= .8; g.lineWidth = 1.6; g.lineJoin = 'round'; A.pathOf(g, lp, false); g.stroke(); g.restore(); }
+      g.save(); g.strokeStyle = g.fillStyle = on ? mix(PAL.ochre, PAL.barn, .6) : PAL.ink; g.globalAlpha *= on ? .9 : .4; g.lineWidth = 1.2; g.lineJoin = g.lineCap = 'round';
+      g.beginPath();
+      if (k === 'milch') { g.moveTo(cx - 2.6, cy + 4); g.lineTo(cx - 2.6, cy - 1); g.lineTo(cx - 1.2, cy - 3.2); g.lineTo(cx - 1.2, cy - 4.4); g.lineTo(cx + 1.2, cy - 4.4); g.lineTo(cx + 1.2, cy - 3.2); g.lineTo(cx + 2.6, cy - 1); g.lineTo(cx + 2.6, cy + 4); g.closePath(); }
+      else if (k === 'ei') g.ellipse(cx, cy + .4, 2.7, 3.7, 0, 0, Math.PI * 2);
+      else { g.ellipse(cx, cy + 1, 3.3, 3, 0, 0, Math.PI * 2); g.moveTo(cx, cy - 2); g.lineTo(cx + .8, cy - 4.4); }
+      g.stroke(); g.restore();
+    });
   }
-  // the fire: 2 log stubs and three flat tongues (back, middle, front); k = 0..2, a seeded variant swapped every ~200 ms (line boil)
+  // tonight's bake as a picture tag, the Kessi tags' card (A.drawTagBase): the bake on it, its price written below by the client (fonts)
+  add('baketag', [100, 100], [.5, .04], (g, s, p, v) => {
+    A.drawTagBase(g, s);
+    g.save();
+    if (v === 2) { g.translate(14, 24); drawWaeheBody(g, 985); } else { g.translate(14, 34); drawZopfBody(g, 975); }
+    g.restore();
+  });
+  // (x, y) = the hole (top centre); returns where the price goes
+  function drawBakeTag(g, x, y, good, sc) { sc = sc || OVEN.tag.sc; A.drawSprite(g, 'baketag', x, y, { res: RK, seed: 6640, scale: sc, variant: good === 'waehe' ? 2 : 1 }); return [x, y + 88 * sc]; }
+  function ovenTagXY(x, y) { return [x + OVEN.tag.dx, y + OVEN.tag.y]; }
+
+  // ---- the fire (night). Local coords at §D size, drawn at OVEN.s.
   function tear(cx, base, h, w, lean) { return [[cx - w / 2, base], [cx - w * .55, base - h * .3], [cx - w * .3, base - h * .62], [cx + lean, base - h], [cx + w * .28, base - h * .58], [cx + w * .55, base - h * .28], [cx + w / 2, base]]; }
+  const insetArch = (d) => OV.mouth.map(p => [p[0] === 0 ? 0 : p[0] - Math.sign(p[0]) * d, p[1] === -6 ? -6 : p[1] + d * (p[1] < -30 ? 1 : .6)]);
+  const outArch = (d) => OV.mouth.map(p => [p[0] + Math.sign(p[0]) * d, p[1] === -6 ? 2 : p[1] - d]);
+  // a lit furnace: a bright mouth (deep ember rim, orange, a pale core low down), 2 log stubs, three flat tongues swapped every ~200 ms (line boil)
   function drawOvenFire(g, x, y, k) {
-    k = k | 0; const b = y - 10, j = i => (hsh(k, i, 920) - .5);
-    g.save(); g.translate(x, 0);
-    gfill(g, [[-17, b + 2], [-15, b - 3], [-1, b - 1], [-2, b + 3]], C.log, 921, { amp: .3, mottle: false, brush: false });
-    gfill(g, [[1, b + 2], [2, b - 2], [16, b - 4], [17, b + 1]], C.log, 922, { amp: .3, mottle: false, brush: false });
-    gfill(g, tear(-2 + j(1) * 3, b, 26 + j(2) * 3, 26, 3 + j(3) * 6), C.fireB, 930 + k, { amp: .9, mottle: false, brush: false });
-    gfill(g, tear(1 + j(4) * 3, b + .5, 20 + j(5) * 2, 18, -3 + j(6) * 6), C.fireM, 940 + k, { amp: .7, mottle: false, brush: false });
-    gfill(g, tear(-1 + j(7) * 2, b + 1, 11 + j(8) * 2, 10, 2 + j(9) * 4), C.fireF, 950 + k, { amp: .4, mottle: false, brush: false });
+    k = k | 0; const j = i => (hsh(k, i, 920) - .5), b = -10;
+    g.save(); g.translate(x, y); g.scale(OVEN.s, OVEN.s);
+    gfill(g, OV.mouth, C.ember, 903, { amp: .7, mottle: false, brush: false });
+    gfill(g, insetArch(4), C.glowM, 904 + k, { amp: .8, mottle: false, brush: false });
+    gfill(g, [[-15, -6], [-14, -14], [-8, -19 - j(11) * 3], [0, -21], [8, -19 + j(12) * 3], [14, -14], [15, -6]], C.glowC, 912 + k, { amp: .8, mottle: false, brush: false });
+    gfill(g, tear(-2 + j(1) * 3, b + 1, 30 + j(2) * 4, 30, 3 + j(3) * 6), C.fireB, 930 + k, { amp: .9, mottle: false, brush: false });
+    gfill(g, tear(2 + j(4) * 3, b + 1.5, 23 + j(5) * 3, 20, -3 + j(6) * 6), C.fireM, 940 + k, { amp: .7, mottle: false, brush: false });
+    gfill(g, tear(-1 + j(7) * 2, b + 2, 13 + j(8) * 2, 11, 2 + j(9) * 4), C.fireF, 950 + k, { amp: .4, mottle: false, brush: false });
+    gfill(g, [[-19, -4], [-17, -10], [-1, -8], [-2, -3]], C.log, 921, { amp: .3, mottle: false, brush: false });
+    gfill(g, [[1, -3], [2, -9], [18, -11], [19, -5]], C.log, 922, { amp: .3, mottle: false, brush: false });
     g.restore();
   }
   function fireFrame(t) { const n = Math.floor(t / 200); return Math.floor(hsh(n, 1, 960) * 3 + n) % 3; } // 180..220 ms: the next variant, never the same twice
-  // optional: one flat hard-edged ochre patch on the ground in front of the mouth (after the wash). Not a glow: flat, alpha .22, hard edge.
-  function drawOvenGlowPatch(g, x, y) { g.save(); g.globalAlpha *= .22; g.fillStyle = PAL.ochre; A.lumpy(g, ell(x, y + 8, 34, 6, 18), 965, .6, 6); g.fill(); g.restore(); }
-
-  // ------------------------------------------------------------ Zopf (box 70 x 30) and Apfelwähe (box 72 x 24), anchor .5, 1
-  const ZOPF = [[2, 26], [6, 16], [14, 9], [26, 5], [44, 5], [56, 9], [64, 16], [68, 26], [65, 28.6], [5, 28.6]];
-  function drawZopfBody(g, seed) {
-    const lp = gfill(g, ZOPF, C.crust, seed, { amp: .7, step: 5, blobs: 4 });
-    [[18, 14.5, 7.6, 4.6, .44], [29.5, 11.5, 8, 4.8, -.44], [41.5, 11.5, 8, 4.8, .44], [53, 14.5, 7.6, 4.6, -.44]].forEach((b, i) => {
-      g.save(); g.translate(b[0], b[1]); g.rotate(b[4]); gfill(g, ell(0, 0, b[2], b[3], 14), C.braid, seed + 2 + i, { amp: .5, step: 4, mottle: false }); g.restore();
+  // the furnace's light (after the night wash): paper-cut light, flat hard-edged stepped shapes in ochre at falling alpha. No blur, no gradient.
+  // 1) a pool on the grass in front of the mouth (3 steps), 2) a lit apron on the oven face around the mouth (3 steps, clipped to the block),
+  // 3) the slab's front lip and the chimney foot catch a little. Each step's edge and alpha move with the flame variant k (a gentle flicker).
+  function drawOvenLight(g, x, y, k) {
+    k = k | 0; const f = i => (hsh(k, i, 970) - .5);
+    g.save(); g.fillStyle = PAL.ochre;
+    [[176, 30, .1], [126, 21, .15], [84, 14, .2], [46, 8, .28]].forEach((p, i) => {
+      g.save(); g.fillStyle = i < 2 ? C.warm : PAL.ochre; g.globalAlpha *= p[2] + f(i) * .03; A.lumpy(g, ell(x + 3, y + 8, p[0] + f(i + 4) * 5, p[1] + f(i + 7) * 1.4, 26), 965 + i * 3 + k, 1.4, 6); g.fill(); g.restore();
     });
-    g.save(); A.pathOf(g, lp, true); g.clip(); g.fillStyle = C.crustD; A.lumpy(g, [[0, 25], [20, 24.2], [50, 24.6], [72, 24.2], [72, 32], [0, 32]], seed + 9, .6, 6); g.fill(); g.restore();
+    // the barn's stone corner just left of the oven catches it: two flat stepped quads on its base wall (alp space, oven at 518,644)
+    [[[x - 40, y - 44], [x - 40, y], [x - 84, y], [x - 84, y - 30]], [[x - 40, y - 44], [x - 40, y], [x - 62, y], [x - 62, y - 38]]].forEach((q, i) => {
+      g.save(); g.fillStyle = PAL.ochre; g.globalAlpha *= [.13, .16][i] + f(i + 20) * .02; A.lumpy(g, q, 985 + i + k, .8, 6); g.fill(); g.restore();
+    });
+    g.save(); g.translate(x, y); g.scale(OVEN.s, OVEN.s);
+    A.pathOf(g, A.lumpyPts(OV.block, 891, 1.2, true, 6), true); g.clip();
+    [[40, .24], [26, .34], [13, .46]].forEach((p, i) => { g.save(); g.globalAlpha *= p[1] + f(i + 10) * .03; A.lumpy(g, outArch(p[0] + f(i + 13) * 2.5), 975 + i * 3 + k, 1.2, 6); g.fill(); g.restore(); });
+    g.restore();
+    g.restore();
   }
-  function drawWaeheBody(g, seed) {
-    const top = ell(36, 10, 34, 7.5, 28), front = [], N = 14;
-    for (let i = 0; i <= N; i++) { const a = Math.PI - i / N * Math.PI; front.push([36 + Math.cos(a) * 34, 10 + Math.sin(a) * 7.5]); }
-    const band = front.concat(front.slice().reverse().map(p => [p[0], p[1] + 6]));
-    gfill(g, band, C.rim, seed, { amp: .5, step: 4, mottle: false });
-    // 6 crimp notches along the band
-    for (let i = 0; i < 6; i++) { const a = Math.PI * (.12 + i * .152), cx = 36 - Math.cos(a) * 33, cy = 10 + Math.sin(a) * 7.5; gfill(g, [[cx - 1, cy + 1], [cx + 1, cy + 1], [cx + .6, cy + 5.5], [cx - .6, cy + 5.5]], mix(C.rim, PAL.ink, .2), seed + 20 + i, { amp: .1, mottle: false, brush: false }); }
-    const tp = gfill(g, top, C.custard, seed + 1, { amp: .5, step: 4, blobs: 3 });
-    // 7 thin apple slices: 4 on the outer arc, 3 inside; every second one with a thin red cheek on its outer edge
-    g.save(); A.pathOf(g, tp, true); g.clip();
-    const sl = [[.68, 3.5], [.68, 2.3], [.68, 1.1], [.68, -.1], [.3, 3.0], [.3, 1.6], [.3, .2]];
-    sl.forEach((s, i) => {
-      const a = s[1], r = s[0], cx = 36 + Math.cos(a) * 34 * r, cy = 10 + Math.sin(a) * 7.5 * r, tg = Math.atan2(Math.cos(a) * 7.5, -Math.sin(a) * 34);
-      g.save(); g.translate(cx, cy); g.rotate(tg); g.scale(1, .75);
-      gfill(g, [[-7, 0], [-3.6, -2.6], [3.6, -2.6], [7, 0], [3.4, -1], [-3.4, -1]], C.slice, seed + 3 + i, { amp: .15, step: 2, mottle: false, brush: false });
-      if (i % 2 === 1) gfill(g, [[-6, -.6], [-3.4, -3], [3.4, -3], [6, -.6], [3.4, -2.2], [-3.4, -2.2]], C.cheek, seed + 12 + i, { amp: .1, step: 2, mottle: false, brush: false });
-      g.restore();
+
+  // ------------------------------------------------------------ Zopf (box 72 x 36) and Apfelwähe (box 74 x 36), anchor .5, 1. v8 §J: cuter, chunkier, true to life
+  // Zopf: a Swiss Butterzopf seen from the side: a plump loaf of fat lobes in two offset rows (the plaits crossing), diagonal creases between them
+  // (the dark under-colour showing through), tucked tapered ends; deep golden egg-washed crust, a flat pale sheen on the top lobes, the lower row is the one plane.
+  const ZOPF = [[3, 33], [1.5, 27], [4, 21], [9, 16], [16, 11], [26, 8], [36, 7], [46, 8], [56, 11], [63, 16], [68, 21], [70.5, 27], [69, 33]];
+  const ZLOBE = { top: [[17, 15.6, 8.4, 6.6, -.58], [29.5, 12.4, 9.2, 7, -.55], [42.5, 12.2, 9.2, 7, -.55], [55, 14.8, 8.4, 6.6, -.55]],
+    low: [[8.6, 25, 6.6, 5.6, .6], [21.5, 25.2, 8.6, 6.8, .6], [35, 25.8, 8.8, 7, .6], [48.5, 25.6, 8.6, 6.8, .6], [61.4, 24.8, 6.8, 5.6, .6]] };
+  function drawZopfBody(g, seed) {
+    const crust = mix(PAL.ochre, PAL.barn, .3), low = mix(PAL.ochre, PAL.barn, .46), crease = mix(PAL.ochre, PAL.barn, .7), sheen = mix(PAL.ochre, PAL.paper, .32);
+    g.save(); g.globalAlpha *= .35; g.fillStyle = PAL.shade; A.lumpy(g, ell(37, 34, 34, 2.6, 16), seed + 40, .3); g.fill(); g.restore();
+    // one loaf: the union of every plait lobe and a core, filled once (no seams), flat underneath
+    const lobePts = (b, sd) => A.lumpyPts(ell(0, 0, b[2], b[3], 16), sd, .35, true, 3).map(p => { const c = Math.cos(b[4]), s2 = Math.sin(b[4]); return [b[0] + p[0] * c - p[1] * s2, b[1] + p[0] * s2 + p[1] * c]; });
+    const all = ZLOBE.low.map((b, i) => lobePts(b, seed + 2 + i)).concat(ZLOBE.top.map((b, i) => lobePts(b, seed + 10 + i)), [A.lumpyPts(ell(36, 21, 27, 9.5, 20), seed, .5, true, 4)]);
+    const path = () => { g.beginPath(); all.forEach(P => { P.forEach((q, i) => i ? g.lineTo(q[0], q[1]) : g.moveTo(q[0], q[1])); g.closePath(); }); };
+    g.save(); g.beginPath(); g.rect(-4, -4, 80, 35.4); g.clip();
+    path(); g.fillStyle = crust; g.fill('nonzero'); path(); g.clip('nonzero');
+    // the one plane: the lower row of plaits, its top edge following the lobes
+    g.fillStyle = low; ZLOBE.low.forEach((b, i) => { g.beginPath(); const P = lobePts(b, seed + 2 + i); P.forEach((q, j) => j ? g.lineTo(q[0], q[1] + 1.2) : g.moveTo(q[0], q[1] + 1.2)); g.closePath(); g.fill(); });
+    ZLOBE.top.forEach((b, i) => { g.fillStyle = crust; g.beginPath(); lobePts(b, seed + 10 + i).forEach((q, j) => j ? g.lineTo(q[0], q[1]) : g.moveTo(q[0], q[1])); g.closePath(); g.fill(); });
+    // creases: the grooves where the plaits cross, '\' between the top plaits, '/' between the lower ones: a chevron braid
+    g.strokeStyle = crease; g.lineWidth = 1.5; g.lineCap = 'round';
+    for (let i = 0; i < ZLOBE.top.length - 1; i++) { const a2 = ZLOBE.top[i], b2 = ZLOBE.top[i + 1], xm = (a2[0] + b2[0]) / 2 + 1, ym = (a2[1] + b2[1]) / 2; g.beginPath(); g.moveTo(xm - 2.6, ym - 6.5); g.quadraticCurveTo(xm + 1.4, ym - 1, xm + 1.2, ym + 5.4); g.stroke(); }
+    for (let i = 0; i < ZLOBE.low.length - 1; i++) { const a2 = ZLOBE.low[i], b2 = ZLOBE.low[i + 1], xm = (a2[0] + b2[0]) / 2, ym = (a2[1] + b2[1]) / 2; g.beginPath(); g.moveTo(xm + 1.4, ym - 4.6); g.quadraticCurveTo(xm - 1.2, ym + 1, xm - 2, ym + 6); g.stroke(); }
+    // the flat egg-wash sheen: a small leaf on the upper left of each top plait
+    ZLOBE.top.forEach((b, i) => {
+      g.save(); g.translate(b[0], b[1]); g.rotate(b[4]); g.fillStyle = sheen;
+      A.lumpy(g, [[-b[2] * .5, -b[3] * .3], [-b[2] * .2, -b[3] * .64], [b[2] * .3, -b[3] * .6], [b[2] * .05, -b[3] * .36]], seed + 20 + i, .2, 2); g.fill(); g.restore();
     });
     g.restore();
   }
-  add('zopf', [70, 30], [.5, 1], (g, s) => drawZopfBody(g, s || 975));
-  add('waehe', [72, 24], [.5, 1], (g, s) => drawWaeheBody(g, s || 985));
+  // Apfelwähe: round and low, seen from 3/4: a golden crimped rim, a short side wall (the plane), pale custard, apple slices fanned in two
+  // concentric rings, each with a red skin edge on its outer side, overlapping like scales.
+  const WAE = { cx: 37, cy: 14, rx: 34, q: .4, wall: 7.5 };
+  function drawWaeheBody(g, seed) {
+    const W = WAE, ry = W.rx * W.q, rim = mix(PAL.ochre, PAL.barn, .26), wall = mix(PAL.ochre, PAL.barn, .5), notch = mix(PAL.ochre, PAL.barn, .62);
+    const custard = mix(PAL.ochre, PAL.paper, .12), flesh = mix(PAL.ochre, PAL.paper, .78), skin = PAL.red;
+    g.save(); g.globalAlpha *= .35; g.fillStyle = PAL.shade; A.lumpy(g, ell(W.cx + 2, W.cy + ry + W.wall - 1, W.rx, 3, 18), seed + 40, .3); g.fill(); g.restore();
+    // the side wall: the front half of the ellipse dropped by `wall`
+    const front = []; for (let i = 0; i <= 18; i++) { const a = i / 18 * Math.PI; front.push([W.cx + Math.cos(a) * W.rx, W.cy + Math.sin(a) * ry]); }
+    gfill(g, front.map(p => [p[0], p[1] + W.wall]).concat(front.slice().reverse()), wall, seed, { amp: .4, step: 4, mottle: false });
+    // crimp: short creases down the wall
+    for (let i = 1; i < 12; i++) { const a = i / 12 * Math.PI, x = W.cx + Math.cos(a) * W.rx, y = W.cy + Math.sin(a) * ry; gfill(g, [[x - .7, y + .6], [x + .7, y + .6], [x + .5, y + W.wall - .4], [x - .5, y + W.wall - .4]], notch, seed + 50 + i, { amp: .05, mottle: false, brush: false }); }
+    gfill(g, ell(W.cx, W.cy, W.rx, ry, 32), rim, seed + 1, { amp: .4, step: 4, blobs: 2 });
+    // crimp bumps on the rim top: small darker ticks all round
+    for (let i = 0; i < 22; i++) { const a = i / 22 * Math.PI * 2, r1 = .9, r2 = 1; g.save(); g.strokeStyle = notch; g.lineWidth = 1; g.globalAlpha *= .8; g.beginPath(); g.moveTo(W.cx + Math.cos(a) * W.rx * r1, W.cy + Math.sin(a) * ry * r1); g.lineTo(W.cx + Math.cos(a) * W.rx * r2 * .98, W.cy + Math.sin(a) * ry * r2 * .98); g.stroke(); g.restore(); }
+    const ip = gfill(g, ell(W.cx, W.cy + .3, W.rx - 5, ry - 2.6, 30), custard, seed + 2, { amp: .3, step: 4, mottle: false });
+    // slices: drawn top-down (a circle) and squashed to the 3/4 view; back of the ring first, so the front slices overlap
+    g.save(); A.pathOf(g, ip, true); g.clip();
+    g.translate(W.cx, W.cy + .3); g.scale(1, W.q);
+    // each slice is a crescent, tilted ~40 degrees off the ring (fanned, like scales), its skin a thin red line on the outer edge
+    const ring = (R, n, len, th, a0, sd, fan) => {
+      const order = []; for (let i = 0; i < n; i++) order.push(a0 + i / n * Math.PI * 2);
+      order.sort((a, b) => Math.sin(a) - Math.sin(b)).forEach((a, i) => {
+        g.save(); g.rotate(a); g.translate(R, 0); g.rotate(fan); // local: x = outward, y = along the ring
+        const sl = [[th * .5, -len / 2], [th * .95, 0], [th * .5, len / 2], [-th * .35, len * .3], [-th * .5, 0], [-th * .35, -len * .3]];
+        gfill(g, sl, flesh, sd + i, { amp: .1, step: 2, mottle: false, brush: false });
+        if (i % 2 === 0) gfill(g, [[th * .5, -len / 2], [th * .95, 0], [th * .5, len / 2], [th * .4, len * .42], [th * .72, 0], [th * .4, -len * .42]], skin, sd + 20 + i, { amp: .05, step: 2, mottle: false, brush: false });
+        g.restore();
+      });
+    };
+    ring(21, 15, 14, 6.4, .1, seed + 60, -.32);
+    ring(11, 9, 10.5, 5.6, .3, seed + 100, -.32);
+    g.fillStyle = flesh; A.lumpy(g, ell(0, 0, 3.4, 3.4, 10), seed + 140, .2); g.fill();
+    g.restore();
+  }
+  add('zopf', [72, 36], [.5, 1], (g, s) => drawZopfBody(g, s || 975));
+  add('waehe', [74, 36], [.5, 1], (g, s) => drawWaeheBody(g, s || 985));
   function drawZopf(g, x, y, sc, seed) { return A.drawSprite(g, 'zopf', x, y, { res: RK, seed: seed || 975, scale: sc || 1 }); }
   function drawWaehe(g, x, y, sc, seed) { return A.drawSprite(g, 'waehe', x, y, { res: RK, seed: seed || 985, scale: sc || 1 }); }
-  // tonight's bake, planned: a dashed outline of the Zopf or the Wähe (in the oven's mouth), (x, y) = bottom centre
-  function drawBakeOutline(g, good, x, y, sc, color, alpha) {
-    const s = sc || 1, t = p => p.map(q => [x + (q[0] - (good === 'zopf' ? 35 : 36)) * s, y + (q[1] - (good === 'zopf' ? 30 : 24)) * s]);
-    if (good === 'zopf') dashed(g, t(ZOPF.slice(0, 8)).concat(t([[66, 29], [4, 29], [2, 26]])), color || PAL.paper, 1.4, 990, alpha, [4, 4]);
-    else { const top = ell(36, 10, 34, 7.5, 24), lo = []; for (let i = 0; i <= 12; i++) { const a = Math.PI - i / 12 * Math.PI; lo.push([36 + Math.cos(a) * 34, 16 + Math.sin(a) * 7.5]); }
-      dashed(g, t(top), color || PAL.paper, 1.4, 991, alpha, [4, 4], true); dashed(g, t([[2, 10]].concat(lo, [[70, 10]])), color || PAL.paper, 1.4, 992, alpha, [4, 4]); }
-  }
 
   // a hen not bought yet: her outline in dashed pencil, (x, y) = feet
   function drawHenGhost(g, x, y, alpha, facing) { const f = facing < 0 ? -1 : 1; dashed(g, HEN_BODY.map(p => [x + (p[0] - 18) * f, y + p[1] - 30]), PAL.ink, 1.4, 4073, alpha, [4, 4], true); dashed(g, [[x - 1 * f, y - 5], [x - 1 * f, y]], PAL.ink, 1.4, 4074, alpha, [2, 2]); dashed(g, [[x + 4 * f, y - 5], [x + 4 * f, y]], PAL.ink, 1.4, 4075, alpha, [2, 2]); }
-  A.G8 = { setRes: k => { RK = k || 1; }, C, TREE, HEN_BODY, drawHenGhost, drawTree, treeApplePos, drawTreeApples, drawApple, groundApplePos, drawGroundApples, HEN_LOOKS, HEN_POSES, drawHen, drawNest, drawEgg,
-    OVEN, drawOven, drawOvenGhost, drawOvenSlots, drawOvenFire, fireFrame, drawOvenGlowPatch, drawZopf, drawWaehe, drawBakeOutline, dashed };
+  A.G8 = { setRes: k => { RK = k || 1; }, C, TREE, HEN_BODY, drawHenGhost, drawTree, treeCrownRect, treeApplePos, drawTreeApples, drawApple, groundApplePos, drawGroundApples, HEN_LOOKS, HEN_POSES, drawHen, drawNest, drawEgg,
+    OVEN, drawOven, drawOvenGhost, ovenDotPos, drawOvenDots, drawBakeTag, ovenTagXY, drawOvenFire, fireFrame, drawOvenLight, drawZopf, drawWaehe, dashed };
 })(typeof window !== 'undefined' ? window : globalThis);

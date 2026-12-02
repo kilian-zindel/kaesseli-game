@@ -198,8 +198,8 @@ function draw() {
   // the alp (skipped when it is off screen)
   if (S.cam < 1) {
     // v7.2: Frank in the layer of his feet (frank.js frankLayer); the Kessi before the hay (they never overlap) so he can walk between them
-    drawAtti('alp', 'back'); drawFrank('alp', 0); drawFence(st.lv.weide); drawAlpRack(); drawFrank('alp', 1); drawAlpBuilds(); if (MOCK8) mockDraw('builds'); drawFrank('alp', 2); drawKettles(); drawStir(); drawFrank('alp', 3); if (MOCK8) mockDraw('tree'); drawHay(); drawFrank('alp', 4); drawGauges();
-    drawCows(); drawLeaving(); drawAtti('alp'); drawReady(); drawCans(); drawAlpHops(); if (MOCK8) mockDraw('yard');
+    drawAtti('alp', 'back'); drawFrank('alp', 0); drawFence(st.lv.weide); drawAlpRack(); drawFrank('alp', 1); drawAlpBuilds(); if (MOCK8) mockDraw('builds'); drawFrank('alp', 2); drawKettles(); if (MOCK8) { mockDraw('tree'); drawKessiChimney(); } drawStir(); drawFrank('alp', 3); drawHay(); drawFrank('alp', 4); drawGauges();
+    drawCows(); drawLeaving(); drawAtti('alp'); drawReady(); drawCans(); drawAlpHops(); if (MOCK8) { mockDraw('yard'); mockDraw('labels'); }
     if (S.phase === 'evening') drawGhosts(); // v8: in the alp layer, they slide in with it (were cut in after the slide)
     if (S.view === 'alp' || S.sliding) drawChoice();
     if (S.phase === 'end') drawEnd();
@@ -209,7 +209,7 @@ function draw() {
   if (S.cam > 0 && dyG < LH) {
     blitLayer(Ls.ground, dyG);
     ctx.save(); ctx.translate(0, dyG);
-    drawBoard(); drawShelf(); drawSign(); drawBox(); drawHutOrders(); drawChalkTake(); drawCoins(); drawPaidSlips(); drawLog();
+    drawBoard(); drawShelf(); drawSign(); if (MOCK8) mockDraw('hut'); drawBox(); drawHutOrders(); drawChalkTake(); drawCoins(); drawPaidSlips(); drawLog();
     drawHops();
     ctx.restore();
     drawFrank('hut');

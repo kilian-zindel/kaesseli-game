@@ -32,8 +32,11 @@ function drawWagon() {
     const [x, y] = stackPos(i), sp = STACK_SPRITE[s.good] || ['laib', 1];
     const pt = clamp((gnow - (v.stackT[s.good] || -1e9)) / 400, 0, 1), sq = pt < 1 ? Math.sin(pt * Math.PI) * .1 : 0;
     const sc = sp[0] === 'kanne' ? .9 : sp[0] === 'mutschli' || sp[0] === 'zopf' || sp[0] === 'waehe' ? .85 : 1;
-    if (s.n > 1 && sp[0] !== 'kanne') A.drawSprite(ctx, sp[0], x + 4, y - (sp[0] === 'mutschli' ? 10 : 12), { seed: 90 + i, scale: sc * .96, variant: sp[1] });
+    const bake = sp[0] === 'zopf' || sp[0] === 'waehe';
+    if (s.n > 1 && sp[0] !== 'kanne' && !bake) A.drawSprite(ctx, sp[0], x + 4, y - (sp[0] === 'mutschli' ? 10 : 12), { seed: 90 + i, scale: sc * .96, variant: sp[1] });
     A.drawSprite(ctx, sp[0], x, y, { seed: 80 + i, scale: sc, variant: sp[1], squash: sq });
+    // v8: bakes stack the other way: the second loaf / tart sits ON the first, offset, drawn last so it reads whole
+    if (s.n > 1 && bake) A.drawSprite(ctx, sp[0], x + 7, y - (sp[0] === 'zopf' ? 19 : 11), { seed: 90 + i, scale: sc * .96, variant: sp[1], squash: sq });
     if (s.good === 'reift') txt(T('reift'), x, y - 44, fHand(22), PAL.red, { align: 'center' });
     if (s.n > 1) txt('×' + s.n, x, y - 58, fHand(30), PAL.red, { align: 'center' });
   });

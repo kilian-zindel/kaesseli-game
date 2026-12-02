@@ -129,7 +129,7 @@ function drawKettles() {
   gfill(ctx, rectPts(K.x - 96, y - 132, 8, 132), tim, 3301, { amp: .6, mottle: false });
   gfill(ctx, rectPts(xr - 18, y - 120, 8, 120), tim, 3302, { amp: .6, mottle: false });
   gfill(ctx, [[K.x - 120, y - 150], [xr, y - 128], [xr, y - 118], [K.x - 120, y - 138]], dark, 3303, { amp: .8, mottle: false });
-  if (lv >= 2) { const k = clamp((gnow - (S.vis.builtT.kessi2 || -1e9)) / 600, 0, 1); gfill(ctx, rectPts(K.x + 58, y - 128 - 70 * easeBack(k), 14, 70 * easeBack(k) + 6), mix(PAL.stone, PAL.ink, .35), 3304, { amp: .5, mottle: false }); }
+  if (!MOCK8) drawKessiChimney(); // v8 mock: the apple tree's crown goes between the lean-to and the chimney (input.js)
   if (lv >= 3) for (let i = 0; i < 3; i++) gfill(ctx, rectPts(K.x - 86, y - 16 - i * 14, 46, 12), mix(PAL.barn, PAL.paper, .3 + i * .05), 3310 + i, { amp: .5, mottle: false });
   const cap = E.kettleCap(st, 0), Kst = st.kettles[0];
   gfill(ctx, rectPts(K.x - 50, y - 18, 100, 18), mix(PAL.stone, PAL.paper, .3), 3320, { amp: 1, mottle: false });
@@ -138,6 +138,11 @@ function drawKettles() {
   const pour = clamp((gnow - (S.vis.pourT0 || -1e9)) / 500, 0, 1), sq = pour < 1 ? Math.sin(pour * Math.PI) * .05 : 0;
   A.drawSprite(ctx, 'kessi', K.x + wig, y - 14, { seed: 31, scale: sc, squash: sq, pose: { lid: Kst.pending ? fill : 0 } });
   pline([[K.x - 76, y - 14], [K.x - 76, y - 124], [K.x, y - 124], [K.x, y - 108 * sc]], dark, 3, 3330);
+}
+// the Kessi's stone chimney (Kessi L2+), through the lean-to roof
+function drawKessiChimney() {
+  const st = S.st, K = lay().alp.kettles[0], y = K.y + AY(); if (st.lv.kessi < 2) return;
+  const k = clamp((gnow - (S.vis.builtT.kessi2 || -1e9)) / 600, 0, 1); gfill(ctx, rectPts(K.x + 58, y - 128 - 70 * easeBack(k), 14, 70 * easeBack(k) + 6), mix(PAL.stone, PAL.ink, .35), 3304, { amp: .5, mottle: false });
 }
 function drawGauges() {
   // the Kessi's daily capacity: one ring per can it takes today, filled when poured
@@ -154,7 +159,11 @@ function choiceOk(st, id) {
   const P = st.kettles[0].pending;
   return id === 'mutschli' ? P >= 1 : id === 'laib' ? P >= 2 && E.freeSlot(st) >= 0 : E.bergOk(st) && P >= 3 && E.freeSlot(st) >= 0;
 }
-function choicesFor(st) { return lay().alp.kettles[0].choice.filter(c => c.id !== 'berg' || E.bergOk(st)); }
+// v8 (human call): with only two options (no Bergkäse yet) the two tags are centred over the Kessi. Draw and hit both read this.
+function choicesFor(st) {
+  const cs = lay().alp.kettles[0].choice.filter(c => c.id !== 'berg' || E.bergOk(st));
+  return cs.length === 2 ? cs.map(c => Object.assign({}, c, { x: c.x + 60, hx: c.hx + 60 })) : cs;
+}
 // v6.1: picture tags (the good's sprite and its can cost as pencil cans), faded when it can't be made now
 const TAG_SPRITE = { mutschli: ['mutschli', 1, .9], laib: ['laib', 1, .95], berg: ['berg', 4, .95] };
 function drawChoice() {
@@ -172,7 +181,7 @@ function drawChoice() {
     }
     ctx.restore();
   });
-  if (E.freeSlot(st) < 0 && st.kettles[0].pending >= 2) { const c = lay().alp.kettles[0].choice[1]; txt(T('kellerFull'), c.x + c.w / 2, c.y + c.h + dy + 24, fHand(30), PAL.red, { align: 'center' }); }
+  if (E.freeSlot(st) < 0 && st.kettles[0].pending >= 2) { const cs = choicesFor(st), c = cs[cs.length > 2 ? 1 : 0]; txt(T('kellerFull'), c.x + c.w / 2, c.y + c.h + dy + 24, fHand(30), PAL.red, { align: 'center' }); }
 }
 // v6.1: while a batch is made, a wooden paddle stirs in the kettle and a few flat steam puffs rise (~1 s); a faint puff while milk waits
 function drawStir() {
