@@ -8,7 +8,7 @@
 // ---------------------------------------------------------------- models (what the player sees, from the engine state)
 const wheelVar = w => w && w.berg ? 4 : (t => t === 'jung' ? 1 : t === 'halbhart' ? 2 : 3)(E.tierOf(w ? w.age : 0));
 const wheelSprite = w => w && w.berg ? 'berg' : 'laib';
-const ITEM_SPRITE = { milch: 'kanne', mutschli: 'mutschli' };
+const ITEM_SPRITE = { milch: 'kanne', mutschli: 'mutschli', zopf: 'zopf', waehe: 'waehe' };
 function modelItem(st, it) {
   if (it.good === 'wheel') { const w = st.cellar.find(c => c.uid === it.uid); return { uid: it.uid, sprite: wheelSprite(w), variant: wheelVar(w), age: w ? w.age : 0, berg: !!(w && w.berg), good: w ? E.wheelGood(w) : 'jung', wheel: true }; }
   return { uid: it.uid, sprite: ITEM_SPRITE[it.good], good: it.good, old: it.good === 'mutschli' && it.made < st.day };

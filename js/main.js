@@ -75,7 +75,7 @@ window.__GAME = {
 
 // ---------------------------------------------------------------- start after fonts
 function start() { if (start.done) return; start.done = true; try { A.ATTI_VARIANT = 'young'; } catch (e) { } // v7: Ätti, the young look (v6.1)
-  try { boot(); } catch (e) { console.error(e); setTimeout(() => { throw e; }); } }
+  try { boot(); if (MOCK8) mockStart(); } catch (e) { console.error(e); setTimeout(() => { throw e; }); } }
 try {
   Promise.race([
     Promise.all([document.fonts.load(fHand(40)), document.fonts.load(fMono(20))]).then(() => document.fonts.ready),

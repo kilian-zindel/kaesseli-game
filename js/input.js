@@ -188,6 +188,7 @@ function update(dt) {
   }
 }
 function draw() {
+  if (MOCK8 && MOCK8.scene === 6) { mockSheet(); return; }
   if (!S.st) { ctx.setTransform(DPR, 0, 0, DPR, 0, 0); ctx.fillStyle = PAL.paper; ctx.fillRect(0, 0, W, H); return; }
   const Ls = ensureLayers(), st = S.st;
   drawBackdrop(ctx, Ls);
@@ -197,8 +198,8 @@ function draw() {
   // the alp (skipped when it is off screen)
   if (S.cam < 1) {
     // v7.2: Frank in the layer of his feet (frank.js frankLayer); the Kessi before the hay (they never overlap) so he can walk between them
-    drawAtti('alp', 'back'); drawFrank('alp', 0); drawFence(st.lv.weide); drawAlpRack(); drawFrank('alp', 1); drawAlpBuilds(); drawFrank('alp', 2); drawKettles(); drawStir(); drawFrank('alp', 3); drawHay(); drawFrank('alp', 4); drawGauges();
-    drawCows(); drawLeaving(); drawAtti('alp'); drawReady(); drawCans(); drawAlpHops();
+    drawAtti('alp', 'back'); drawFrank('alp', 0); drawFence(st.lv.weide); drawAlpRack(); drawFrank('alp', 1); drawAlpBuilds(); if (MOCK8) mockDraw('builds'); drawFrank('alp', 2); drawKettles(); drawStir(); drawFrank('alp', 3); if (MOCK8) mockDraw('tree'); drawHay(); drawFrank('alp', 4); drawGauges();
+    drawCows(); drawLeaving(); drawAtti('alp'); drawReady(); drawCans(); drawAlpHops(); if (MOCK8) mockDraw('yard');
     if (S.phase === 'evening') drawGhosts(); // v8: in the alp layer, they slide in with it (were cut in after the slide)
     if (S.view === 'alp' || S.sliding) drawChoice();
     if (S.phase === 'end') drawEnd();
@@ -218,6 +219,7 @@ function draw() {
   if (S.phase !== 'end') drawWagon();
   drawUpArrow(); drawDownArrow(); drawNotes();
   drawWashes();
+  if (MOCK8) mockDraw('fire');
   ctx.setTransform(DPR * scale, 0, 0, DPR * scale, DPR * offX, DPR * offY);
   if (tOut < 1) { ctx.save(); ctx.globalAlpha = 1 - tOut; drawTitle(); ctx.restore(); }
   drawOrderRow(); drawTin(); drawSlipHud(); drawHeuSlip(); drawLang();

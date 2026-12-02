@@ -5,10 +5,11 @@
  * Consumes events: loaded unloaded stocked unstocked
  */
 'use strict';
-const STACK_SPRITE = { milch: ['kanne', 1], mutschli: ['mutschli', 1], jung: ['laib', 1], halbhart: ['laib', 2], alt: ['laib', 3], berg: ['berg', 4], reift: ['berg', 4] };
+const STACK_SPRITE = { milch: ['kanne', 1], mutschli: ['mutschli', 1], jung: ['laib', 1], halbhart: ['laib', 2], alt: ['laib', 3], berg: ['berg', 4], reift: ['berg', 4], zopf: ['zopf', 1], waehe: ['waehe', 1] };
 function stacksOf(st) { return E.stacks(st).map(s => ({ good: s.good, uids: s.idx.map(i => st.wagon[i].uid), n: s.n })); }
 // what the wagon shows: the live state, or the frozen pre-close load while the day plays
 function wagonStacks() {
+  if (MOCK8 && S.vis && S.vis.mockWagon) return stacksOf(S.st).concat(S.vis.mockWagon);
   const fr = S.vis && S.vis.frozen; if (fr && fr.wagon) return fr.wagon.filter(s => s.uids.length);
   const F = S.vis && S.vis.fridge, all = stacksOf(S.st); if (!F || !F.inside.size) return all;
   // v7.1: what sleeps in the Kühlschrank is not on the wagon
@@ -30,7 +31,7 @@ function drawWagon() {
     if (i > 5 || (drag && drag.kind === 'stack' && drag.good === s.good && drag.moved && drag.all)) return;
     const [x, y] = stackPos(i), sp = STACK_SPRITE[s.good] || ['laib', 1];
     const pt = clamp((gnow - (v.stackT[s.good] || -1e9)) / 400, 0, 1), sq = pt < 1 ? Math.sin(pt * Math.PI) * .1 : 0;
-    const sc = sp[0] === 'kanne' ? .9 : sp[0] === 'mutschli' ? .85 : 1;
+    const sc = sp[0] === 'kanne' ? .9 : sp[0] === 'mutschli' || sp[0] === 'zopf' || sp[0] === 'waehe' ? .85 : 1;
     if (s.n > 1 && sp[0] !== 'kanne') A.drawSprite(ctx, sp[0], x + 4, y - (sp[0] === 'mutschli' ? 10 : 12), { seed: 90 + i, scale: sc * .96, variant: sp[1] });
     A.drawSprite(ctx, sp[0], x, y, { seed: 80 + i, scale: sc, variant: sp[1], squash: sq });
     if (s.good === 'reift') txt(T('reift'), x, y - 44, fHand(22), PAL.red, { align: 'center' });

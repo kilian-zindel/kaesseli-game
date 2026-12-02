@@ -18,6 +18,8 @@ const Q = {
   day: /^\d+$/.test(QS.get('day') || '') ? Math.max(1, Math.min(12, +QS.get('day'))) : null,
   tut: QS.has('tut'), notut: QS.has('notut') // ?tut: start the tutorial at once; ?notut: never offer it
 };
+// ?mock=v8[&scene=1..6][&tree=b]: the v8 art mockup (bible-v8 §I), static hand-placed scenes; null in normal play (js/mock8.js)
+const MOCK8 = QS.get('mock') === 'v8' ? { scene: Math.max(1, Math.min(6, +(QS.get('scene') || 1) || 1)), tree: QS.get('tree') === 'b' ? 'B' : null } : null;
 if (Q.fresh && PF) { try { PF.setMemoryOnly(true); PF.reset(); } catch (e) { } }
 
 // ---------------------------------------------------------------- fonts
@@ -187,6 +189,7 @@ function lay() {
     // v6.1: picture tags in one row above the kettle, hung from y 334 (hit = A.KESSITAG.hit: 100 x 96 under the hole)
     K.choice = [['mutschli', -120], ['laib', 0], ['berg', 120]].map(([id, dx]) => ({ id, x: K.x + dx - 50, y: 338, w: 100, h: 96, hx: K.x + dx, hy: 334 }));
   });
+  if (MOCK8) mockLayout(LY);
   return LY;
 }
 // v6: the language toggle, top centre on every view (screen space); the wagon body (tap = travel)

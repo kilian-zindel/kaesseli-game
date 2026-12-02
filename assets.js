@@ -1022,9 +1022,9 @@
     g.fillStyle = PAL.ink; lumpy(g, ellipsePts(x + 0.4, y, 0.9, Math.max(0.5, ry * 0.85), 8), seed + 1, 0.1, 2); g.fill();
   }
   // side head, facing right, centre (hx, hy)
-  function fHead(g, hx, hy, blink, seed, tilt, earsBack) {
+  function fHead(g, hx, hy, blink, seed, tilt, earsBack, earsFwd) {
     g.save(); g.translate(hx, hy); g.rotate(tilt || 0);
-    fEar(g, -5, -8, 1, earsBack ? -0.9 : -0.25, seed + 1); fEar(g, 5, -9, 1, earsBack ? -0.5 : 0.2, seed + 3);
+    fEar(g, -5, -8, 1, earsBack ? -0.9 : earsFwd ? 0.05 : -0.25, seed + 1); fEar(g, 5, -9, 1, earsBack ? -0.5 : earsFwd ? 0.42 : 0.2, seed + 3);
     var hp = fluff(g, 0, 0, 13, 12, FUR, seed + 5, 18, 0.1);
     gfill(g, ellipsePts(6, 5, 7, 5, 10), FURL, seed + 6, { amp: 0.4, mottle: false, brush: false }); // cheek ruff
     fEye(g, 6, -1.5, blink, seed + 7);
@@ -1043,7 +1043,7 @@
   function drawFrank(g, x, y, scale, o) {
     o = o || {}; var s = scale || 1, pose = o.pose || 'sit', f = o.frame || 0, seed = o.seed || 7001, bl = o.blink || 0, tl = o.tail || 0;
     g.save(); g.translate(x, y); g.scale(s * (o.facing < 0 ? -1 : 1), s);
-    if (pose !== 'pounce') shadow(g, pose === 'sit' || pose === 'lick' || pose === 'look' ? 2 : 0, 0, pose === 'walk' ? 34 : 26, 4.5, seed);
+    if (pose !== 'pounce') shadow(g, pose === 'sit' || pose === 'lick' || pose === 'look' || pose === 'stare' ? 2 : 0, 0, pose === 'walk' || pose === 'roll' ? 34 : 26, 4.5, seed);
     if (pose === 'walk') {
       var ph = f * Math.PI / 2;
       fLeg(g, -16, -18, 0, 7, FURD, seed + 1, Math.sin(ph + Math.PI) * 4); fLeg(g, 14, -18, 0, 7, FURD, seed + 2, Math.sin(ph) * 4);
@@ -1071,6 +1071,39 @@
       plane(g, cp, [[-30, -18], [30, -20], [30, -24], [-30, -24]], FURL, seed + 4);
       fLeg(g, 20, -6, 0, 7, FUR, seed + 5, 3);
       fHead(g, 28, -16, 0, seed + 20, 0.05, true);
+    } else if (pose === 'stare') {
+      // v8: sitting, ears forward, the head turned toward what he watches (o.tilt), the tail tip flicks (tl)
+      fTail(g, [-12, -5], [6, 2], [26, -4 - tl * 9], 6.5, 5.5, seed + 10);
+      var sp2 = fluff(g, -4, -24, 20, 22, FUR, seed + 3, 24, 0.08);
+      plane(g, sp2, [[-30, -36], [-12, -44], [-14, -16], [-30, -14]], FURL, seed + 4);
+      fluff(g, 7, -36, 14, 19, FUR, seed + 5, 20, 0.08);
+      gfill(g, ellipsePts(11, -32, 7, 11, 10), FURL, seed + 6, { amp: 0.4, mottle: false, brush: false });
+      fLeg(g, 8, -18, 0, 7, FUR, seed + 7); fLeg(g, 15, -18, 0, 7, FUR, seed + 8);
+      fHead(g, 13, -58, bl, seed + 20, o.tilt == null ? 0.12 : o.tilt, false, true);
+    } else if (pose === 'wiggle') {
+      // v8: the crouch-wiggle before he decides not to: body low, rear raised 3 px and shifting, ears forward (f = time in 160 ms steps)
+      var wr = Math.abs(Math.sin(f * 2.4)) * 3, wx = Math.sin(f * 4.8) * 1.5;
+      fTail(g, [-28, -12], [-46, -12], [-58, -16 + Math.sin(f * 3) * 3], 6, 5, seed + 10);
+      fluff(g, -18 + wx, -15 - wr, 13, 12, FUR, seed + 2, 16, 0.1);
+      var wp = fluff(g, 0, -11, 28, 10, FUR, seed + 3, 24, 0.08);
+      plane(g, wp, [[-30, -18], [30, -20], [30, -24], [-30, -24]], FURL, seed + 4);
+      fLeg(g, 20, -6, 0, 7, FUR, seed + 5, 3);
+      fHead(g, 28, -17, 0, seed + 20, 0.02, false, true);
+    } else if (pose === 'roll') {
+      // v8: on his side in the sun, belly up: paws loose in the air, head tipped back on the grass, tail out flat
+      fTail(g, [-26, -8], [-44, -4], [-58, -6], 6, 5, seed + 10);
+      fLeg(g, -14, -20, -33, 6, FURD, seed + 1, 5); fLeg(g, 13, -20, -32, 6, FURD, seed + 2, -5); // far paws, bent over the belly
+      var rp = fluff(g, 0, -12, 30, 12, FUR, seed + 3, 26, 0.08);
+      gfill(g, ellipsePts(-1, -19, 17, 4.4, 14), FURL, seed + 6, { amp: 0.4, mottle: false, brush: false }); // the pale belly, up
+      fluff(g, -9, -31, 5.5, 4.5, FUR, seed + 5, 10, 0.1, 0.4); fluff(g, 19, -29, 5.5, 4.5, FUR, seed + 7, 10, 0.1, -0.4); // near paws, folded in
+      fLeg(g, -11, -20, -29, 6.5, FUR, seed + 8, 2); fLeg(g, 17, -20, -27, 6.5, FUR, seed + 9, -2);
+      fHead(g, 33, -15, 1, seed + 20, 1.75);
+    } else if (pose === 'loaf') {
+      // v8: paws tucked under, a black oval with ears, eyes half shut
+      fTail(g, [-22, -3], [0, 3], [20, -2], 5.5, 5, seed + 10);
+      var lp2 = fluff(g, -2, -16, 27, 16, FUR, seed + 3, 24, 0.08);
+      plane(g, lp2, [[-30, -26], [10, -32], [10, -36], [-30, -34]], FURL, seed + 4);
+      fHead(g, 20, -30, 0.55, seed + 20, -0.04);
     } else if (pose === 'pounce') {
       fTail(g, [-26, -30], [-46, -34], [-60, -28], 7, 5.5, seed + 10);
       fLeg(g, -22, -26, -10, 7, FURD, seed + 1, -10); fLeg(g, 26, -32, -18, 7, FUR, seed + 2, 12);

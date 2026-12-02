@@ -19,16 +19,17 @@ function ghosts(view) {
     if (n < Math.max(...E.TUNE.meadow) && st.cowQueue.length) /* v7.2: up to the biggest pasture (was a hardcoded 5); at cowCap the ghost says 'pasture full' */ { const p = cowSlot(n); add('kuh', st.cowQueue[0], { x: p.x - 80, y: p.y - 170, w: 160, h: 180 }, p.x, p.y - 80 * p.s); }
     // v7: the Kühlschrank beside the barn and the sign / Wegweiser on the path are bought on the alp too
     const B = L.builds;
-    add('kuehl', T('up_kuehl'), { x: B.kuehl.x - 46, y: B.kuehl.y - 118, w: 92, h: 120 }, B.kuehl.x, B.kuehl.y - 128);
+    if (!MOCK8) add('kuehl', T('up_kuehl'), { x: B.kuehl.x - 46, y: B.kuehl.y - 118, w: 92, h: 120 }, B.kuehl.x, B.kuehl.y - 128);
     if (st.lv.schild === 1) add('schild', T('up_schild2'), { x: B.schild.x - 4, y: B.schild.y - 6, w: B.schild.w + 8, h: B.schild.h + 8 }, 566, 800);
     else add('schild', T('up_schild3'), { x: B.wegweiser2.x - 52, y: B.wegweiser2.y - 126, w: 104, h: 128 }, 566, 800);
+    if (MOCK8) mockGhosts(out);
   }
   return out;
 }
 // the paper price tag under a ghost (alp space); v7.1: it is a buy target too (bible §C)
 function ghostLabel(g) {
   const full = (g.id === 'kuh' && g.chk.why === 'weide voll') || (g.id === 'heu' && g.chk.why === 'max');
-  const ps = full ? (g.id === 'heu' ? T('heuFull') : T('weideFull')) : money(g.cost), w2 = Math.max(measure(ps, fHand(38)), measure(g.label, fHand(28))) + 26, px = clamp(g.px, w2 / 2 + 6, LW - w2 / 2 - 6);
+  const ps = full ? (g.id === 'heu' ? T('heuFull') : T('weideFull')) : g.ps || money(g.cost), w2 = g.w || Math.max(measure(ps, fHand(38)), measure(g.label, fHand(28))) + 26, px = clamp(g.px, w2 / 2 + 6, LW - w2 / 2 - 6);
   return { full, ps, w2, px, rect: { x: px - w2 / 2, y: g.py - 74, w: w2, h: 80 } };
 }
 // v8: the '<name>, tomorrow' line of a cow bought tonight (alp space): above her dashed outline unless that crosses a cow, a dashed cow or a

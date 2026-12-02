@@ -117,9 +117,9 @@ function frankCur() {
   if (gnow - FRANK_S.tapT < 1800) pose = 'look';
   else if (s.to) { pose = 'walk'; frame = Math.floor(a.walkT / (a.view === 'hut' ? 150 : 170)) & 3; tail = s.tail ? 1 : 0; }
   else if (s.pounce) pose = 'pounce';
-  else if (s.pose) { pose = s.pose; if (pose === 'crouch') frame = (gnow - a.t) / 160; if (s.curl) tail = .5 + .5 * Math.sin((gnow - a.t) / 900); if (s.tail) tail = 1; }
+  else if (s.pose) { pose = s.pose; if (pose === 'crouch' || pose === 'wiggle') frame = (gnow - a.t) / 160; if (pose === 'stare') { const ft = (gnow - a.t) % 2200; tail = ft < 260 ? Math.sin(ft / 260 * Math.PI) : 0; } if (s.curl) tail = .5 + .5 * Math.sin((gnow - a.t) / 900); if (s.tail) tail = 1; }
   const blink = pose === 'look' ? clamp(1 - Math.abs((gnow - FRANK_S.tapT) - 900) / 350, 0, 1) : (pose === 'sit' && ((gnow / 3700) % 1) < .05 ? 1 : 0);
-  return { pose, frame, tail, blink };
+  return { pose, frame, tail, blink, tilt: s.tilt };
 }
 function frankOffset(a) { return a.view === 'alp' ? AY() : GY(); }
 function frankRect() {
@@ -142,7 +142,7 @@ function drawFrank(view, layer) {
   const hz = frankHide(a);
   if (hz) { ctx.beginPath(); if (hz.keep > 0) ctx.rect(hz.x, -2000, 6000, 6000); else ctx.rect(-2000, -2000, hz.x + 2000, 6000); ctx.clip(); }
   if (a.mouse && !a.mouse.gone && A.drawMouse) A.drawMouse(ctx, a.mouse.x, a.mouse.y + oy, sc * 1.5, { frame: a.mouse.f, facing: a.mouse.to[0] < a.mouse.x ? -1 : 1 });
-  A.drawFrank(ctx, a.x, a.y + oy - (a.hop || 0) * sc, sc, { pose: c.pose, frame: c.frame, facing: a.face, tail: c.tail, blink: c.blink, seed: 7001 });
+  A.drawFrank(ctx, a.x, a.y + oy - (a.hop || 0) * sc, sc, { pose: c.pose, frame: c.frame, facing: a.face, tail: c.tail, blink: c.blink, tilt: c.tilt, seed: 7001 });
   ctx.restore();
 }
 function frankTarget() {
