@@ -1,4 +1,4 @@
-// node test/econ.test.js   (econ.js v6: dawn, wagon, shop, regulars, Bergkäse, Heu, pile-up, score + stars, tutorial)
+// node test/econ.test.js   (econ.js v6/v7.1: dawn, wagon, shop, regulars, Bergkäse, Heu, pile-up, score + stars, tutorial)
 'use strict';
 const assert = require('assert');
 const E = require('../econ.js');
@@ -18,7 +18,7 @@ t('start state: day 1 at dawn, cans waiting, deterministic', () => {
   assert.strictEqual(s.phase, 'dawn'); assert.strictEqual(s.cash, 30); assert.strictEqual(s.day, 1); assert.strictEqual(s.cows.length, 2);
   assert.deepStrictEqual(s.lv, { kessi: 1, keller: 1, weide: 1, schild: 1, kuehl: 0 });
   assert.ok(s.cans.length >= 0 && s.cans.length <= 4); assert.strictEqual(s.kettles.length, 1);
-  assert.strictEqual(E.shelfCap(s), 5); assert.strictEqual(s.target, 400);
+  assert.strictEqual(E.shelfCap(s), 5); assert.strictEqual(s.target, E.TUNE.target);
   assert.strictEqual(E.newRun(42, { target: 617 }).target, 617);
   assert.deepStrictEqual(E.newRun(42), s, 'deterministic');
 });
@@ -145,7 +145,7 @@ t('upgrades and costs', () => {
   const T = E.TUNE.ups; assert.deepStrictEqual(costs, { kessi: T.kessi.costs, keller: T.keller.costs, weide: T.weide.costs, schild: T.schild.costs, kuehl: T.kuehl.costs });
   for (const id of ['kessi', 'keller', 'weide', 'schild', 'kuehl']) assert.strictEqual(E.act(s, { t: 'buy', id }).why, 'max');
   assert.strictEqual(E.cowCap(s), 7); assert.strictEqual(E.cellarCap(s), E.TUNE.cellar[2]); assert.strictEqual(E.kettleCap(s, 0), 6);
-  assert.strictEqual(E.hof(s), Object.values(costs).flat().reduce((a, b) => a + b, 0), 'Hof = every upgrade at its price');
+  assert.strictEqual(E.hof(s), Object.values(costs).flat().reduce((a, b) => a + b, 0) + 2 * E.TUNE.cowCost, 'Hof = every upgrade at its price + the two starting cows at cowCost');
   const poor = E.newRun(2); poor.phase = 'evening'; poor.cash = 29;
   assert.strictEqual(E.act(poor, { t: 'buy', id: 'kessi' }).why, 'cash');
   assert.ok(!E.act(E.newRun(2), { t: 'buy', id: 'kessi' }).ok, 'only in the evening');
@@ -173,7 +173,7 @@ t('Heu: bales at 2.- / 3.- / 4.-, one per buy, in the evening, up to 14 (v7.1: t
   assert.strictEqual(s.hay, E.TUNE.startHay); assert.strictEqual(E.act(s, { t: 'buy', id: 'heu' }).why, 'phase');
   let r = A(A(s, { t: 'close' }).state, { t: 'tip' }); assert.ok(!r.events.some(e => e.type === 'heu')); s = r.state; assert.strictEqual(s.cash, 50);
   r = A(s, { t: 'buy', id: 'heu' }); assert.deepStrictEqual([r.events[0].id, r.events[0].cost, r.events[0].hay], ['heu', 3, 3]); s = r.state;
-  assert.strictEqual(s.cash, 47); assert.strictEqual(s.heuPaid, 3); assert.strictEqual(E.hof(s), 0, 'hay is not on the Hof');
+  assert.strictEqual(s.cash, 47); assert.strictEqual(s.heuPaid, 3); assert.strictEqual(E.hof(s), 2 * E.TUNE.cowCost, 'hay is not on the Hof (only the two starting cows)');
   assert.strictEqual(E.TUNE.hayMax, 14);
   s.hay = 13; r = A(s, { t: 'buy', id: 'heu' }); assert.strictEqual(r.events[0].hay, 14); s = r.state;
   assert.strictEqual(E.act(s, { t: 'buy', id: 'heu' }).why, 'max');
@@ -285,20 +285,51 @@ t('orders: fill at dawn from the cellar; a miss strikes the note, goods go back,
   assert.ok(s.wagon.some(i => i.uid === 'u1')); assert.strictEqual(s.cash, cash);
   s = evening(s); r = A(s, { t: 'nextDay' }); assert.ok(r.events.some(e => e.type === 'orderGone'));
 });
-t('end tally: Einkommen + Hof + Ruf% x 3, stars; open orders count as missed', () => {
+t('end tally (v7.1): (Geld + Hof line items) x (1 + fill); open orders count as missed; legacy fields kept', () => {
   let s = E.newRun(4);
   s = toDay(s, 24); s = go(s);
-  s.earned = 700; s.cash = 100; s.lv.kessi = 2; s.cows.push({ name: 'Fiona', paid: 25 });
+  s.earned = 700; s.cash = 100; s.lv.kessi = 2; s.cows.push({ name: 'Fiona', paid: 20 });
   s.posted = 10; s.filledN = 6; s.orders = [{ id: 'oz', buyer: 'x', items: [{ good: 'alt', uid: null }], due: 24, pay: 30, status: 'open' }];
   s = go(s); s = A(s, { t: 'close' }).state; s.box = 0; s = A(s, { t: 'tip' }).state;
-  const r = A(s, { t: 'nextDay' }); const e = r.events[0], ta = e.tally;
-  assert.strictEqual(e.type, 'end'); assert.strictEqual(ta.einkommen, 700); assert.strictEqual(ta.hof, E.TUNE.ups.kessi.costs[0] + 25);
-  assert.strictEqual(ta.ruf, 60); assert.strictEqual(ta.rufBonus, 180); assert.strictEqual(e.score, 700 + ta.hof + 180);
+  const geld = s.cash, r = A(s, { t: 'nextDay' }); const e = r.events[0], ta = e.tally;
+  assert.strictEqual(e.type, 'end'); assert.strictEqual(r.state.orders[0].status, 'missed');
+  assert.strictEqual(ta.geld, geld);
+  const st = r.state.cows.filter(c => !c.paid).length, cowV = st * E.TUNE.cowCost + 20; // unfed starting cows may have left on the way (never the last)
+  assert.deepStrictEqual(ta.hofItems.map(it => [it.id, it.lv, it.value]), [['kessi', 2, E.TUNE.ups.kessi.costs[0]], ['kuh', st + 1, cowV]], 'one line per level, the cows as one line, starting cows at cowCost');
+  ta.hofItems.forEach(it => assert.ok(typeof it.label === 'string' && it.label.length));
+  assert.strictEqual(ta.hofTotal, E.TUNE.ups.kessi.costs[0] + cowV); assert.strictEqual(ta.subtotal, geld + ta.hofTotal);
+  assert.deepStrictEqual(ta.fill, { done: 6, posted: 10, pct: 60 }); assert.strictEqual(ta.faktor, 1.6);
+  assert.strictEqual(ta.score, Math.round(ta.subtotal * 1.6)); assert.strictEqual(e.score, ta.score);
+  assert.strictEqual(e.stars, E.stars(e.score)); assert.strictEqual(ta.stars, e.stars);
+  // legacy
+  assert.strictEqual(ta.einkommen, 700); assert.strictEqual(ta.hof, ta.hofTotal); assert.strictEqual(ta.ruf, 60); assert.strictEqual(ta.rufBonus, ta.score - ta.subtotal);
   assert.strictEqual(ta.filled, 6); assert.strictEqual(ta.posted, 10); assert.strictEqual(ta.kessi, 4);
-  assert.strictEqual(r.state.orders[0].status, 'missed');
+  assert.strictEqual(e.target, E.TUNE.target); assert.strictEqual(E.TUNE.target, E.TUNE.stars[0], "Ätti's mark is the first star");
+});
+t('tally: spending on an upgrade or a cow is score-neutral (cash moves into the Hof); hay is spent', () => {
+  let s = E.newRun(9); s.phase = 'evening'; s.cash = 300; s.posted = 4; s.filledN = 3;
+  const t0 = E.tally(s);
+  for (const id of ['kessi', 'weide', 'kuh', 'keller', 'schild', 'kuehl']) {
+    const before = E.tally(s), r = A(s, { t: 'buy', id }), c = r.events[0].cost; s = r.state; const after = E.tally(s);
+    assert.strictEqual(after.geld, before.geld - c, id); assert.strictEqual(after.hofTotal, before.hofTotal + c, id);
+    assert.strictEqual(after.subtotal, before.subtotal, id); assert.strictEqual(after.score, before.score, id + ' is score-neutral');
+  }
+  assert.strictEqual(E.tally(s).score, t0.score); assert.strictEqual(E.tally(s).hofItems.filter(it => it.id === 'kuh')[0].lv, 3, 'a pending cow is on the Hof');
+  const b = E.tally(s), r = A(s, { t: 'buy', id: 'heu' }), a = E.tally(r.state);
+  assert.strictEqual(a.subtotal, b.subtotal - r.events[0].cost, 'hay is eaten, not owned');
+});
+t('stars and next-star math; no orders posted counts as 100%', () => {
   const [one, two, three] = E.TUNE.stars;
   assert.deepStrictEqual([E.TUNE.shake - 1, one - 1, one, two, three - 1, three, 9999].map(E.stars), [0, 0, 1, 2, 2, 3, 3]);
-  assert.strictEqual(e.stars, E.stars(e.score));
+  const s = E.newRun(5); s.cows = []; s.cowsPending = []; s.posted = 0; s.filledN = 0;
+  let ta = E.tally(s); assert.deepStrictEqual([ta.hofItems.length, ta.hofTotal, ta.fill.pct, ta.faktor], [0, 0, 100, 2]);
+  const at = cash => { s.cash = cash; return E.tally(s); };
+  ta = at(10); assert.strictEqual(ta.score, 20); assert.deepStrictEqual(ta.next, { stars: 1, need: one - 20 });
+  ta = at(one / 2); assert.strictEqual(ta.stars, 1); assert.deepStrictEqual(ta.next, { stars: 2, need: two - one });
+  ta = at(Math.ceil(two / 2)); assert.strictEqual(ta.stars, 2); assert.deepStrictEqual(ta.next, { stars: 3, need: three - ta.score });
+  ta = at(three); assert.strictEqual(ta.stars, 3); assert.strictEqual(ta.next, null);
+  s.cash = 101; s.posted = 3; s.filledN = 1; ta = E.tally(s); assert.strictEqual(ta.faktor, 1.33); assert.strictEqual(ta.fill.pct, 33);
+  assert.strictEqual(ta.score, Math.round(101 * (1 + 1 / 3)), 'score uses the exact share, faktor is for display');
 });
 t('Einkommen counts sales and orders; a filled order counts for Ruf', () => {
   let s = toDay(E.newRun(3), 3); s = go(s);

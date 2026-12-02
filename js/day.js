@@ -230,11 +230,13 @@ function drawHeli() {
 // ---------------------------------------------------------------- Alpabzug: Einkommen, Hof, Ruf, the stars, two small stats
 // v7.1: the tally as a paper receipt (econ tally: geld, hofItems, hofTotal, subtotal, fill, faktor, score, stars, next); the client never computes the score.
 // Older tally fields (einkommen, hof, ruf) still render, so the card works before and after the econ change.
-const HOF_EN = { 'Kühe': 'Cows', 'Kuh': 'Cow', 'Keller': 'Cellar', 'Weide': 'Pasture', 'Kühlschrank': 'Fridge', 'Schild': 'Sign', 'Hofladen-Schild': 'Hofladen sign', 'Wegweiser': 'Road sign', 'Heu': 'Hay', 'Laibe': 'Wheels', 'Laib': 'Wheel', 'Kamin': 'Chimney' };
+// EN labels are built from id + lv (and the cow count), never by translating econ's German label
+const HOF_EN = { kessi: 'Kessi', keller: 'Cellar', weide: 'Pasture', schild: 'Sign', kuehl: 'Fridge' };
 function hofLabel(it) {
-  let l = it.label != null ? String(it.label) : (it.id ? it.id.charAt(0).toUpperCase() + it.id.slice(1) : '') + (it.lv ? ' L' + it.lv : '');
-  if (LANG() === 'en') l = l.split(' ').map(w => HOF_EN[w] || w).join(' ');
-  return l.replace(/ x(\d)/, ' ×$1');
+  if (LANG() !== 'en') return it.label != null ? String(it.label) : it.id;
+  if (it.id === 'kuh') return it.lv + (it.lv === 1 ? ' cow' : ' cows');
+  const u = E.TUNE.ups && E.TUNE.ups[it.id], nm = HOF_EN[it.id] || (it.id.charAt(0).toUpperCase() + it.id.slice(1));
+  return u && u.max > 1 && it.lv ? nm + ' level ' + it.lv : nm;
 }
 function tallyLines(ta) {
   const geld = ta.geld != null ? ta.geld : ta.einkommen, items = ta.hofItems || null, hofT = ta.hofTotal != null ? ta.hofTotal : ta.hof;
@@ -278,25 +280,30 @@ function drawEnd() {
       A.drawSprite(ctx, c.grey ? 'cow-grey' : 'cow', x, 850 + dy + (k % 2) * 8, { seed: c.seed, scale: .8, shadow: true, pose: { step: el / 900 + k * .3, head: .1, tag: c.tag, flower: true } });
     });
   }
-  const C = endCard(), x = C.x, y = C.y, cw = C.w, ta = E0.ta, lines = tallyLines(ta), lh = Math.min(28, 330 / lines.length), fs = lh > 25 ? 19 : 16;
+  const C = endCard(), x = C.x, y = C.y, cw = C.w, ta = E0.ta, lines = tallyLines(ta);
+  const nTxt = lines.filter(l => !l.rule && !l.big).length, lh = clamp(Math.floor(300 / Math.max(1, nTxt)), 19, 28), fs = lh > 24 ? 19 : lh > 20 ? 17 : 16;
   noteCard(x, y, cw, C.h, 2200, -.004, PAL.paper); ctx.restore();
   txt(T('alpabzugT'), x + 30, y + 54, fHand(48), PAL.red);
-  let yy = y + 92;
+  let yy = y + 84; // v7.1 receipt: mono lines, dashed rule under the items, double rule above the total
   lines.forEach((ln, i) => {
     if (i >= E0.lines) return;
-    if (ln.rule) { pline(sline(x + 30, yy - 8, x + cw - 30, yy - 8), PAL.ink, 1.2, 2210 + i, 1, .7); if (ln.rule === 2) pline(sline(x + 30, yy - 3, x + cw - 30, yy - 3), PAL.ink, 1.2, 2220 + i, 1, .7); yy += 10; return; }
-    if (ln.big) {
-      yy += 14;
-      txt(ln.l, x + 30, yy + 8, fHand(40), PAL.red); txt(String(E0.shown), x + cw - 30, yy + 8, fHand(44), PAL.red, { align: 'right' });
-      yy += 24; return;
+    if (ln.rule) {
+      const ry = yy + 6;
+      if (ln.rule === 1) pline(sline(x + 30, ry, x + cw - 30, ry), PAL.ink, 1.2, 2210 + i, 1, .6, [6, 5]);
+      else { pline(sline(x + 30, ry - 2, x + cw - 30, ry - 2), PAL.ink, 1.2, 2210 + i, 1, .7); pline(sline(x + 30, ry + 2, x + cw - 30, ry + 2), PAL.ink, 1.2, 2220 + i, 1, .7); }
+      yy += 14; return;
     }
-    const lx = x + 30 + (ln.ind ? 24 : 0), f = fMono(ln.head ? fs : fs);
-    txt(ln.l, lx, yy + 12, fMono(fitFont(ln.l, fMono, fs, cw - 200 - (ln.ind ? 24 : 0))), PAL.ink, { alpha: ln.ind ? .85 : 1 });
-    if (ln.r) txt(ln.r, x + cw - 30, yy + 12, f, PAL.ink, { align: 'right' });
+    if (ln.big) {
+      txt(ln.l, x + 30, yy + 40, fHand(40), PAL.red); txt(String(E0.shown), x + cw - 30, yy + 40, fHand(44), PAL.red, { align: 'right' });
+      yy += 52; return;
+    }
+    const lx = x + 30 + (ln.ind ? 24 : 0), f = fMono(fs);
+    txt(ln.l, lx, yy + lh - 6, fMono(fitFont(ln.l, fMono, fs, cw - 200 - (ln.ind ? 24 : 0))), PAL.ink, { alpha: ln.ind ? .8 : 1 });
+    if (ln.r) txt(ln.r, x + cw - 30, yy + lh - 6, f, PAL.ink, { align: 'right' });
     yy += lh;
   });
   // three stars, revealed one by one: ochre when earned, empty pencil when not
-  const sy = Math.max(yy + 64, y + 470);
+  const sy = Math.max(yy + 44, y + 470);
   for (let k = 0; k < 3; k++) {
     const st = E0.starT[k]; if (st == null) continue;
     const sx = x + cw / 2 + (k - 1) * 96, p = clamp((gnow - st) / 260, 0, 1), sc = k < ta.stars ? 1 + Math.sin(p * Math.PI) * .15 : 1;
@@ -307,7 +314,7 @@ function drawEnd() {
   }
   if (E0.doneT) {
     const up = clamp((gnow - E0.doneT) / 500, 0, 1);
-    const verdict = ta.stars ? T('star' + ta.stars) : E0.e.score < E.TUNE.shake ? T('shake') : T('close1');
+    const verdict = ta.stars ? T('star' + ta.stars) : E0.e.score < E.TUNE.shake ? T('shake') : T('close1', E.TUNE.stars[0]);
     txtA(verdict, x + cw / 2, sy + 70, 32, PAL.red, { align: 'center', upto: up });
     if (ta.next && ta.next.need > 0 && ta.stars < 3) txt(T('nextStars', ta.next.need, ta.next.stars), x + cw / 2, sy + 108, fHand(30), PAL.ink, { align: 'center', upto: up });
     txt(T('best', money(E0.best)), x + cw - 30, y + C.h - 22, fHand(26), PAL.red, { align: 'right', upto: up });

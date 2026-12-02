@@ -5,8 +5,8 @@
  * Consumes events: none (reads S.view, S.phase, Ätti's position; never blocks a hit target: hit last)
  */
 'use strict';
-// world coords: alp space on the alp (+ AY() on screen), hut space at the hut (+ GY()); scale .5 on the alp, 1 at the hut (the hut view is zoomed in)
-const FRANK_SC = { alp: .6, hut: 1.6 };
+// world coords: alp space on the alp (+ AY() on screen), hut space at the hut (+ GY()); scale .6 on the alp, 1.6 at the hut (the hut view is zoomed in)
+const FRANK_SC = { alp: .6, hut: 1.6 }; // v7.1: 1.6x the old 1.0 at the hut (~130 px sitting on screen)
 const FRANK_S = { act: null, nextT: null, tapT: -1e9, n: 0 };
 const fHide = { barn: { x: 478, y: 648, keep: 1 }, wall: { x: 742, y: 786, keep: -1 } }; // keep 1 = visible right of x, -1 = visible left of x
 function hayEdge() { const H = lay().alp.hay, b = (A.BALES && A.BALES.w) || 44; return S.st && S.st.hay > 0 ? { x: H.x - 2 * b * H.s + 6, y: H.y + 4, keep: -1 } : null; }
@@ -46,11 +46,11 @@ function frankStart(kind) {
       { pose: 'crouch', ms: 1500 }, { pounce: [684, 742], ms: 480 }, { pose: 'crouch', ms: 500, caught: true }, { pose: 'sit', ms: 1400, tail: 1 },
       { to: [B.x + 40, B.y + 30], tail: 1 }, { to: [B.x - 40, B.y], tail: 1 }];
   } else if (kind === 'sitHut') {
-    x = Wl.x + 90; y = Wl.y; hide = [Wl, Wl];
-    steps = [{ to: [680, Wl.y + 6] }, { pose: 'sit', ms: 7000 + r(5) * 6000, curl: 1 }, { pose: 'lick', ms: 3000 }, { pose: 'sit', ms: 5000 + r(6) * 5000, curl: 1 }, { to: [Wl.x + 100, Wl.y] }];
+    x = Wl.x + 150; y = Wl.y; hide = [Wl, Wl];
+    steps = [{ to: [650, Wl.y + 6] }, { pose: 'sit', ms: 7000 + r(5) * 6000, curl: 1 }, { pose: 'lick', ms: 3000 }, { pose: 'sit', ms: 5000 + r(6) * 5000, curl: 1 }, { to: [Wl.x + 160, Wl.y] }];
   } else if (kind === 'strollHut') {
-    x = Wl.x + 90; y = Wl.y; hide = [Wl, Wl];
-    steps = [{ to: [560 + r(7) * 60, 800] }, { pose: 'sit', ms: 1000 }, { pose: 'lick', ms: 3500 }, { pose: 'sit', ms: 1500, curl: 1 }, { to: [Wl.x + 100, Wl.y] }];
+    x = Wl.x + 150; y = Wl.y; hide = [Wl, Wl];
+    steps = [{ to: [560 + r(7) * 60, 800] }, { pose: 'sit', ms: 1000 }, { pose: 'lick', ms: 3500 }, { pose: 'sit', ms: 1500, curl: 1 }, { to: [Wl.x + 160, Wl.y] }];
   } else return false;
   FRANK_S.act = { kind, view, x, y, face: kind.endsWith('Hut') ? -1 : 1, steps, i: 0, t: gnow, walkT: 0, hide, mouse: null, pause: 0 };
   return true;
