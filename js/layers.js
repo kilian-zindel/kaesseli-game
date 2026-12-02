@@ -238,12 +238,11 @@ function drawHutStatic(g) {
   const rx0 = o.wallX - 26, rx1 = o.openX + o.openW + 48;
   gfill(g, [[rx0, o.fasciaY + 4], [rx0 + 30, o.roofY], [rx1 - 30, o.roofY - 6], [rx1, o.fasciaY - 2], [rx1 - 4, o.fasciaY + 10], [rx0 + 4, o.fasciaY + 14]], mix(PAL.barn, PAL.ink, .28), 117, { amp: 1.4 });
   gfill(g, [[rx0 + 30, o.roofY], [rx1 - 30, o.roofY - 6], [rx1 - 26, o.roofY + 10], [rx0 + 34, o.roofY + 14]], mix(PAL.barn, PAL.paper, .12), 118, { amp: 1, mottle: false });
-  // nails on the fascia
-  L.nails.forEach((n, k) => A.dot(g, n.x + n.w / 2, n.y + 4, 3, mix(PAL.stone, PAL.paper, .2)));
   // Kässeli bracket
-  const b = L.box; gfill(g, rectPts(b.x - 66, b.y - 2, 132, 12), plank, 119, { amp: .6, mottle: false });
-  if (!portrait) gfill(g, [[b.x - 50, b.y + 8], [b.x - 40, b.y + 8], [b.x - 60, b.y + 40]], plank, 121, { amp: .4, mottle: false });
-  else gfill(g, rectPts(b.x - 8, b.y + 8, 16, 100), plank, 121, { amp: .6, mottle: false });
+  // v7: the Kässeli box stands on a low bench on the gravel in front of the hut
+  const b = L.box; gfill(g, rectPts(b.x - 70, b.y - 2, 140, 12), plank, 119, { amp: .6, mottle: false });
+  gfill(g, rectPts(b.x - 58, b.y + 8, 10, 26), plank, 121, { amp: .4, mottle: false }); gfill(g, rectPts(b.x + 48, b.y + 8, 10, 26), plank, 123, { amp: .4, mottle: false });
+  A.shadow(g, b.x, b.y + 34, 80, 6, 124);
   // chalk board (pale weathered plank) for the day total
   const c = L.chalk; gfill(g, rectPts(c.x, c.y, c.w, c.h), mix(PAL.barn, PAL.paper, .72), 122, { amp: 1.2 });
 }
@@ -280,9 +279,6 @@ function drawBuild(g, id, w, h) {
     gfill(g, rectPts(w * .36, 6, 10, h - 8), tim, 232, { amp: .6 });
     gfill(g, [[4, 14], [w - 18, 14], [w - 2, 30], [w - 18, 46], [4, 46]], mix(PAL.paper, PAL.barn, .06), 233, { amp: .8 });
     const s = curCtx; txtOn(g, 'HOFLADEN', 10, 36, fMono(13), PAL.ink);
-  } else if (id === 'brett') {
-    gfill(g, rectPts(0, h - 12, w, 12), mix(PAL.barn, PAL.ink, .12), 241, { amp: .8, mottle: false });
-    gfill(g, rectPts(6, h - 2, 10, 4), mix(PAL.barn, PAL.ink, .3), 242, { amp: .3, mottle: false });
   }
 }
 function txtOn(g, s, x, y, font, color) { g.save(); g.font = font; g.fillStyle = color; g.fillText(s, x, y); g.restore(); }
@@ -312,7 +308,7 @@ function drawBox() {
   const L = lay(), b = L.box, v = S.vis;
   const hop = clamp((gnow - (v.bhop || -1e9)) / 160, 0, 1), dy = hop < 1 ? -Math.sin(hop * Math.PI) * 3 : 0;
   let wig = 0;
-  if (S.phase === 'dusk' && !S.busy && gnow - S.lastInput > 2500) { const p = ((gnow - S.lastInput - 2500) % 1800) / 1800; wig = p < .25 ? Math.sin(p / .25 * Math.PI * 4) * .05 : 0; }
+  if (S.phase === 'dusk' && S.vis.boxWait && !S.busy && gnow - S.lastInput > 2500) { const p = ((gnow - S.lastInput - 2500) % 1800) / 1800; wig = p < .25 ? Math.sin(p / .25 * Math.PI * 4) * .05 : 0; }
   const tipA = v.tipA || 0;
   ctx.save(); ctx.translate(b.x + 58, b.y + dy); ctx.rotate(tipA * .55 + wig); ctx.translate(-(b.x + 58), -b.y);
   A.drawSprite(ctx, 'kaesseli', b.x, b.y, { seed: 7, pose: { lid: tipA } });
@@ -336,7 +332,8 @@ function washRect(g, color, a) {
   g.save(); g.setTransform(1, 0, 0, 1, 0, 0); g.globalCompositeOperation = 'multiply'; g.globalAlpha = Math.min(1, a);
   g.fillStyle = color; g.fillRect(0, 0, g.canvas.width, g.canvas.height); g.restore();
 }
-function drawNightWash(g, a) { washRect(g, '#2B2F3A', Math.min(.45, a)); }   // a: 0..0.45
+// v7: an ink-blue night (flat multiply), then a faint flat moonlit blue laid over it (no gradient, no glow)
+function drawNightWash(g, a) { a = Math.min(.7, a); washRect(g, '#232E58', a); if (a > 0) { g.save(); g.setTransform(1, 0, 0, 1, 0, 0); g.globalCompositeOperation = 'screen'; g.globalAlpha = a * .09; g.fillStyle = '#5A6E9A'; g.fillRect(0, 0, g.canvas.width, g.canvas.height); g.restore(); } } // a: 0..0.7
 function drawDawnTint(g, a) { washRect(g, mix(PAL.blush, PAL.paper, .3), clamp(a, 0, 1) * .22); } // a: 0..1
 function noteCard(x, y, w, h, seed, rot, color) {
   ctx.save(); ctx.translate(x + w / 2, y + h / 2); ctx.rotate(rot); ctx.translate(-x - w / 2, -y - h / 2);
@@ -377,6 +374,5 @@ function drawTitle() {
   });
   const fs = portrait ? 28 : 20;
   txt('LANTSCH/LENZ', 40, LH - 40, fMono(fs), PAL.ink);
-  txt('Allegra', LW - 40, LH - 40, fMono(fs), PAL.ink, { align: 'right' });
-  txt((S.profile.best ? 'BEST ' + money(S.profile.best) + '   ' : '') + 'ÄTTI ' + money(E.TUNE.target), 40, LH - 40 - fs * 1.6, fMono(fs * .85), PAL.ink, { alpha: .7 });
+  txt('ALLEGRA', LW - 40, LH - 40, fMono(fs), PAL.ink, { align: 'right' });
 }

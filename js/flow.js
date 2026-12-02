@@ -1,11 +1,10 @@
 /* Kässeli client: js/flow.js
- * Owns: evening ghosts on both views, Gion's notes, run start and boot, the title extras (Ätti's mark, DE · EN), the slides, the alp actions (kettles, make), the OFFEN sign and the sales reveal.
+ * Owns: evening ghosts (v7: all on the alp), Gion's notes, run start and boot, the title extras (Ätti's mark, DE · EN), the slides, the alp actions (kettles, make), the OFFEN sign and the sales reveal.
  * Exports (shared classic-script scope): ghosts otherViewGhost drawGhosts drawNotes drawTitleV5 langRect startRun boot begin slide goUp goDown playAlpQ morningCans say apply unrendered canMake toKettle pullCan make closeDay finishReveal STOP
  * Consumes events: can pour made shut sale unsold kept sour kitchen back spilled dusk (go via goUp)
  */
 'use strict';
 // ---------------------------------------------------------------- ghosts (evening): dashed pencil with chalk prices, on the view where they belong
-const HUT_UPS = ['brett', 'kuehl', 'schild'];
 function ghosts(view) {
   const st = S.st, out = [], L = lay(), Al = L.alp; if (S.phase !== 'evening' || st.day > E.TUNE.days) return out;
   view = view || S.view;
@@ -13,21 +12,19 @@ function ghosts(view) {
   if (view === 'alp') {
     const K = Al.kettles[0];
     add('kessi', st.lv.kessi === 1 ? T('up_kessi2') : T('up_kessi3'), { x: K.x + 40, y: K.y - 240, w: 180, h: 130 }, K.x + 150, K.y - 140);
-    const r = Al.rack, rows = alpRackRows(st); add('keller', T('up_keller'), { x: r.x, y: r.y - 110, w: r.w, h: rows * 36 + 132 }, r.x + r.w / 2, r.y - 30);
-    const x0 = fenceEnd(st.lv.weide), x1 = fenceEnd(st.lv.weide + 1); add('weide', T('up_weide'), { x: x0 + 4, y: Al.fence.y - 120, w: Math.max(96, x1 - x0 - 8), h: 150 }, (x0 + x1) / 2, Al.fence.y - 44);
+    const r = Al.rack, rows = alpRackRows(st); add('keller', T('up_keller'), { x: r.x, y: r.y - 110, w: r.w, h: rows * 36 + 132 }, r.x + r.w / 2, r.y - 44); // above the 'Keller' label
+    const x0 = fenceEnd(st.lv.weide), x1 = fenceEnd(st.lv.weide + 1); add('weide', T('up_weide'), { x: x0 + 4, y: Al.fence.y - 120, w: Math.max(96, x1 - x0 - 8), h: 150 }, (x0 + x1) / 2, Al.fence.y - 76);
     const n = E.cowsTotal(st);
     { const H = Al.hay, chk = E.canBuy(st, 'heu'); out.push({ id: 'heu', label: T('up_heu'), cost: E.cost(st, 'heu'), chk, hit: { x: H.x - 80, y: H.y - 110, w: 160, h: 122 }, px: H.x + 10, py: H.y + 84, heu: true }); }
     if (n < 5 && st.cowQueue.length) { const p = cowSlot(n); add('kuh', st.cowQueue[0], { x: p.x - 80, y: p.y - 170, w: 160, h: 180 }, p.x, p.y - 80 * p.s); }
-  } else {
-    const o = L.open, B = L.builds;
-    add('brett', T('up_brett'), { x: o.x, y: o.y + 180, w: o.w, h: 130 }, o.x + o.w / 2, o.y + 262);
-    add('kuehl', T('up_kuehl'), { x: B.kuehl.x - 52, y: B.kuehl.y - 200, w: 104, h: 200 }, Math.min(B.kuehl.x, LW - 100), B.kuehl.y - 120);
-    if (st.lv.schild === 1) add('schild', T('up_schild2'), { x: B.schild.x - 10, y: B.schild.y - 40, w: B.schild.w + 20, h: B.schild.h + 40 }, B.schild.x + 80, B.schild.y - 6);
-    else add('schild', T('up_schild3'), { x: B.wegweiser2.x - 64, y: B.wegweiser2.y - 150, w: 128, h: 150 }, B.wegweiser2.x + 10, B.wegweiser2.y - 156);
+    // v7: the Kühlschrank beside the barn and the sign / Wegweiser on the path are bought on the alp too
+    const B = L.builds;
+    add('kuehl', T('up_kuehl'), { x: B.kuehl.x - 46, y: B.kuehl.y - 118, w: 92, h: 120 }, B.kuehl.x, B.kuehl.y - 128);
+    if (st.lv.schild === 1) add('schild', T('up_schild2'), { x: B.schild.x - 4, y: B.schild.y - 6, w: B.schild.w + 8, h: B.schild.h + 8 }, 566, 800);
+    else add('schild', T('up_schild3'), { x: B.wegweiser2.x - 52, y: B.wegweiser2.y - 126, w: 104, h: 128 }, 566, 800);
   }
   return out;
 }
-function otherViewGhost(view) { return ghosts(view).some(g => g.chk.ok && (g.id !== 'heu' || S.st.hay < S.st.cows.length)); }
 function drawGhosts() {
   const dy = S.view === 'alp' ? AY() : 0, st = S.st, L = lay();
   if (S.view === 'alp') st.cowsPending.forEach((c, k) => { const p = cowSlot(st.cows.length + k); ctx.save(); ctx.globalAlpha = .5; dashedCow(p.x, p.y + dy, p.s); ctx.restore(); txt(T('cowTomorrow', c.name), p.x, p.y + dy - 100 * p.s, fHand(28), PAL.red, { align: 'center' }); });
@@ -39,11 +36,10 @@ function drawGhosts() {
     if (g.id === 'weide') { ctx.restore(); ctx.save(); ctx.translate(wig, 0); drawFence(st.lv.weide + 1, a); ctx.translate(0, dy); }
     if (g.id === 'heu' && st.hay < E.TUNE.hayMax) { const [hx, hy] = hayPos(st.hay), H = L.alp.hay, bw = 44 * H.s, bh = 28 * H.s; pline(rectPts(hx - bw / 2, hy - bh, bw, bh).concat([[hx - bw / 2, hy - bh]]), PAL.ink, 1.4, 4030, 1, a, [5, 4]); }
     if (g.id === 'kuh') { const p = cowSlot(E.cowsTotal(st)); ctx.save(); ctx.globalAlpha = a * .8; dashedCow(p.x, p.y, p.s); ctx.restore(); }
-    if (g.id === 'brett') { const y = L.shelf[6].y + L.shelf[6].h - 6; pline(rectPts(L.open.x, y, L.open.w, 12).concat([[L.open.x, y]]), PAL.paper, 1.8, 4020, 1, a + .1, [8, 6]); }
-    if (g.id === 'kuehl') { const r = L.builds.kuehl; pline(rectPts(r.x - 45, r.y - 117, 90, 117).concat([[r.x - 45, r.y - 117]]), PAL.ink, 1.6, 4021, 1, a, [7, 6]); }
+    if (g.id === 'kuehl') { const r = L.builds.kuehl, w = 100 * r.s, h = 130 * r.s; pline(rectPts(r.x - w / 2, r.y - h, w, h).concat([[r.x - w / 2, r.y - h]]), PAL.ink, 1.6, 4021, 1, a, [7, 6]); }
     if (g.id === 'schild') {
       if (st.lv.schild === 1) { const r = L.builds.schild; pline([[r.x + 40, r.y + r.h], [r.x + 40, r.y + 10]], PAL.ink, 1.6, 4022, 1, a, [7, 6]); pline(rectPts(r.x, r.y + 14, r.w, 32).concat([[r.x, r.y + 14]]), PAL.ink, 1.6, 4023, 1, a, [7, 6]); }
-      else { const r = L.builds.wegweiser2; pline([[r.x, r.y], [r.x, r.y - 140]], PAL.ink, 1.6, 4024, 1, a, [7, 6]); pline([[r.x - 60, r.y - 120], [r.x + 50, r.y - 120], [r.x + 62, r.y - 108], [r.x + 50, r.y - 96], [r.x - 60, r.y - 96], [r.x - 60, r.y - 120]], PAL.ink, 1.6, 4025, 1, a, [7, 6]); }
+      else { const r = L.builds.wegweiser2, k = r.s / .72; pline([[r.x, r.y], [r.x, r.y - 140 * k]], PAL.ink, 1.6, 4024, 1, a, [7, 6]); pline([[r.x - 60 * k, r.y - 120 * k], [r.x + 50 * k, r.y - 120 * k], [r.x + 62 * k, r.y - 108 * k], [r.x + 50 * k, r.y - 96 * k], [r.x - 60 * k, r.y - 96 * k], [r.x - 60 * k, r.y - 120 * k]], PAL.ink, 1.6, 4025, 1, a, [7, 6]); }
     }
     const full = (g.id === 'kuh' && g.chk.why === 'weide voll') || (g.id === 'heu' && g.chk.why === 'max');
     const ps = full ? (g.id === 'heu' ? T('heuFull') : T('weideFull')) : money(g.cost), w2 = Math.max(measure(ps, fHand(38)), measure(g.label, fHand(28))) + 26, px = clamp(g.px, w2 / 2 + 6, LW - w2 / 2 - 6);
@@ -58,11 +54,12 @@ function drawGhosts() {
 function noteLines(lines, x, y, t0, size) { const up = clamp((gnow - t0) / 900, 0, 1); lines.forEach((ln, i) => txtA(ln, x, y + i * (size || 38), size || 38, PAL.red, { upto: clamp(up * lines.length - i, 0, 1), rot: -.012 })); return up; }
 function drawNotes() {
   const v = S.vis, st = S.st; if (!st || S.tut || st.day !== 1 || (S.profile.summers > 0 && !Q.fresh) || S.sliding || S.busy) return;
-  if (S.phase === 'dawn' && S.view === 'hut') {
+  // v7: the first message waits for the opening to settle, then stays on the alp for the whole first morning
+  if (S.phase === 'make' && S.view === 'alp' && gnow > S.settleT) {
     if (!v.noteA) v.noteA = gnow;
-    noteLines([T('attiMark', money(st.target)), T('atti2')], 180, 104, v.noteA, 40); // the Alp arrow beside it says where to go
+    noteLines([T('attiMark', money(st.target)), T('atti2')], 520, 100, v.noteA, 40);
   }
-  if (S.phase === 'make' && S.view === 'alp' && !(v.note1Done && gnow - v.note1Done > 2600)) {
+  if (S.phase === 'make' && S.view === 'alp' && gnow > S.settleT && !(v.note1Done && gnow - v.note1Done > 2600)) {
     if (!v.note1) v.note1 = gnow;
     const [x, y] = lay().alp.note, dy = AY(), up = noteLines([T('noteAlp1'), T('noteAlp2')], x, y + dy, v.note1);
     if (v.note1Done) [T('noteAlp1'), T('noteAlp2')].forEach((ln, i) => strike(x, y + dy + i * 38 - 10, measure(ln, fHand(38)), 4100 + i, clamp((gnow - v.note1Done) / 260, 0, 1)));
@@ -79,10 +76,9 @@ function anleitungRect() { const f = portrait ? 30 : 24; return { x: LW / 2 - 11
 function drawTitleV5() {
   const fs = portrait ? 28 : 20, p = S.profile;
   txt(T('titleMark', money(E.TUNE.stars[0]), p.best ? money(p.best) : null), 40, LH - 40 - fs * 1.6, fMono(fs * .85), PAL.ink, { alpha: .7, v5: 1 });
-  txt(T('allegra'), LW - 40, LH - 40 + fs * 1.05, fMono(Math.round(fs * .62)), PAL.ink, { align: 'right', alpha: .65 });
   // one random pencil tip per load, under the title word
   const tip = T('tips')[S.tipIdx % T('tips').length];
-  txt(tip, portrait ? LW / 2 : 730, portrait ? 1240 : 742, fHand(portrait ? 40 : 34), PAL.red, { align: 'center', rot: -.015, upto: clamp((gnow - (S.titleT || 0)) / 900, 0, 1) }); // on the meadow, off the mountain
+  txtA(tip, portrait ? LW / 2 : 730, portrait ? 1240 : 742, portrait ? 40 : 34, PAL.red, { align: 'center', rot: -.015, upto: clamp((gnow - (S.titleT || 0)) / 900, 0, 1) }); // on the meadow, off the mountain
   const r = anleitungRect(), lab = T('anleitung');
   txt(lab, r.x + r.w / 2, r.y + r.h - 14, fHand(portrait ? 44 : 38), PAL.red, { align: 'center' });
   pline(sline(r.x + 30, r.y + r.h - 6, r.x + r.w - 30, r.y + r.h - 8), PAL.red, 1.8, 4150, 1, .8);
@@ -98,7 +94,7 @@ function drawLang() {
 // ---------------------------------------------------------------- runs
 function startRun(seed, tutorial) {
   S.seed = seed >>> 0; S.st = E.newRun(S.seed, { target: E.TUNE.stars[0], tutorial: !!tutorial }); S.seed = S.st.seed; S.vis = freshVis();
-  S.dayInfo = { kind: E.kindOf(S.st, 1) }; S.dusk = 0; S.wash = 0; S.dawnTint = 0; S.sign = 0; S.summer = null; S.endWalk = null;
+  S.dayInfo = { kind: E.kindOf(S.st, 1) }; S.dusk = 0; S.wash = 0; S.dawnTint = 0; S.sign = 0; S.summer = null; S.endWalk = null; S.ground = {};
   S.hideCows = new Set(); S.hideCans = new Set(S.st.cans.map(c => c.uid));
   S.vis.alpQ = S.st.cans.map((c, i) => ({ type: 'can', uid: c.uid, cow: c.cow, idx: i }));
   syncCows();
@@ -122,19 +118,47 @@ async function morningCans(evs) {
   }
   await sleep(250);
 }
-// the first morning: the title slides down to the hut at dawn (the v1 slide)
-// the first summer (or 'Anleitung' on the title) runs the tutorial; otherwise a free summer
+// v7: the title fades into the morning on the alp (no slide); the first summer (or 'Anleitung') runs the tutorial
 async function begin(tutorial) {
   if (S.phase !== 'title' || S.busy) return false;
   if (tutorial == null) tutorial = !S.profile.tutDone && !Q.notut && Q.seed == null;
   if (tutorial) { startRun(0, true); tutStart(); } else S.tut = null;
-  S.busy = true; au('init'); au('setMode', 'title'); S.lastInput = gnow; S.titleOutT = gnow;
-  S.phase = 'dawn'; S.dawnTint = 1;
-  await sleep(400);
-  await slide('hut', 1800);
-  au('sfx', 'dawnBell'); au('setMode', 'morning');
+  S.busy = true; au('init'); S.lastInput = gnow; S.titleOutT = gnow;
+  S.phase = 'dawn'; S.dawnTint = 1; S.settleT = 1e12; // notes wait until the opening has settled (bible v7 §A)
+  await sleep(700);
+  await morning([]);
+  return true;
+}
+// v7: the morning on the alp: the bell or the rooster, the dawn tint lifts, new orders pop up (one tap dismisses all), then the day starts ('go') and the alp plays the night
+async function morning(ordEv) {
+  S.phase = 'dawn'; au('setMode', 'morning'); au('morning');
   tween(2000, t => { S.dawnTint = 1 - t; });
-  S.busy = false; S.lastInput = gnow; return true;
+  const v = S.vis, pop = [];
+  for (const e of ordEv) {
+    if (e.type === 'order') { pop.push(e.id); v.postT[e.id] = 1e12; }
+    else if (e.type === 'orderMissed') { pop.push(e.order); v.missT[e.order] = gnow + 900; for (const b of e.back) if (b.to === 'cellar') v.flash[b.uid] = gnow; }
+  }
+  if (pop.length) {
+    await sleep(500);
+    v.popup = { ids: pop, t: gnow, outT: 0 };
+    ordEv.forEach((e, k) => sleep(k * 220).then(() => au('sfx', e.type === 'orderMissed' ? 'refuse' : 'slip')));
+    S.busy = false; S.lastInput = gnow;
+    await new Promise(r => { v.popup.done = r; });
+    S.busy = true;
+  } else await sleep(300);
+  const r = apply({ t: 'go' }); if (r.ok) S.phase = 'make';
+  await playAlpQ();
+  S.settleT = Math.min(S.settleT, gnow + 200);
+  S.busy = false; S.lastInput = gnow;
+}
+// one tap anywhere: the notes fly to the order post (bible v7 §B); the tap does nothing else
+function dismissPopup() {
+  const p = S.vis.popup; if (!p || p.outT) return false;
+  p.outT = gnow; au('sfx', 'note'); S.lastInput = gnow;
+  for (const id of p.ids) S.vis.postT[id] = gnow + 450;
+  sleep(520).then(() => { if (S.vis.popup === p) S.vis.popup = null; });
+  if (p.done) p.done();
+  return true;
 }
 async function slide(to, ms) {
   if (S.sliding || S.view === to) return false;
@@ -143,30 +167,43 @@ async function slide(to, ms) {
   await tween(ms || 1200, t => { S.cam = lerp(c0, c1, t); }, easeInOut);
   S.view = to; S.sliding = false; S.lastInput = gnow; return true;
 }
-// up from the hut: at dawn this starts the making ('go'); the alp then plays what happened overnight
+// up from the hut (while stocking, or the evening after the cash box); down only while making
 async function goUp() {
   if (S.busy || S.sliding || S.view !== 'hut') return false;
-  if (S.phase === 'dawn') { const r = apply({ t: 'go' }); if (!r.ok) return false; S.phase = 'make'; }
-  else if (S.phase !== 'make' && S.phase !== 'evening') return false;
+  if (S.phase !== 'make' && S.phase !== 'evening') return false;
   S.busy = true; au('sfx', 'wagon');
   await slide('alp');
   await playAlpQ();
   S.busy = false; S.lastInput = gnow; return true;
 }
 async function goDown() {
-  if (S.busy || S.sliding || S.view !== 'alp' || (S.phase !== 'make' && S.phase !== 'evening')) return false;
+  if (S.busy || S.sliding || S.view !== 'alp' || S.phase !== 'make') return false;
   au('sfx', 'wagon'); return slide('hut');
 }
+// v7: the wagon tap on the alp loads every loose can and ready Mutschli, then rolls down (one tap)
+function wagonGo() {
+  if (S.view !== 'alp') return goUp();
+  if (!canLoad()) return false;
+  let n = 0;
+  for (let g = 0; g < 40 && S.st.ready.length; g++) { if (!loadReady(0, n)) break; n++; }
+  for (let g = 0; g < 40 && S.st.cans.length; g++) { if (!loadCan(S.st.cans.length - 1, n)) break; n++; }
+  if (!n) return goDown();
+  S.busy = true;
+  sleep(Math.min(900, 300 + n * 70)).then(() => { S.busy = false; goDown(); });
+  return true;
+}
 async function playAlpQ() {
-  const v = S.vis, q = v.alpQ; v.alpQ = []; if (!q.length) return;
-  const cans = [];
+  const v = S.vis, q = v.alpQ; v.alpQ = []; if (!q.length) { syncCows(); return; }
+  const cans = []; let left = q.filter(e => e.type === 'cowLeft').length;
+  q.sort((a, b) => (b.type === 'cowLeft') - (a.type === 'cowLeft')); // every leaving cow goes first, one helicopter each
+  if (!left) syncCows();
   for (const e of q) {
     switch (e.type) {
       case 'aged': v.flash[e.uid] = gnow; au('sfx', 'wheel'); await sleep(260); break;
       case 'cured': S.hideCans.delete(e.uid); v.flash[e.uid] = gnow; au('sfx', 'wheel'); await sleep(260); break;
       case 'ready': S.hideCans.delete(e.uid); v.spawn[e.uid] = kettleIn(0); delete v.rec[e.uid]; au('sfx', 'drop'); await sleep(200); break;
       case 'heli': await heliSeq(e); break;
-      case 'cowLeft': await heliLeaveSeq(e); break;
+      case 'cowLeft': await heliLeaveSeq(e); if (--left === 0) syncCows(); break; // the herd closes up only after the last one has gone
       case 'dry': v.dry[e.name] = gnow + 600; break;
       case 'hungry': v.hungry[e.name] = gnow; { const ci = cows.findIndex(c => c.name === e.name); if (ci >= 0) cows[ci].look = gnow; } au('sfx', 'cowLeave'); await sleep(500); break;
       case 'ate': if (v.hayShown != null) { await hayNight(e); v.hayShown = null; } break;
@@ -174,7 +211,7 @@ async function playAlpQ() {
     }
   }
   if (cans.length) await morningCans(cans);
-  S.hideCans.clear();
+  S.hideCans.clear(); syncCows();
 }
 
 // ---------------------------------------------------------------- alp actions (same path for input and hooks)
@@ -188,9 +225,20 @@ function toKettle(i, k) {
   const r = apply({ t: 'toKettle', can: i, k });
   const K = lay().alp.kettles[k];
   if (!r.ok) { S.vis.wig['kettle' + k] = gnow; if (S.vis.rec[c.uid]) S.vis.rec[c.uid].wig = gnow; au('sfx', 'refuse'); say(r.why === 'kettle full' ? T('kessiFull') : r.why, K.x, K.y + 80); return false; }
-  for (const e of r.events) if (e.type === 'pour') { const rc = S.vis.rec[e.uid]; if (rc) ahop(e.uid, 'kanne', [rc.x, rc.y], kettleIn(0), 1, 60); delete S.vis.rec[e.uid]; S.vis.pourT0 = gnow; if (!(S.vis.choiceT0 > gnow - 300)) S.vis.choiceT0 = gnow; au('sfx', 'pour'); } else unrendered(e);
+  const dl = S.vis.hopDelay || 0;
+  for (const e of r.events) if (e.type === 'pour') { const rc = S.vis.rec[e.uid]; if (rc) ahop(e.uid, 'kanne', [rc.x, rc.y], kettleIn(0), 1, 60, null, dl); delete S.vis.rec[e.uid]; S.vis.pourT0 = gnow + dl; if (!(S.vis.choiceT0 > gnow - 300)) S.vis.choiceT0 = gnow + dl; if (dl) sleep(dl).then(() => au('sfx', 'pour')); else au('sfx', 'pour'); } else unrendered(e);
   S.vis.note1Done = S.vis.note1Done || gnow;
+  attiDid('kessi');
   return true;
+}
+// v7: a Kessi tap pours in all the milk that fits, the cans hop in one after another
+function kettleTap() {
+  const st = S.st, cap = E.kettleCap(st, 0); if (!canMake() || S.view !== 'alp') return false;
+  if (!st.cans.length || st.kettles[0].used >= cap) return pullCan();
+  let n = 0;
+  for (let g = 0; g < 12 && st.cans.length && S.st.kettles[0].used < cap; g++) { const i = S.st.cans.length - 1; S.vis.hopDelay = n * 110; if (!toKettle(i, 0)) break; n++; }
+  S.vis.hopDelay = 0;
+  return n > 0;
 }
 function pullCan() { const n = S.st.cans.length; if (!n) { S.vis.wig.kettle0 = gnow; au('sfx', 'refuse'); return false; } return toKettle(n - 1, 0); }
 function make(kind, k) {
@@ -198,9 +246,19 @@ function make(kind, k) {
   k = 0;
   const r = apply({ t: 'make', kind });
   if (!r.ok) { au('sfx', 'refuse'); const c = lay().alp.kettles[k].choice.find(x => x.id === kind) || lay().alp.kettles[k].choice[0]; say(/^need/.test(r.why) ? T('nCans', +r.why.split(' ')[1]) : r.why === 'keller voll' ? T('kellerFull') : r.why === 'locked' ? T('locked') : r.why, c.x + c.w / 2, c.y - 40); return false; }
-  for (const e of r.events) if (e.type === 'made') { S.vis.madeT[e.uid] = gnow; au('sfx', 'press'); S.vis.pourT0 = gnow; S.vis.stirT = gnow; } else unrendered(e);
+  const dl = S.vis.hopDelay || 0;
+  for (const e of r.events) if (e.type === 'made') { S.vis.madeT[e.uid] = gnow + dl; if (dl) sleep(dl).then(() => au('sfx', 'press')); else au('sfx', 'press'); S.vis.pourT0 = gnow; S.vis.stirT = gnow; } else unrendered(e);
   return true;
 }
+// v7: a tag tap makes the biggest batch the milk in the Kessi allows (Mutschli: all of it; Laib / Bergkäse: while the cans and the Keller last)
+function makeAll(kind) {
+  if (!canMake() || S.view !== 'alp') return false;
+  let n = 0;
+  for (let g = 0; g < 8 && S.st.kettles[0].pending; g++) { S.vis.hopDelay = n * 160; if (!(n ? makeQuiet(kind) : make(kind))) break; n++; }
+  S.vis.hopDelay = 0;
+  return n > 0;
+}
+function makeQuiet(kind) { const P = S.st.kettles[0].pending, need = kind === 'mutschli' ? 1 : kind === 'laib' ? 2 : 3; if (P < need || (kind !== 'mutschli' && E.freeSlot(S.st) < 0)) return false; return make(kind); }
 
 // ---------------------------------------------------------------- the day: the OFFEN sign, the sales reveal (<= 6 s, tap to skip)
 function hopOutWagon(uid, to) {
@@ -217,8 +275,31 @@ function hopOut(uid, to, where) {
   v.hops.push({ sprite: it.sprite, variant: it.variant, x0: r.x, y0: r.y, x1, y1, t: gnow, dur: 900, s: 1 });
   delete v.rec[uid];
 }
+// v7: OFFEN fills any free shelf spot from the wagon, dearest first (what you stocked by hand stays), then the day plays by itself:
+// the sales, the dusk, the cash box counting itself, and the slide back up to the alp for the evening
+function dearestStack() {
+  const st = S.st, L = E.ladders(st), on = {};
+  st.shelf.forEach((it, i) => { const g = E.goodOf(st, 'shelf', i).good; on[g] = (on[g] || 0) + 1; });
+  let best = null, bp = 0;
+  for (const z of stacksOf(st)) { const p = (L[z.good] || [])[on[z.good] || 0] || 0; if (p > bp) { bp = p; best = z.good; } }
+  return best;
+}
+async function autoStock() {
+  let n = 0;
+  for (let g = 0; g < 8 && S.st.shelf.length < E.shelfCap(S.st); g++) {
+    const good = dearestStack(); if (!good) break;
+    if (!stockOne(good, true)) break; n++;
+    await sleep(140);
+  }
+  if (n) await sleep(260);
+  return n;
+}
 async function closeDay() {
   if (!canMake() || S.view !== 'hut') return false;
+  S.busy = true; S.lastInput = gnow; S.vis.note2Done = gnow;
+  au('sfx', 'signFlip'); S.vis.wig.sign = gnow + 350;
+  await tween(350, t => { S.sign = t; });
+  try { await autoStock(); } finally { S.busy = false; }
   const pre = S.st, res = E.act(pre, { t: 'close' }); if (!res.ok) return false;
   // the reveal can never hang the game: a real-time watchdog speeds it up, then finishes it from the events
   const tok = { done: false, res };
@@ -227,6 +308,10 @@ async function closeDay() {
   try { await revealRun(pre, res, tok); }
   catch (e) { if (e !== STOP) console.error(e); }
   finally { if (!tok.done) finishReveal(tok); }
+  // the tutorial's first day: the player taps the cash box once by hand ("Das ist die Kasse."); every other day it counts itself
+  if (S.tut && S.st.day === 1 && S.phase === 'dusk') { S.vis.boxWait = true; return true; }
+  await sleep(500);
+  await tip();
   return true;
 }
 const STOP = { stop: 1 };
@@ -235,9 +320,7 @@ async function revealRun(pre, res, tok) {
   const v = S.vis;
   S.busy = true; S.boost = 1; S.lastInput = gnow; v.note2Done = gnow;
   v.frozen = { shelf: modelShelf(pre), wagon: wagonFreeze(pre) }; v.cross = {}; v.gaps = []; v.log = {}; v.take = null;
-  S.st = res.state; S.phase = 'day';
-  au('sfx', 'signFlip'); v.wig.sign = gnow + 350;
-  await tween(350, t => { S.sign = t; });
+  S.st = res.state; S.phase = 'day'; S.sign = 1;
   au('setMode', 'day');
   await W(300);
   const sales = res.events.filter(e => e.type === 'sale'), per = clamp(4200 / Math.max(1, sales.length), 170, 600);

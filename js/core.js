@@ -50,7 +50,6 @@ const money = n => n + '.-';
 function measure(str, font) { ctx.save(); ctx.font = font; const w = ctx.measureText(str).width; ctx.restore(); return w; }
 function txt(str, x, y, font, color, o) {
   o = o || {};
-  if (S.phase === 'title' && !o.v5 && /ÄTTI /.test(str)) return; // the v4 title mark line (layers.js); v5 draws its own (flow.js drawTitleV5)
   ctx.save(); ctx.translate(x, y); if (o.rot) ctx.rotate(o.rot);
   ctx.font = font; ctx.fillStyle = color; ctx.textAlign = o.align || 'left'; ctx.textBaseline = o.base || 'alphabetic';
   if (o.alpha != null) ctx.globalAlpha *= o.alpha;
@@ -116,7 +115,7 @@ function stepClock() {
 const S = {
   phase: 'boot', st: null, seed: 0, speed: Q.speed, boost: 1, busy: false, cam: 0, view: 'alp', sliding: false,
   profile: null, vis: null, dayInfo: null, door: 1, dusk: 0, wash: 0, dawnTint: 0, sign: 0, unrendered: [], lastInput: 0,
-  heli: null, heliCow: null, hideCows: new Set(), hideCans: new Set(), summer: null, endWalk: null, tut: null
+  heli: null, heliCow: null, ground: {}, settleT: 0, hideCows: new Set(), hideCans: new Set(), summer: null, endWalk: null, tut: null
 };
 function loadProfile() { try { return PF ? PF.load() : null; } catch (e) { return null; } }
 function saveProfile() { try { if (PF && S.profile) PF.save(S.profile); } catch (e) { } }
@@ -125,7 +124,7 @@ S.profile = loadProfile() || { best: 0, summers: 0, mute: false, lang: 'de', mar
 function freshVis() {
   return { rec: {}, spawn: {}, frozen: null, cross: {}, gaps: [], coins: [], hops: [], log: {}, tipA: 0, bhop: 0,
     cashShown: S.st ? S.st.cash : 0, ahops: [], madeT: {}, orderT: {}, foldT: {}, missT: {}, tickT: {}, paid: [], tipping: false, take: null, builtT: {}, flash: {}, wig: {}, msg: null, note1: 0, note2: 0,
-    alpQ: [], alpSeen: 0, stackT: {}, whops: [], heu: null, dry: {}, hungry: {}, leftNote: null, hayShown: null, hayT: {}, hayGone: [], stirT: -1e9 };
+    alpQ: [], alpSeen: 0, popup: null, postT: {}, boxWait: false, stackT: {}, whops: [], heu: null, dry: {}, hungry: {}, leftNote: null, hayShown: null, hayT: {}, hayGone: [], stirT: -1e9 };
 }
 
 // ---------------------------------------------------------------- layout (one source of truth)
@@ -133,30 +132,29 @@ let LY = null;
 function lay() {
   if (LY) return LY;
   if (!portrait) {
-    const spots = []; for (let i = 0; i < 4; i++) spots.push({ x: 960 + 130 * (i % 4), y: 430, w: 130, h: 120 });
     LY = {
       D: 760, horn: { x: 560, y: 150, w: 430, h: 250 }, farY: 300, midY: 392, hillTop: 388, lai: [640, 830, 394],
       barn: { x: 300, y: 488, s: 1 }, roadY: 712,
       hut: { x: 738, y: 250, w: 784, roofY: 250, fasciaY: 334, openX: 960, openW: 520, openY: 425, openH: 310, floorY: 742, wallX: 740 },
-      spots, latch: { x: 903, y: 425, w: 57, h: 310 },
+      latch: { x: 903, y: 425, w: 57, h: 310 },
       nails: [{ x: 968, y: 339, w: 160, h: 82 }, { x: 1140, y: 339, w: 160, h: 82 }, { x: 1312, y: 339, w: 160, h: 82 }],
-      box: { x: 1536, y: 566, r: 70 }, chalk: { x: 1500, y: 334, w: 96, h: 140 }, pile: [1556, 858]
+      box: { x: 1400, y: 836, r: 70 }, chalk: { x: 1500, y: 334, w: 96, h: 140 }, pile: [1530, 872]
     };
   } else {
-    const spots = []; for (let i = 0; i < 4; i++) spots.push({ x: 90 + 180 * (i % 4), y: 765, w: 180, h: 150 });
     LY = {
       D: 1050, horn: { x: 590, y: 160, w: 380, h: 210 }, farY: 300, midY: 372, hillTop: 380, lai: [620, 800, 376],
       barn: { x: 310, y: 470, s: .82 }, roadY: 560,
       hut: { x: 28, y: 576, w: 844, roofY: 576, fasciaY: 652, openX: 90, openW: 720, openY: 755, openH: 535, floorY: 1292, wallX: 30 },
-      spots, latch: { x: 30, y: 755, w: 62, h: 535 },
+      latch: { x: 30, y: 755, w: 62, h: 535 },
       nails: [{ x: 82, y: 657, w: 238, h: 92 }, { x: 331, y: 657, w: 238, h: 92 }, { x: 580, y: 657, w: 238, h: 92 }],
       box: { x: 800, y: 470, r: 72 }, chalk: { x: 712, y: 232, w: 176, h: 112 }, pile: [820, 548]
     };
   }
   const L = LY, o = L.hut;
-  // hut view: 12 shelf spots (2 planks x 6; the lower plank is the Unteres Brett), the chalk ladder board left of it
-  L.shelf = []; const sw = o.openW / 6;
-  for (let i = 0; i < 12; i++) L.shelf.push({ x: o.openX + sw * (i % 6), y: i < 6 ? o.openY + 5 : o.openY + 175, w: sw, h: 120 });
+  // v7: the hut shelf is one plank of 5 spots (the Unteres Brett is cut), hung at mid height in the opening
+  L.shelf = []; const sw = o.openW / 5, sy = o.openY + (portrait ? 200 : 120);
+  for (let i = 0; i < 5; i++) L.shelf.push({ x: o.openX + sw * i, y: sy, w: sw, h: 120 });
+  L.spots = L.shelf;
   L.open = { x: o.openX, y: o.openY, w: o.openW, h: o.openH };
   L.board = { x: 450, y: 300, w: 440, h: 430 };
   L.upArrow = { x: 20, y: 20, w: 130, h: 120 };
@@ -167,15 +165,18 @@ function lay() {
   L.sign = { x: 1000, y: 338 };
   // screen-space wagon, bottom-left on both views (A.WAGON: 480 x 140 box, deck x 36..464, stacks stand on y 78)
   L.wagon = portrait ? { x: 10, y: LH - 6, s: .9 } : { x: 10, y: 896, s: 1 };
-  L.builds = { schild: { x: 20, y: 614, w: 100, h: 130 }, wegweiser2: { x: 172, y: 752, s: .72 }, kuehl: { x: 1552, y: 746, s: .9 } };
+  // v7: every build stands on the alp (alp space): the Kühlschrank beside the barn, the Hofladen sign / Wegweiser on the path right of the wagon
+  L.builds = { schild: { x: 494, y: 676, w: 96, h: 124 }, wegweiser2: { x: 545, y: 802, s: .62 }, kuehl: { x: 516, y: 642, s: .85 } };
+  // v7: the order post on the alp, in the sky left of the Lenzerhorn, above the barn (alp space)
+  L.post = { x: 26, y: 182, w: 320, h: 192 }; // two columns x two rows of notes; drawPost shrinks it to the notes that hang
   // alp view (= the title framing, cam 0). Everything here moves with the hill layer. v5: two kettles, the fence and cows moved right.
   L.alp = {
-    door: [300, 600], cans: { x: 204, y: 700, dx: 44, dy: 58, w: 290 },
+    door: [300, 600], cans: { x: 204, y: 700, dx: 44, dy: 58, w: 260 },
     kettles: [{ x: 660, y: 652 }],
     rack: { x: 14, y: 516, w: 150 },
     downArrow: { x: 20, y: 20, w: 150, h: 120 },
     fence: { y: 584, x0: 990, ends: [1220, 1410, 1590] },
-    ready: { x: 540, y: 800, w: 400 },
+    ready: { x: 610, y: 800, w: 330 },
     slots: [[1070, 660], [1150, 770], [1050, 860], [1300, 670], [1320, 820], [1470, 650], [1500, 770], [1440, 870]],
     note: [990, 450],
     hay: { x: 858, y: 660, s: .85, bw: 37, bh: 24, per: 4 } // the bale stack on the open ground right of the Kessi (A.drawBaleStack anchor, bottom centre), up to 12

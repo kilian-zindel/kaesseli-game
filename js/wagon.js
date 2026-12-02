@@ -33,42 +33,48 @@ function drawWagon() {
   });
   ctx.restore();
   for (let i = v.whops.length - 1; i >= 0; i--) {
-    const h = v.whops[i], p = (gnow - h.t) / h.dur; if (p >= 1) { v.whops.splice(i, 1); continue; }
+    const h = v.whops[i], p = Math.max(0, (gnow - h.t) / h.dur); if (p >= 1) { v.whops.splice(i, 1); continue; }
     const x = lerp(h.x0, h.x1, easeInOut(p)), y = lerp(h.y0, h.y1, easeInOut(p)) - Math.sin(p * Math.PI) * (h.arc || 80);
     A.drawSprite(ctx, h.sprite, x, y, { seed: 5, scale: h.s || 1, variant: h.variant, alpha: h.fade ? 1 - p : 1 });
   }
 }
-function whop(sprite, variant, from, to, o) { o = o || {}; S.vis.whops.push({ sprite, variant, x0: from[0], y0: from[1], x1: to[0], y1: to[1], t: gnow, dur: o.dur || 460, s: o.s || 1, arc: o.arc, fade: o.fade }); }
-function landOnWagon(good) { S.vis.stackT[good] = gnow + 420; S.vis.wagonT = gnow + 420; au('sfx', 'wagon'); }
+function whop(sprite, variant, from, to, o) { o = o || {}; S.vis.whops.push({ sprite, variant, x0: from[0], y0: from[1], x1: to[0], y1: to[1], t: gnow + (o.delay || 0), dur: o.dur || 460, s: o.s || 1, arc: o.arc, fade: o.fade }); }
+function landOnWagon(good, delay) { const d = delay || 0; S.vis.stackT[good] = gnow + 420 + d; S.vis.wagonT = gnow + 420 + d; if (d) sleep(d).then(() => au('sfx', 'drop')); else au('sfx', 'wagon'); }
+const LOAD_GAP = 90; // ms between items when one tap loads several (v7 tap cuts)
 const goodSprite = good => STACK_SPRITE[good] || ['laib', 1];
 
 // ---------------------------------------------------------------- alp: load
 function canLoad() { return S.phase === 'make' && !S.busy && !S.sliding && S.view === 'alp'; }
 function refuseAt(text, x, y) { au('sfx', 'refuse'); if (text) say(text, x, y); return false; }
-function loadCan(i) {
+function loadCan(i, k) {
   if (!canLoad()) return false;
+  const d = (k || 0) * LOAD_GAP;
   const c = S.st.cans[i]; if (!c) return false;
   const rc = S.vis.rec[c.uid], r = apply({ t: 'load', from: 'can', i });
   if (!r.ok) { if (rc) rc.wig = gnow; return refuseAt(null); }
-  for (const e of r.events) if (e.type === 'loaded') { const si = Math.max(0, stackIndexOf('milch')); if (rc) whop('kanne', 1, [rc.x, rc.y], stackPos(si), { s: .9 }); delete S.vis.rec[e.uid]; landOnWagon('milch'); au('sfx', 'can'); } else unrendered(e);
+  for (const e of r.events) if (e.type === 'loaded') { const si = Math.max(0, stackIndexOf('milch')); if (rc) whop('kanne', 1, [rc.x, rc.y], stackPos(si), { s: .9, delay: d }); delete S.vis.rec[e.uid]; landOnWagon('milch', d); if (!d) au('sfx', 'can'); } else unrendered(e);
   S.vis.note1Done = S.vis.note1Done || gnow;
+  attiDid('cans');
   return true;
 }
-function loadReady(i) {
+function loadReady(i, k) {
   if (!canLoad()) return false;
+  const d = (k || 0) * LOAD_GAP;
   const m = S.st.ready[i]; if (!m) return false;
   const rc = S.vis.rec[m.uid], r = apply({ t: 'load', from: 'ready', i });
   if (!r.ok) { if (rc) rc.wig = gnow; return refuseAt(null); }
-  for (const e of r.events) if (e.type === 'loaded') { if (rc) whop('mutschli', 1, [rc.x, rc.y], stackPos(Math.max(0, stackIndexOf('mutschli'))), { s: .85 }); delete S.vis.rec[e.uid]; landOnWagon('mutschli'); au('sfx', 'drop', 'mutschli'); } else unrendered(e);
+  for (const e of r.events) if (e.type === 'loaded') { if (rc) whop('mutschli', 1, [rc.x, rc.y], stackPos(Math.max(0, stackIndexOf('mutschli'))), { s: .85, delay: d }); delete S.vis.rec[e.uid]; landOnWagon('mutschli', d); if (!d) au('sfx', 'drop', 'mutschli'); } else unrendered(e);
   return true;
 }
-function loadWheel(slot) {
+function loadWheel(slot, k) {
   if (!canLoad()) return false;
+  const d = (k || 0) * LOAD_GAP;
   const w = S.st.cellar.find(c => c.slot === slot && c.at === 'cellar'); if (!w) return false;
   const r = apply({ t: 'load', from: 'cellar', slot });
   const [x, y] = alpRackPos(slot);
   if (!r.ok) { S.vis.flash[w.uid] = gnow; return refuseAt(r.why === 'reift' ? T('reift') : null, x + 60, y - 40); }
-  for (const e of r.events) if (e.type === 'loaded') { const g = e.good, sp = goodSprite(g); whop(sp[0], sp[1], [x, y], stackPos(Math.max(0, stackIndexOf(g))), { s: .9 }); landOnWagon(g); au('sfx', 'wheel'); } else unrendered(e);
+  for (const e of r.events) if (e.type === 'loaded') { const g = e.good, sp = goodSprite(g); whop(sp[0], sp[1], [x, y], stackPos(Math.max(0, stackIndexOf(g))), { s: .9, delay: d }); landOnWagon(g, d); if (d) sleep(d).then(() => au('sfx', 'wheel')); else au('sfx', 'wheel'); } else unrendered(e);
+  attiDid('wheel');
   return true;
 }
 
@@ -98,6 +104,7 @@ function stockOne(good) {
   const r = apply({ t: 'stock', i });
   if (!r.ok) return refuseAt(null);
   for (const e of r.events) if (e.type === 'stocked') { S.vis.spawn[e.uid] = stackPos(si); delete S.vis.rec[e.uid]; S.vis.stackT[good] = gnow; au('sfx', 'drop', good); } else unrendered(e);
+  attiDid('shelf');
   return true;
 }
 function tapStack(i) {

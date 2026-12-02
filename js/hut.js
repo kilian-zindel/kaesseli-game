@@ -1,6 +1,6 @@
 /* Kässeli client: js/hut.js
- * Owns: hut drawing (chalk ladder board, shelf with the Unteres Brett, hut builds: Hofladen sign, Wegweiser, Kühlschrank, the OFFEN sign), chalk take, the log, the up arrow, HUD tin and slip.
- * Exports (shared classic-script scope): drawBoard drawShelf drawHutBuilds drawSign signHit drawChalkTake drawLog logAdd drawUpArrow drawTin drawSlipHud drawHeuSlip KINDW
+ * Owns: hut drawing (chalk ladder board, the one shelf of 5, the GESCHLOSSEN / OFFEN sign), the alp builds (v7: Kühlschrank, Hofladen sign, Wegweiser), chalk take, the log, the up arrow, HUD tin and slip.
+ * Exports (shared classic-script scope): drawBoard drawShelf drawAlpBuilds drawSign signHit drawChalkTake drawLog logAdd drawUpArrow drawTin drawSlipHud drawHeuSlip KINDW
  * Consumes events: none (reads S.st and S.vis)
  */
 'use strict';
@@ -33,13 +33,8 @@ function drawBoard() {
 }
 function drawShelf() {
   const v = S.vis, sh = shelfModel(), L = lay(), st = S.st;
-  if (st.lv.brett) {
-    const bt = clamp((gnow - (v.builtT.brett || -1e9)) / 600, 0, 1), y = L.shelf[6].y + L.shelf[6].h - 6;
-    ctx.save(); ctx.globalAlpha *= bt;
-    if (A.drawBrett) A.drawBrett(ctx, L.open.x - 4, y - (1 - easeBack(bt)) * 20, L.open.w + 8);
-    else gfill(ctx, rectPts(L.open.x - 4, y, L.open.w + 8, 12), mix(PAL.barn, PAL.ink, .12), 3801, { amp: .8, mottle: false });
-    ctx.restore();
-  }
+  // v7: the five spots as faint pencil footprints while empty, so the shelf reads as a shelf
+  L.shelf.forEach((_, i) => { if (sh[i] || v.gaps.some(g => g.i === i)) return; const s = L.shelf[i], x = s.x + s.w / 2, y = s.y + s.h - 10; pline(ell(x, y, 34, 9, 16).concat([[x + 34, y]]), PAL.paper, 1.5, 3840 + i, 1, .38, [5, 5]); });
   for (const g of v.gaps) {
     const s = L.shelf[g.i], M = A.MANIFEST[g.sprite], w = M.box[0], h = M.box[1], x = s.x + s.w / 2 - w / 2, y = s.y + s.h - 4 - h, up = clamp((gnow - g.t) / 300, 0, 1);
     pline([[x, y + h], [x, y + h * .2], [x + w * .2, y], [x + w * .8, y], [x + w, y + h * .2], [x + w, y + h]], PAL.paper, 1.8, 3810 + g.i, up, .8, [6, 6]);
@@ -52,8 +47,10 @@ function drawShelf() {
     if (it.old) txt(T('gestern'), r.x, r.y - 56, fHand(24), PAL.red, { align: 'center' });
   });
 }
-function drawHutBuilds() {
+// v7: the builds stand on the alp (alp space, moved by AY)
+function drawAlpBuilds() {
   const st = S.st, B = lay().builds, v = S.vis;
+  ctx.save(); ctx.translate(0, AY());
   const pop = id => { const t = v.builtT[id]; const p = t ? clamp((gnow - t) / 700, 0, 1) : 1; return p < 1 ? easeBack(p) : 1; };
   if (st.lv.schild >= 3) {
     const r = B.wegweiser2, p = pop('schild3');
@@ -61,29 +58,30 @@ function drawHutBuilds() {
     if (A.drawWegweiser2) A.drawWegweiser2(ctx, r.x, r.y, r.s); else gfill(ctx, rectPts(r.x - 6, r.y - 140, 12, 140), PAL.stone, 3820, { amp: .5, mottle: false });
     ctx.restore();
   }
-  if (st.lv.schild >= 2) drawBuilt('wegweiser', B.schild, pop('schild2'));
+  else if (st.lv.schild >= 2) drawBuilt('wegweiser', B.schild, pop('schild2')); // L3 replaces the board with the Wegweiser
   if (st.lv.kuehl) {
     const r = B.kuehl, p = pop('kuehl');
     ctx.save(); ctx.translate(r.x, r.y); ctx.scale(1 + (1 - p) * .1, Math.max(.05, p)); ctx.translate(-r.x, -r.y);
     if (A.drawKuehl) A.drawKuehl(ctx, r.x, r.y, r.s); else gfill(ctx, rectPts(r.x - 45, r.y - 117, 90, 117), mix(PAL.barn, PAL.ink, .3), 3821, { amp: .6, mottle: false });
     ctx.restore();
   }
+  ctx.restore();
 }
 function drawBuilt(id, r, p) {
   ctx.save(); ctx.translate(r.x + r.w / 2, r.y + r.h); ctx.scale(1 + (1 - p) * .1, Math.max(.05, p)); ctx.translate(-r.w / 2, -r.h);
   const c = cached('build-' + id, r.w, r.h, g => drawBuild(g, id, r.w, r.h));
   ctx.drawImage(c, -8, -8, r.w + 16, r.h + 16); ctx.restore();
 }
-// the OFFEN sign: 'OFFEN?' in red pencil; tapped it turns on its strings to 'GESCHLOSSEN' and the day plays
+// v7: the sign says GESCHLOSSEN in the morning; tapped it turns on its strings to OFFEN, the free spots fill and the day plays
 function signHit() { const s = lay().sign, h = (A.OFFEN && A.OFFEN.hit) || { x: -72, y: 30, w: 144, h: 94 }; return { x: s.x + h.x, y: s.y + h.y, w: h.w, h: h.h }; }
 function drawSign() {
   const s = lay().sign, v = S.vis;
   let swing = 0;
   const ws = v.wig.sign; if (ws && gnow - ws < 700) swing = Math.sin((gnow - ws) / 70) * .06 * (1 - (gnow - ws) / 700);
   // an idle nudge when the shelf is stocked and nothing happens: the sign wants a tap
-  if (S.phase === 'make' && S.view === 'hut' && !S.busy && S.st.shelf.length && gnow - S.lastInput > 6000) { const p = ((gnow - S.lastInput - 6000) % 2400) / 2400; if (p < .3) swing = Math.sin(p / .3 * Math.PI * 3) * .05; }
+  if (S.phase === 'make' && S.view === 'hut' && !S.busy && (S.st.shelf.length || S.st.wagon.length) && gnow - S.lastInput > 6000) { const p = ((gnow - S.lastInput - 6000) % 2400) / 2400; if (p < .3) swing = Math.sin(p / .3 * Math.PI * 3) * .05; }
   if (A.drawOffen) A.drawOffen(ctx, s.x, s.y, 1, S.sign, swing);
-  else { const h = signHit(); gfill(ctx, rectPts(h.x, h.y, h.w, h.h), mix(PAL.barn, PAL.paper, .6), 3830, { amp: .8, mottle: false }); txt(S.sign > .5 ? 'GESCHLOSSEN' : 'OFFEN?', s.x, h.y + 56, fHand(S.sign > .5 ? 26 : 40), S.sign > .5 ? PAL.ink : PAL.red, { align: 'center' }); }
+  else { const h = signHit(); gfill(ctx, rectPts(h.x, h.y, h.w, h.h), mix(PAL.barn, PAL.paper, .6), 3830, { amp: .8, mottle: false }); txt(S.sign > .5 ? 'OFFEN' : 'GESCHLOSSEN', s.x, h.y + 56, fHand(S.sign > .5 ? 40 : 26), S.sign > .5 ? PAL.red : PAL.ink, { align: 'center' }); }
 }
 function drawChalkTake() {
   const c = lay().chalk, t = S.vis.take; if (!t) return;
@@ -98,11 +96,10 @@ function drawLog() {
 }
 function logAdd(k, n) { const v = S.vis; v.log[k] = v.log[k] || { n: 0, t: gnow }; v.log[k].n += n || 1; }
 function drawUpArrow() {
-  if (S.view !== 'hut' || S.sliding || S.phase === 'day' || S.phase === 'end' || S.phase === 'dusk' || S.phase === 'title') return;
+  if (S.view !== 'hut' || S.sliding || S.phase !== 'make') return;
   const U = lay().upArrow, cx = U.x + 44;
   arrowTo(cx, U.y + U.h - 10, cx + 4, U.y + 10, 3950, 1);
   txt(T('toAlp'), cx + 22, U.y + 70, fHand(38), PAL.red);
-  if (S.phase === 'evening' && otherViewGhost('alp')) markOther(U);
 }
 
 // ---------------------------------------------------------------- HUD: tin (always the true cash), day slip

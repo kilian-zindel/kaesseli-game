@@ -8,10 +8,12 @@
 // v6: DE · EN on every view; during the tutorial only the highlighted target (and Überspringen, DE · EN) answers
 function targets() {
   const all = rawTargets(); if (!S.tut) return all;
-  return all.filter(t => t.kind === 'lang' || t.kind === 'skip' || tutAllows(t));
+  return all.filter(t => t.kind === 'lang' || t.kind === 'skip' || t.kind === 'popup' || tutAllows(t));
 }
 function rawTargets() {
   const out = [], st = S.st, ph = S.phase; if (!st || S.sliding) return out;
+  // v7: the morning popup takes the whole screen; one tap dismisses it and does nothing else
+  if (S.vis && S.vis.popup && !S.vis.popup.outT) { out.push({ id: 'popup', kind: 'popup', x: -offX / scale, y: -offY / scale, w: W / scale, h: H / scale }); return out; }
   if (ph !== 'boot') out.push(Object.assign({ id: 'lang', kind: 'lang' }, langRect()));
   if (S.tut && ph !== 'title' && ph !== 'end') out.push(Object.assign({ id: 'skip', kind: 'skip' }, tutSkipRect()));
   if (ph === 'title') { out.push(Object.assign({ id: 'anleitung', kind: 'anleitung' }, anleitungRect())); out.push({ id: 'start', kind: 'start', x: 0, y: 0, w: LW, h: LH }); return out; }
@@ -19,9 +21,9 @@ function rawTargets() {
   if (S.busy || ph === 'day' || ph === 'heli' || ph === 'night') return out;
   const L = lay(), dyA = AY(), mv = r => ({ x: r.x, y: r.y + dyA, w: r.w, h: r.h });
   // the wagon rides on both views (screen space)
-  if (ph === 'make' || ph === 'dawn') wagonStacks().slice(0, 6).forEach((s, i) => out.push(Object.assign({ id: 'stack-' + s.good, kind: 'stack', i, good: s.good }, stackRect(i))));
+  if (ph === 'make') wagonStacks().slice(0, 6).forEach((s, i) => out.push(Object.assign({ id: 'stack-' + s.good, kind: 'stack', i, good: s.good }, stackRect(i))));
   // the wagon body (stacks above win): tap = go to the other view, like the arrow
-  if ((S.view === 'hut' && (ph === 'dawn' || ph === 'make' || ph === 'evening')) || (S.view === 'alp' && (ph === 'make' || ph === 'evening'))) out.push(Object.assign({ id: 'wagon', kind: 'wagon' }, wagonRect()));
+  if (ph === 'make') out.push(Object.assign({ id: 'wagon', kind: 'wagon' }, wagonRect()));
   // Ätti, wherever he strolls (non-essential; after the game targets so he never blocks one)
   const at = attiTarget(); if (at) out.push(at);
   if (ph === 'evening') out.push(Object.assign({ id: 'next', kind: 'next' }, L.slipH));
@@ -32,21 +34,21 @@ function rawTargets() {
       st.ready.forEach((m, i) => { if (S.hideCans.has(m.uid)) return; const [x, y] = readyPos(i), w = Math.max(44, readyStep()); out.push({ id: 'ready' + i, kind: 'ready', i, uid: m.uid, x: x - w / 2, y: y + dyA - 56, w, h: 60 }); });
       for (const w of rackModel()) { const [x, y] = alpRackPos(w.slot); out.push({ id: 'wheel' + w.slot, kind: 'wheel', slot: w.slot, uid: w.uid, x: x - 34, y: y + dyA - 36, w: 68, h: 36 }); }
       out.push(Object.assign({ id: 'kettle', kind: 'kettle', k: 0 }, mv(L.alp.kettles[0].drop)));
+      postOpen().forEach((o, j) => out.push(Object.assign({ id: 'post-' + o.id, kind: 'post', order: o.id }, mv(postRect(j)))));
     }
     if (ph === 'evening') for (const g of ghosts('alp')) out.push(Object.assign({ id: 'buy-' + g.id, kind: 'buy', bid: g.id }, mv(g.hit)));
-    if (ph === 'make' || ph === 'evening') out.push(Object.assign({ id: 'down', kind: 'down' }, mv(L.alp.downArrow)));
+    if (ph === 'make') out.push(Object.assign({ id: 'down', kind: 'down' }, mv(L.alp.downArrow)));
     cows.forEach((c, i) => { if (!S.hideCows.has(c.name)) out.push({ id: 'cow' + i, kind: 'cow', i, cx: c.x, cy: c.y + dyA - 50 * c.s, r: Math.max(44, 64 * c.s) }); });
   } else {
-    if (ph === 'make' || ph === 'dawn') {
+    if (ph === 'make') {
       for (let i = st.orders.length - 1; i >= 0; i--) { const o = st.orders[i]; if (o.status === 'open') out.push(Object.assign({ id: 'order-' + o.id, kind: 'order', order: o.id }, orderRect(i))); }
       if (ph === 'make') {
         shelfModel().forEach((it, i) => { if (it) out.push(Object.assign({ id: 'shelf' + i, kind: 'shelf', i, uid: it.uid }, L.shelf[i])); });
         out.push(Object.assign({ id: 'sign', kind: 'sign' }, signHit()));
       }
     }
-    if (ph === 'dusk') out.push({ id: 'box', kind: 'box', cx: L.box.x, cy: L.box.y - 55, r: L.box.r });
-    if (ph === 'evening') for (const g of ghosts('hut')) out.push(Object.assign({ id: 'buy-' + g.id, kind: 'buy', bid: g.id }, g.hit));
-    if (ph === 'dawn' || ph === 'make' || ph === 'evening') out.push(Object.assign({ id: 'up', kind: 'up' }, L.upArrow));
+    if (ph === 'dusk' && S.vis.boxWait) out.push({ id: 'box', kind: 'box', cx: L.box.x, cy: L.box.y - 55, r: L.box.r }); // the tutorial's one hand-counted box
+    if (ph === 'make') out.push(Object.assign({ id: 'up', kind: 'up' }, L.upArrow));
   }
   return out;
 }
@@ -67,21 +69,23 @@ function onDown(ev) {
   try { cv.setPointerCapture(ev.pointerId); } catch (e) { }
   au('init'); S.lastInput = gnow;
   const lt = hitTarget(x, y);
-  if (lt && (lt.kind === 'lang' || lt.kind === 'skip')) { activate(lt); return; } // always reachable, even mid-animation
+  if (lt && (lt.kind === 'lang' || lt.kind === 'skip' || lt.kind === 'popup')) { activate(lt); return; } // always reachable, even mid-animation
   if (S.phase === 'day') { S.boost = 6; return; } // tap to skip the reveal
   if (S.busy && S.phase !== 'title') { S.boost = 4; return; }
   const t = lt; if (!t) { tutMiss(x, y); return; }
   const kind = { can: 'can', ready: 'mutschli', shelf: 'shelf', stack: 'stack', wheel: 'wheel' }[t.kind] || null;
-  drag = { t, x0: x, y0: y, x, y, moved: false, uid: kind ? (t.uid || 'stack-' + t.good) : null, kind, good: t.good, all: t.kind === 'stack' };
+  drag = { t, x0: x, y0: y, x, y, moved: false, uid: kind ? (t.uid || 'stack-' + t.good) : null, kind, good: t.good, all: t.kind === 'stack', hay: t.kind === 'buy' && t.bid === 'heu' };
 }
 function onMove(ev) {
   if (!drag) return; const [x, y] = toLogical(ev.clientX, ev.clientY); drag.x = x; drag.y = y;
   if (!drag.moved && drag.uid && Math.hypot(x - drag.x0, y - drag.y0) > 9) { drag.moved = true; au('sfx', 'pick'); attiStepAside(x, y); }
+  if (!drag.moved && drag.hay && Math.hypot(x - drag.x0, y - drag.y0) > 9) drag.moved = true;
 }
 function onUp(ev) {
   const d = drag; drag = null; if (!d) return;
   const [x, y] = toLogical(ev.clientX, ev.clientY);
   if (d.uid && d.moved) { dropItem(d, x, y); return; }
+  if (d.hay && d.moved) { buyHayTonight(); return; } // v7: a drag on the hay buys enough for tonight
   activate(d.t);
 }
 const onWagon = (x, y) => { const W0 = lay().wagon; return x >= W0.x && x <= W0.x + 480 * W0.s && y >= W0.y - 150 * W0.s && y <= W0.y + 10; };
@@ -104,23 +108,26 @@ function dropItem(d, x, y) {
   }
 }
 function activate(t) {
+  S.lastAct = t.id; // test hook: the last activated target
   switch (t.kind) {
     case 'start': begin(); break;
     case 'anleitung': begin(true); break;
     case 'lang': setLang(LANG() === 'en' ? 'de' : 'en'); au('sfx', 'pick'); break;
     case 'skip': tutSkip(); break;
-    case 'wagon': if (S.view === 'alp') goDown(); else goUp(); break;
+    case 'popup': dismissPopup(); break;
+    case 'wagon': wagonGo(); break;
     case 'atti': attiTap(); break;
     case 'can': loadCan(t.i); break;                 // tap a can: onto the wagon
-    case 'kettle': pullCan(t.k); break;               // tap a Kessi: it pulls in the next can
+    case 'kettle': kettleTap(); break;                // v7: tap the Kessi: it pours in all the milk that fits
     case 'ready': loadReady(t.i); break;              // tap a ready Mutschli: onto the wagon
     case 'wheel': loadWheel(t.slot); break;           // tap a cellar wheel: onto the wagon
     case 'stack': tapStack(t.i); break;               // tap a stack: one item home (alp) or onto the shelf (hut)
     case 'shelf': unstock(t.i); break;                // tap a shelf item: back onto the wagon
-    case 'make': make(t.make, t.k); break;
+    case 'make': makeAll(t.make); break;             // v7: the biggest batch the milk allows
+    case 'post': postTap(t.order); break;             // v7: an alp note loads what it still needs
     case 'down': goDown(); break;
     case 'up': goUp(); break;
-    case 'order': pullForOrder(t.order); break;
+    case 'order': pullAllForOrder(t.order); break;    // v7: fills all it can from the shelf and the wagon
     case 'sign': closeDay(); break;
     case 'box': tip(); break;
     case 'buy': buy(t.bid); break;
@@ -181,9 +188,10 @@ function draw() {
   drawBackdrop(ctx, Ls);
   ctx.setTransform(DPR * scale, 0, 0, DPR * scale, DPR * offX, DPR * offY);
   if (S.phase === 'title') { drawFence(st.lv.weide); drawCows(); drawTitle(); drawTitleV5(); drawLang(); return; }
+  const tOut = S.titleOutT ? clamp((gnow - S.titleOutT) / 700, 0, 1) : 1;
   // the alp (skipped when it is off screen)
   if (S.cam < 1) {
-    drawFence(st.lv.weide); drawAlpRack(); drawHay(); drawKettles(); drawStir(); drawGauges();
+    drawPost(); drawFence(st.lv.weide); drawAlpRack(); drawAlpBuilds(); drawHay(); drawKettles(); drawStir(); drawGauges();
     drawCows(); drawLeaving(); drawAtti('alp'); drawReady(); drawCans(); drawAlpHops();
     if (S.phase === 'evening' && S.view === 'alp' && !S.sliding) drawGhosts();
     if (S.view === 'alp' || S.sliding) drawChoice();
@@ -194,8 +202,7 @@ function draw() {
   if (S.cam > 0 && dyG < LH) {
     blitLayer(Ls.ground, dyG);
     ctx.save(); ctx.translate(0, dyG);
-    drawHutBuilds(); drawBoard(); drawOrders(); drawShelf(); drawSign(); drawBox(); drawChalkTake(); drawCoins(); drawPaidSlips(); drawLog();
-    if (S.phase === 'evening' && S.view === 'hut' && !S.sliding) drawGhosts();
+    drawBoard(); drawOrders(); drawShelf(); drawSign(); drawBox(); drawChalkTake(); drawCoins(); drawPaidSlips(); drawLog();
     drawHops();
     ctx.restore();
   }
@@ -205,7 +212,9 @@ function draw() {
   drawUpArrow(); drawDownArrow(); drawNotes();
   drawWashes();
   ctx.setTransform(DPR * scale, 0, 0, DPR * scale, DPR * offX, DPR * offY);
+  if (tOut < 1) { ctx.save(); ctx.globalAlpha = 1 - tOut; drawTitle(); ctx.restore(); }
   drawTin(); drawSlipHud(); drawHeuSlip(); drawLang();
+  drawPopup();
   drawTutorial();
   if (drag && drag.uid && drag.moved) drawDragged();
 }

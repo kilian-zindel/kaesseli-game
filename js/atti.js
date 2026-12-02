@@ -6,7 +6,7 @@
  * Consumes events: none (reads S.st)
  */
 'use strict';
-// v6.1: Kilian walks on the alp only. He picks free spots in a meadow box and never overlaps a cow: his destination avoids every cow slot,
+// v6.1: Ätti walks on the alp only. He picks free spots in a meadow box and never overlaps a cow: his destination avoids every cow slot,
 // and every frame his next step is checked against every cow and every cow slot (cows arrive, leave and re-lay): blocked = pause, then a detour or a new spot.
 // He keeps off the Kessi menu, the cans, the Keller rack, the ready row, the hay and the wagon (all left of x 980 or below y 880).
 const ATTI_BOX = { x0: 960, x1: 1585, y0: 612, y1: 880 }; // right of the hay stack (x <= 935)
@@ -22,13 +22,16 @@ function cowBoxes(all) {
   const n = S.st.cows.length, upto = Math.min(5, E.cowsTotal(S.st) + (all ? 1 : 0));
   for (let i = n; i < upto; i++) { const p = cowSlot(i); out.push(cowRect(p.x, p.y, p.s)); }
   for (const c of cows) out.push(cowRect(c.x, c.y, c.s)); // hidden ones too: a cow still in the helicopter net lands there
-  if (S.groundCow) out.push(cowRect(S.groundCow.x, S.groundCow.y, S.groundCow.s));
+  for (const nm in (S.ground || {})) { const g = S.ground[nm]; out.push(cowRect(g.x, g.y, g.s)); } // leaving cows still on the meadow
   return out;
 }
+// v7: he also keeps off the order post, the Kühlschrank and the Wegweiser (all left of his meadow box; checked anyway)
+function keepOff() { const L = lay(), B = L.builds, P = L.post; return [P, { x: B.kuehl.x - 50, y: B.kuehl.y - 120, w: 100, h: 122 }, { x: B.schild.x - 10, y: B.schild.y - 30, w: 130, h: B.schild.h + 40 }]; }
 function attiClear(x, y, all) {
   if (x < ATTI_BOX.x0 || x > ATTI_BOX.x1 || y < ATTI_BOX.y0 || y > ATTI_BOX.y1) return false;
   if (x < 990 && y > 728) return false; // the ready row
-  const r = attiRect(x, y, ATTI_SCALE.alp); return !cowBoxes(all).some(c => rHit(r, c, 6));
+  const r = attiRect(x, y, ATTI_SCALE.alp); if (keepOff().some(k => rHit(r, k, 10))) return false;
+  return !cowBoxes(all).some(c => rHit(r, c, 6));
 }
 // the herd re-laid (a cow left, one arrived): if he now stands in a cow, he is put on a free spot before the next frame
 function attiResolve() { const a = ATTI_S.alp; if (!a || attiClear(a.x, a.y, true)) return; const [x, y] = freeSpot((S.seed || 1) * 13 + (a.k++)); a.x = x; a.y = y; a.path = []; }
@@ -95,18 +98,20 @@ function attiTarget() {
 // the line: a nudge about now, else the next tip from the pool
 function attiLine() {
   const st = S.st, ph = S.phase, open = E.openOrders(st).filter(o => o.due - st.day <= 1).sort((a, b) => a.due - b.due)[0];
+  const sug = k => { ATTI_S.sugg = { k, t: gnow, order: open && open.id }; };
+  ATTI_S.sugg = null;
   if (open && (ph === 'dawn' || ph === 'make')) {
     const miss = open.items.find(it => !it.uid);
-    if (miss) return T('a_due', open.buyer, GOODN(miss.good)) + ' ' + (open.due === st.day ? T('a_dueToday') : T('a_dueTomorrow'));
+    if (miss) { sug('due'); return T('a_due', open.buyer, GOODN(miss.good)) + ' ' + (open.due === st.day ? T('a_dueToday') : T('a_dueTomorrow')); }
   }
   if (ph === 'make' && S.view === 'alp') {
-    if (st.cans.length && st.kettles[0].used < E.kettleCap(st, 0)) return T('a_kessi');
-    if (E.freeSlot(st) < 0) return T('a_kellerFull');
-    if (st.cans.length) return T('a_cans');
+    if (st.cans.length && st.kettles[0].used < E.kettleCap(st, 0)) { sug('kessi'); return T('a_kessi'); }
+    if (E.freeSlot(st) < 0) { sug('wheel'); return T('a_kellerFull'); }
+    if (st.cans.length) { sug('cans'); return T('a_cans'); }
   }
-  if (ph === 'make' && S.view === 'hut' && !st.shelf.length && st.wagon.length) return T('a_shelf');
-  const hung = st.cows.find(c => c.hungry); if (hung) return T('a_hungry', hung.name);
-  if ((ph === 'make' || ph === 'evening') && st.hay < st.cows.length) return T('a_hay', st.cows.length - st.hay);
+  if (ph === 'make' && S.view === 'hut' && !st.shelf.length && st.wagon.length) { sug('shelf'); return T('a_shelf'); }
+  const hung = st.cows.find(c => c.hungry); if (hung) { sug('hay'); return T('a_hungry', hung.name); }
+  if ((ph === 'make' || ph === 'evening') && st.hay < st.cows.length) { sug('hay'); return T('a_hay', st.cows.length - st.hay); }
   const pool = T('a_tips'); return pool[(ATTI_S.pool++) % pool.length];
 }
 function attiTap() {
@@ -116,6 +121,12 @@ function attiTap() {
   const a = ATTI_S.alp; if (a) { a.path = []; a.wait = 5000; a.face = a.x > 1300 ? -1 : 1; }
   au('sfx', 'attiHum');
   return true;
+}
+// v7: the player just did what Ätti suggested (within 2 minutes of game time): the organ sting may play (audio.js decides cooldown and odds)
+function attiDid(k, orderId) {
+  const g = ATTI_S.sugg; if (!g || g.k !== k || gnow - g.t > 120000) return false;
+  if (k === 'due' && orderId && g.order && orderId !== g.order) return false;
+  ATTI_S.sugg = null; au('sting', 'atti'); return true;
 }
 // a drag starts near him: he steps aside, a little quicker
 function attiStepAside(x, y) {

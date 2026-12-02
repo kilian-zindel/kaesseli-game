@@ -1,7 +1,8 @@
 /* Kässeli: audio.js
- * The herd's bells, the spruce box, the wind off the Lenzerhorn, and Gion's
- * Ländler (clarinet, Schwyzerörgeli, plucked bass) heard only at dusk and at
- * summer's end. Silence is the default. Pure WebAudio, no samples.
+ * The herd's bells, the spruce box, the wind off the Lenzerhorn. v7: a calm
+ * hammered-dulcimer bed with a warm pad through the day (fragments of the organ
+ * tune, slower, lots of air); the organ tune itself is a rare reward (sting).
+ * Gion's Ländler stays for summer's end. Pure WebAudio, no samples.
  *
  * window.KAudio (and module.exports under node). Every public method is a
  * silent no-op before init() or without WebAudio, and never throws.
@@ -21,10 +22,14 @@
   var Q = [];                   // scheduled events {t, fn, tag}
   var bellVoices = [];
   var listening = false, stale = false, mediaEl = null;
-  var S = { timer: null, herd: 4, herdNext: [], swellNext: 0, swellN: 0,
-            duskPlayed: false, endUntil: 0, heli: null, bedNext: 0, bedN: 0, lastBell: -99 };
+  var S = { timer: null, herd: 4, herdNext: [],
+            duskPlayed: false, endUntil: 0, heli: null, bedNext: 0, bedN: 0, lastBell: -99,
+            calmN: 0, farNext: 0, stingAt: -1e9, stingEnd: 0, stingN: 0, morn: [] };
+  var STING_COOLDOWN = 180, STING_CHANCE = { atti: 0.8, cow: 0.6, order: 0.6 };
+  var MORN_KEY = 'kaesseli.morning';
 
   try { muted = !!(root.localStorage && root.localStorage.getItem(STORE_KEY) === '1'); } catch (e) { /* private mode */ }
+  try { S.morn = JSON.parse((root.localStorage && root.localStorage.getItem(MORN_KEY)) || '[]').slice(-2); } catch (e) { S.morn = []; }
 
   function warn(e) { try { if (root.console) root.console.warn('[KAudio]', e); } catch (x) { /* nothing */ } }
 
@@ -153,6 +158,8 @@
     N.comp.connect(N.lim); N.lim.connect(N.master);
     N.mix = G(1, N.comp);
     N.music = G(1, N.mix);
+    N.bedLP = F('lowpass', 3400, 0.5, N.music);      // the calm bed: its own bus so a sting can duck it
+    N.bed = G(1, N.bedLP);
     N.ambience = G(0, N.mix);
     N.bells = G(1, N.mix);
     N.sfx = G(1, N.mix);
@@ -167,20 +174,23 @@
     N.room.connect(d1); N.room.connect(d2); d1.connect(rl); d2.connect(rl); rl.connect(ret); rl.connect(fb); fb.connect(d1);
     N.musicSend = G(0.16, N.room); N.music.connect(N.musicSend);
     N.bellSend = G(0.22, N.room); N.bells.connect(N.bellSend);
+    N.far = G(1, F('lowpass', 1300, 0.5, N.bells));   // distant bells: further up the slope
 
     // the mountain answers: 1.1 s echo off the Lenzerhorn
     N.echo = G(1);
     var ed = ctx.createDelay(3), el = F('lowpass', 1400, 0.5), ef = G(0.3), eo = G(0.42, N.mix);
     ed.delayTime.value = 1.1; N.echo.connect(ed); ed.connect(el); el.connect(eo); el.connect(ef); ef.connect(ed);
+    N.bedEcho = G(0.14, N.echo); N.bed.connect(N.bedEcho);
 
     // wind: bandpassed pink drifting 250..700 Hz, gusts on incommensurate LFOs, plus a brown floor
     var W = 0.015;
-    var wbp = F('bandpass', 470, 0.8), wg = G(0.5 * W, N.ambience);
+    N.windLP = F('lowpass', 18000, 0.5, N.ambience);   // night: darker
+    var wbp = F('bandpass', 470, 0.8), wg = G(0.5 * W, N.windLP);
     wbp.connect(wg); Nz('pink', t, null, wbp);
     function lfo(hz, depth, param) { var o = ctx.createOscillator(); o.frequency.value = hz; var g = G(depth); o.connect(g); g.connect(param); o.start(t); return o; }
     lfo(1 / 11, 130, wbp.frequency); lfo(1 / 17, 100, wbp.frequency);
     lfo(1 / 13, 0.26 * W, wg.gain); lfo(1 / 7.3, 0.12 * W, wg.gain);
-    var wlp = F('lowpass', 320, 0.5), wg2 = G(0.45 * W, N.ambience);
+    var wlp = F('lowpass', 320, 0.5), wg2 = G(0.45 * W, N.windLP);
     wlp.connect(wg2); Nz('brown', t, null, wlp);
     lfo(1 / 19, 0.18 * W, wg2.gain);
 
@@ -281,11 +291,6 @@
   function reseedHerd(t) {
     var h = HERD[mode]; S.herdNext = [];
     for (var i = 0; i < 8; i++) S.herdNext.push(h ? t + rnd(3 + i * 4, h.gap[1]) : Infinity);
-  }
-  function churchBell(t) {
-    for (var k = 0; k < 4; k++) {
-      strike(CHURCH, t + k * rnd(2.1, 2.4), { vel: 0.3, lp: 1500, pj: jit(1, 0.003), send: 0.35 });
-    }
   }
   function treichel(t, which, vel) {
     var sp = TREICHEL[which % 2];
@@ -415,7 +420,7 @@
     return at(nb) + 1.5;
   }
 
-  // the day bed: "Alpabzug leise", a slow 3/4 at 70 bpm in D. Sustained Örgeli chords, a plucked root,
+  // the organ tune, "Alpabzug leise" (v6's day bed; v7: only as a reward, see stingNow): a slow 3/4 at 70 bpm in D. Sustained Örgeli chords, a plucked root,
   // one reed singing the tune, and a long silence after. Two four-bar phrases, alternating.
   var BCH = { D: [62, 66, 69], G: [59, 62, 67], A: [57, 61, 64], Bm: [59, 62, 66], Em: [59, 64, 67] };
   var BBASS = { D: [38, 45], G: [43, 50], A: [45, 52], Bm: [47, 54], Em: [40, 47] };
@@ -441,9 +446,83 @@
     return t + 12 * bt + 1.5;
   }
 
-  function orgSwell(t, chord, vel) {
-    orgel(CH[chord] || CH.A, t, rnd(2.6, 3.4), (vel || 1) * LV.org * 1.5, 0.35 + rnd(0, 0.1), 0.5 + rnd(0, 0.1));
-    bassPluck(45, t + 0.05, 2.5, LV.bass * 0.35);
+  /* ------------------------------------------------------------------ */
+  /* The calm bed (v7): hammered dulcimer + warm pad, the organ tune's    */
+  /* fragments at 50 bpm, an octave lower, lots of air                    */
+  /* ------------------------------------------------------------------ */
+  var CALM = { bpm: 50, dulc: 0.12, pad: 0.04, far: 0.26 };
+  var PADV = { D: [50, 57, 66], G: [43, 59, 62], A: [45, 61, 64], Bm: [47, 54, 62], Em: [40, 55, 59] };
+  // one dulcimer stroke: two courses a few cents apart, near-harmonic partials, a felt hammer
+  function dulc(m, t, vel, dest) {
+    var f = mtof(m), out = G(1, dest || N.bed);
+    var D = Math.max(1.2, Math.min(4.5, 3.4 * Math.sqrt(440 / f))), A = [1, 0.42, 0.2, 0.09];
+    [-3.5, 3.5].forEach(function (c, ci) {
+      var fc = f * Math.pow(2, c / 1200);
+      A.forEach(function (a, k) {
+        var fk = fc * (k + 1) * (1 + 0.0006 * (k + 1) * (k + 1)); if (!nyq(fk)) return;
+        var dk = D / (1 + 0.9 * k) * (ci ? 0.92 : 1), pg = G(0, out);
+        perc(pg.gain, t, vel * a * 0.5, 0.003, dk);
+        O('sine', fk, t, t + 0.003 + dk + 0.05, pg);
+      });
+    });
+    var h = nz(t, 0.03, { f: Math.min(f * 4, 3600), q: 1.2 }, out); perc(h.g.gain, t, vel * 0.22, 0.0015, 0.018);
+  }
+  // the pad: detuned triangles under a low lowpass, slow in and slower out
+  function pad(notes, t, dur, vel, att, rel, dest) {
+    var out = G(0, dest || N.bed), lp = F('lowpass', 620, 0.5, out), n = 1 / Math.sqrt(notes.length);
+    var end = t + att + dur + rel + 0.05;
+    ahr(out.gain, t, vel, att, dur, rel);
+    notes.forEach(function (m, k) {
+      var f = mtof(m);
+      O('triangle', f * Math.pow(2, 5 / 1200), t, end, G(0.5 * n, lp));
+      O('triangle', f * Math.pow(2, -5 / 1200), t, end, G(0.5 * n, lp));
+      if (k === 0) O('sine', f / 2, t, end, G(0.45, lp));
+    });
+  }
+  function calmPhrase(t) {
+    var P = BEDS[S.calmN++ % BEDS.length], bt = 60 / CALM.bpm;
+    P.ch.forEach(function (c, b) {
+      var tb = t + b * 3 * bt, last = b === 3;
+      ev(tb, function (tt) { pad(PADV[c], tt, 3 * bt - 0.6, CALM.pad * jit(1, 0.08), 1.6, last ? 4.5 : 2.6); }, 'bed');
+      var r = Math.random(), what = b === 0 || last ? 'mel' : (r < 0.55 ? 'mel' : r < 0.8 ? 'arp' : 'rest');
+      if (what === 'mel') {
+        var p = 0;
+        P.mel[b].forEach(function (n, k) {
+          var st = tb + p * bt + rnd(0, 0.03), m = n[0] - 12, v = CALM.dulc * jit(1, 0.12) * (k ? 0.85 : 1);
+          ev(st, function (tt) { dulc(m, tt, v); }, 'bed');
+          if (n[1] >= 2) ev(st + bt * 0.5 + rnd(-0.03, 0.03), function (tt) { dulc(m, tt, v * 0.35); }, 'bed');   // a soft re-stroke
+          p += n[1];
+        });
+        if (last) ev(tb + rnd(0, 0.04), function (tt) { dulc(PADV.D[0], tt, CALM.dulc * 0.6); }, 'bed');
+      } else if (what === 'arp') {
+        var ch = PADV[c];
+        [ch[0] + 12, ch[1] + 12 > 69 ? ch[1] : ch[1] + 12, ch[2] + 12 > 74 ? ch[2] : ch[2] + 12].forEach(function (m, k) {
+          ev(tb + k * bt + rnd(0, 0.04), function (tt) { dulc(m, tt, CALM.dulc * jit(0.6, 0.15)); }, 'bed');
+        });
+      }
+    });
+    sortQ();
+    return t + 12 * bt + 3;
+  }
+  // a cow somewhere up the slope: one to three soft klongs as she walks, the mountain answering
+  function farBells(t) {
+    var i = Math.floor(Math.random() * Math.max(1, S.herd)), sp = cowSpec(i), pj = jit(0.985, 0.01);
+    var n = 1 + Math.floor(Math.random() * 3), tt = t;
+    for (var k = 0; k < n; k++) {
+      strike(sp, tt, { vel: CALM.far * rnd(0.6, 1) * (k ? 0.8 : 1), lp: 1200, pj: pj, dest: N.far, send: 0.3 });
+      tt += rnd(0.45, 0.95);
+    }
+  }
+  // the organ tune as a reward: both phrases, the bed ducks and comes back after
+  function stingNow(t) {
+    S.bedN = 0;
+    var e = bedPhrase(t); e = bedPhrase(e - 1.5);
+    Q = Q.filter(function (x) { return x.tag !== 'bed' || x.t < t; });
+    N.bed.gain.setTargetAtTime(0.08, t - 0.2, 0.5);
+    N.bed.gain.setTargetAtTime(1, e - 0.5, 1.5);
+    S.bedNext = Math.max(S.bedNext, e + rnd(6, 10));
+    S.stingEnd = e; S.stingAt = t; S.stingN++;
+    return e;
   }
 
   /* ------------------------------------------------------------------ */
@@ -744,6 +823,10 @@
     },
     cowLeave: function (t, v) {   // one low, long moo, falling at the end
       moo(t, 4, { pitch: 0.82, len: 1.45, v: v });
+    },
+    rooster: function (t, v) {   // a Güggel two farms down: ki-ke-ri-kiiii, far, a little silly at the end
+      rooster(t, v);
+      if (Math.random() < 0.35) rooster(t + rnd(3, 5), v * 0.45, 0.94);   // another one, further off, answers
     }
   };
   // per-SFX level trims (measured: peaks land in -6..-12 dBFS)
@@ -751,7 +834,7 @@
                 gravel: 0.71, stick: 1.16, bikebell: 0.45, tyre: 1.94, cardoor: 0.42, scuff: 1.48, clinkMuffled: 2.17,
                 tip: 1.8, note: 2.21, pin: 0.6, nail: 0.5, build: 1.25, spoil: 0.5, overflow: 0.5, tidy: 0.88,
                 skip: 0.67, refuse: 0.68, slip: 1.3, cowTap: 1, chalk: 1.3, can: 2.4, dawnBell: 1.0, signFlip: 2.4, wagon: 1.4, pour: 1.0, press: 0.8, wheel: 1.6,
-                attiHum: 0.13, starTick: 5.0, starBell: 0.8, cowLeave: 0.5 };
+                attiHum: 0.13, starTick: 5.0, starBell: 0.8, cowLeave: 0.5, rooster: 0.45 };
 
   function horn(t, v) {   // Postauto: C#5 E5 A5, far, the Lenzerhorn answers
     v = v == null ? 1 : v;
@@ -768,6 +851,42 @@
     });
   }
 
+  // the crow: one buzzy sawtooth through two beak formants, four syllables, the last one long with a wobble
+  function rooster(t, v, pm) {
+    pm = (pm || 1) * jit(1, 0.04);
+    var SY = [[0.1, 520, 610, 0.55], [0.09, 590, 680, 0.7], [0.12, 640, 760, 0.85], [0.78, 0, 0, 1]];
+    var gap = 0.04, total = 0, i;
+    for (i = 0; i < SY.length; i++) total += SY[i][0] + gap;
+    var end = t + total + 0.3;
+    var out = G(1, N.sfxIn), lp = F('lowpass', 2100, 0.5, out), e = G(0.5, N.echo); lp.connect(e);
+    var env = G(0), f1 = F('bandpass', 1050, 2.2, lp), f2 = F('bandpass', 2300, 3, G(0.6, lp)), body = F('lowpass', 900, 0.6, G(0.35, lp));
+    env.connect(f1); env.connect(f2); env.connect(body);
+    var o = ctx.createOscillator(); o.type = 'sawtooth'; o.connect(env);
+    var buzz = ctx.createOscillator(), bz = G(0); buzz.frequency.value = jit(31, 0.05); buzz.connect(bz); bz.connect(o.frequency);
+    var br = G(0, lp), bf = F('bandpass', 1500, 1, br); Nz('pink', t, end, bf);   // breath under the voice
+    env.gain.setValueAtTime(0, t); br.gain.setValueAtTime(0, t);
+    var th = t;
+    for (i = 0; i < SY.length; i++) {
+      var d = SY[i][0], pk = v * SY[i][3] * jit(1, 0.05), last = i === SY.length - 1;
+      if (!last) {
+        o.frequency.setValueAtTime(SY[i][1] * pm, th); o.frequency.linearRampToValueAtTime(SY[i][2] * pm, th + d);
+        bz.gain.setValueAtTime(SY[i][1] * pm * 0.02, th);
+        env.gain.setTargetAtTime(pk, th, 0.01); env.gain.setTargetAtTime(0, th + d - 0.015, 0.012);
+      } else {   // kiiiii: up, hold, then a sagging fall with a widening wobble
+        o.frequency.setValueAtTime(700 * pm, th);
+        o.frequency.linearRampToValueAtTime(880 * pm, th + 0.12);
+        o.frequency.linearRampToValueAtTime(840 * pm, th + d * 0.55);
+        o.frequency.exponentialRampToValueAtTime(500 * pm, th + d);
+        bz.gain.setValueAtTime(15 * pm, th); bz.gain.linearRampToValueAtTime(40 * pm, th + d);
+        env.gain.setTargetAtTime(pk, th, 0.015);
+        env.gain.setTargetAtTime(pk * 0.75, th + d * 0.5, 0.15);
+        env.gain.setTargetAtTime(0, th + d * 0.82, 0.05);
+      }
+      br.gain.setTargetAtTime(pk * 0.12, th, 0.02); br.gain.setTargetAtTime(0, th + d - 0.02, 0.02);
+      th += d + gap;
+    }
+    o.start(t); o.stop(end); buzz.start(t); buzz.stop(end);
+  }
   // a moo: sawtooth glottis through two gliding formants ("m" nasal, "oo", then closing). Per-cow pitch.
   function moo(t, i, x) {
     var r = mulberry(hash('kaesseli.moo.' + i)), f0 = (78 + r() * 45) * 0.9, d = 1.0 + r() * 0.5;
@@ -800,7 +919,7 @@
     var o = O('sine', fj, t, t + n * 0.075 + 0.1, g), o2 = O('sine', fj * 1.02, t, t + n * 0.075 + 0.1, G(0.25, g));
     g.gain.setValueAtTime(0, t);
     for (var k = 0; k < n; k++, tt += 0.075) {
-      g.gain.setTargetAtTime(0.055 * (1 - k * 0.08), tt, 0.004);
+      g.gain.setTargetAtTime(0.046 * (1 - k * 0.08), tt, 0.004);
       g.gain.setTargetAtTime(0, tt + 0.03, 0.008);
     }
   }
@@ -831,11 +950,12 @@
   /* ------------------------------------------------------------------ */
   /* Modes                                                                */
   /* ------------------------------------------------------------------ */
+  var CALM_MODES = { title: 1, morning: 1, day: 1 };
   var MODES = {
     silent:  { music: 1,    ambience: 0,    bells: 1,    door: 18000 },
-    title:   { music: 1.4,  ambience: 3.2,  bells: 0.9,  door: 18000 },
-    morning: { music: 1.2,  ambience: 4.0,  bells: 1.3,  door: 18000 },
-    day:     { music: 1.3,  ambience: 3.6,  bells: 1.3,  door: 6000 },
+    title:   { music: 1.4,  ambience: 1.4,  bells: 0.9,  door: 18000 },
+    morning: { music: 1.2,  ambience: 1.8,  bells: 1.3,  door: 18000 },
+    day:     { music: 1.3,  ambience: 1.6,  bells: 1.3,  door: 6000 },
     night:   { music: 0,    ambience: 1.6,  bells: 0,    door: 6000 },
     dusk:    { music: 1,    ambience: 0.5,  bells: 0.7,  door: 18000 },
     heli:    { music: 0.25, ambience: 1.2,  bells: 0.9,  door: 18000 },
@@ -849,16 +969,62 @@
     N.ambience.gain.setTargetAtTime(M.ambience, t, FADE_TAU);
     N.bells.gain.setTargetAtTime(M.bells, t, FADE_TAU);
     N.door.frequency.setTargetAtTime(M.door, t, 0.25);
+    N.windLP.frequency.setTargetAtTime(m === 'night' ? 900 : 18000, t, 1.5);
     reseedHerd(t);
-    if (M.music === 0 || (prev === 'end' && m !== 'end')) Q = Q.filter(function (e) { return e.tag !== 'music'; });
-    if (m === 'title') { S.swellNext = t + 0.6; S.swellN = 0; }
-    if ((m === 'morning' || m === 'day') && !(S.bedNext > t)) S.bedNext = t + 2.5;
-    if (m === 'morning') churchBell(t + 0.8);
+    if (M.music === 0 || (prev === 'end' && m !== 'end')) Q = Q.filter(function (e) { return e.tag !== 'music' && e.tag !== 'bed'; });
+    // v7: no organ on a schedule anywhere. Title, morning and day get the calm bed; the morning bell is au('morning')'s call.
+    if (CALM_MODES[m]) {
+      if (!(S.bedNext > t)) S.bedNext = t + (m === 'morning' ? 6 : 2.5);
+      if (!(S.farNext > t)) S.farNext = t + rnd(12, 30);
+    }
+    if (S.pending && (m === 'morning' || m === 'day')) { S.pending = null; stingNow(t + 1.5); }
     if (m === 'night') S.crick = [];
-    if (m === 'dusk') { S.duskPlayed = false; orgSwell(t + 0.6, 'A', 1); }
+    if (m === 'dusk') {   // evening: one pad chord settles, a single low stroke
+      S.duskPlayed = false;
+      pad(PADV.D, t + 0.6, 3.5, CALM.pad * 0.9, 2.2, 4);
+      dulc(50, t + 1.2, CALM.dulc * 0.6);
+    }
     if (m === 'end') {
       S.endUntil = playTune(t + 1.0, ['A1', 'A2', 'B1', 'B2'], { intro: 2, rit: true, harm: true, treichel: true });
     }
+  }
+
+  // the organ tune's last two bars on the dulcimer, over A then D
+  function duskCadence(t, soft) {
+    var bt = 60 / CALM.bpm, v = CALM.dulc * soft;
+    pad(PADV.A, t, 3 * bt - 0.6, CALM.pad * soft, 1.2, 2.4);
+    pad(PADV.D, t + 3 * bt, 3 * bt, CALM.pad * soft, 1.4, 4.5);
+    [[64, 0, 1], [61, 2, 0.8], [62, 3, 1], [50, 3, 0.55]].forEach(function (n) {
+      ev(t + n[1] * bt + rnd(0, 0.03), function (tt) { dulc(n[0], tt, v * n[2]); }, 'bed');
+    });
+    ev(t + 3.5 * bt, function (tt) { dulc(62, tt, v * 0.35); }, 'bed');
+    sortQ();
+  }
+  function morningNow() {
+    var W = [['bell', 0.35], ['rooster', 0.35], ['none', 0.3]], h = S.morn;
+    if (h.length >= 2 && h[h.length - 1] === h[h.length - 2]) W = W.filter(function (w) { return w[0] !== h[h.length - 1]; });
+    var sum = W.reduce(function (a, w) { return a + w[1]; }, 0), r = Math.random() * sum, pick = W[W.length - 1][0];
+    for (var i = 0; i < W.length; i++) { if (r < W[i][1]) { pick = W[i][0]; break; } r -= W[i][1]; }
+    h.push(pick); S.morn = h.slice(-2);
+    try { root.localStorage.setItem(MORN_KEY, JSON.stringify(S.morn)); } catch (e) { /* private mode */ }
+    var t = now();
+    if (pick === 'bell') SFX.dawnBell(t + 0.4, LEVEL.dawnBell * jit(1, 0.05));
+    else if (pick === 'rooster') SFX.rooster(t + rnd(0.8, 2.2), LEVEL.rooster * jit(1, 0.05));
+    if (S.bedNext < t + 8 && CALM_MODES[mode]) S.bedNext = t + (pick === 'none' ? 4 : 9);   // let it ring before the bed
+    return pick;
+  }
+  function stingTry(kind, force) {
+    var p = STING_CHANCE[kind];
+    if (p == null) return false;
+    var t = ctx.currentTime;
+    if (!force) {
+      if (t - S.stingAt < STING_COOLDOWN || S.pending) return false;
+      if (Math.random() >= p) return false;
+    }
+    if (mode === 'heli') { S.pending = kind; S.stingAt = t; return true; }   // the cow lands: play it once we're back
+    if (!(CALM_MODES[mode] || mode === 'dusk')) return false;               // night, end: no
+    stingNow(now() + 0.3);
+    return true;
   }
 
   function tick() {
@@ -882,22 +1048,20 @@
           }
         }
       }
-      if ((mode === 'morning' || mode === 'day') && S.bedNext < t + LOOK) {
-        var be = bedPhrase(Math.max(S.bedNext, t + 0.05));
-        S.bedNext = be + rnd(18, 26);
+      if (CALM_MODES[mode]) {
+        if (S.bedNext < t + LOOK && t > S.stingEnd) {
+          var be = calmPhrase(Math.max(S.bedNext, t + 0.05));
+          S.bedNext = be + rnd(7, 15);   // air
+        }
+        if (S.farNext < t + LOOK) { farBells(Math.max(S.farNext, t + 0.005)); S.farNext = t + rnd(22, 50); }
       }
-      if (mode === 'night') {
+      if (mode === 'night') {   // v7: crickets a touch lower and sparser, the wind lowpassed
         if (!S.crick) S.crick = [];
-        while (S.crick.length < 3) S.crick.push({ f: rnd(4200, 5400), next: t + rnd(0.2, 1.5) });
+        while (S.crick.length < 3) S.crick.push({ f: rnd(3500, 4500), next: t + rnd(0.2, 1.5) });
         S.crick.forEach(function (c) {
           if (c.next < t - 0.5) c.next = t + rnd(0.1, 1);
-          if (c.next < t + LOOK) { chirp(Math.max(c.next, t + 0.005), c.f); c.next += rnd(1.1, 2.6); }
+          if (c.next < t + LOOK) { chirp(Math.max(c.next, t + 0.005), c.f); c.next += rnd(1.4, 3.2); }
         });
-      }
-      if (mode === 'title' && S.swellNext < t + LOOK) {
-        var chords = ['A', 'A', 'D', 'A', 'E7'];
-        orgSwell(Math.max(S.swellNext, t + 0.005), chords[S.swellN++ % chords.length], 1);
-        S.swellNext += rnd(14, 18);
       }
       while (Q.length && Q[0].t < t + LOOK) {
         var e = Q.shift();
@@ -1037,7 +1201,8 @@
     _buses: guard(function () { return { music: N.music, ambience: N.ambience, sfx: N.sfx, bells: N.bells }; }, null),
     _state: function () {
       return { init: !!ctx, ctx: ctx ? ctx.state : 'none', mode: mode, muted: muted, queued: Q.length,
-               bellVoices: bellVoices.length, herd: S.herd, heli: !!S.heli };
+               bellVoices: bellVoices.length, herd: S.herd, heli: !!S.heli,
+               stingN: S.stingN, stingReadyIn: ctx ? Math.max(0, Math.round(STING_COOLDOWN - (ctx.currentTime - S.stingAt))) : 0, mornings: S.morn.slice() };
     },
     _meter: guard(function () {
       var a = new Float32Array(N.analyser.fftSize); N.analyser.getFloatTimeDomainData(a);
@@ -1061,12 +1226,15 @@
     dayTotal: guard(function (paid, expected) {
       var t = now();
       chalk(t, LEVEL.chalk);
-      if (mode === 'dusk' && !S.duskPlayed) {
+      if (mode === 'dusk' && !S.duskPlayed) {   // v7: the day closes on the dulcimer, not the organ
         S.duskPlayed = true;
-        var short = (+paid || 0) < (+expected || 0);
-        playTune(t + 1.1, ['A1'], { intro: 1, soft: short ? 0.8 : 1 });
+        duskCadence(t + 1.1, (+paid || 0) < (+expected || 0) ? 0.75 : 1);
       }
     }),
+    sting: guard(function (kind) { return stingTry(kind, false); }, false),
+    morning: guard(function () { return morningNow(); }, null),
+    _stingNow: guard(function (kind) { return stingTry(kind || 'atti', true); }, false),
+    _farBells: guard(function () { farBells(now()); }),
     heli: guard(function (phase) { if (phase === 'approach' || phase === 'hover' || phase === 'set' || phase === 'leave') heliNow(phase); }),
     summer: guard(function (beatPar) {
       var t = Math.max(now(), S.endUntil || 0);

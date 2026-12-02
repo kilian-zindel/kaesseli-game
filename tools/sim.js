@@ -143,7 +143,7 @@ function buyHay(s, stock) {
   return s;
 }
 const heuReserve = s => E.heuPer(Math.min(T.days, s.day + 1)) * (E.cowsTotal(s) + 1);
-const GREEDY_ORDER = ['kuh', 'kessi', 'keller', 'weide', 'schild', 'brett', 'kuehl'];
+const GREEDY_ORDER = ['kuh', 'kessi', 'keller', 'weide', 'schild', 'kuehl'];
 function buyGreedy(s) { s = buyHay(s); for (let g = 0; g < 20; g++) { const id = GREEDY_ORDER.find(i => E.canBuy(s, i).ok); if (!id) break; s = A(s, { t: 'buy', id }); } return s; }
 // the Mutschli player: more cows, a bigger Kessi; it keeps a little for the Heu
 function buyMutschli(s) {
@@ -166,9 +166,8 @@ function buyHeur(s) {
     else if (ok('kessi') && cans >= kcap - 1 && left(s) >= 3) id = 'kessi';
     else if (ok('weide') && E.cowsTotal(s) >= E.cowCap(s) && left(s) >= 6) id = 'weide';
     else if (ok('schild') && left(s) >= 4) id = 'schild';
-    else if (ok('brett') && left(s) >= 4) id = 'brett';
     else if (ok('kuehl') && left(s) >= 4) id = 'kuehl';
-    else if (left(s) === 0) id = ['keller', 'kessi', 'schild', 'brett', 'kuehl', 'weide'].find(i => E.canBuy(s, i).ok) || null; // the last evening: the Hof counts
+    else if (left(s) === 0) id = ['keller', 'kessi', 'schild', 'kuehl', 'weide'].find(i => E.canBuy(s, i).ok) || null; // the last evening: the Hof counts
     if (!id) break;
     s = A(s, { t: 'buy', id });
   }
@@ -232,7 +231,7 @@ for (const name in pol) {
   console.log('  bought in % of runs: ' + Object.keys(buys).sort().map(k => k + ' ' + Math.round(buys[k] / N * 100)).join(', '));
 }
 const M = out.mutschli, G = out.greedy, P = out.planner;
-const bld = ['kessi.2', 'kessi.3', 'keller.2', 'keller.3', 'weide.2', 'schild.2', 'schild.3', 'brett', 'kuehl'];
+const bld = ['kessi.2', 'kessi.3', 'keller.2', 'keller.3', 'weide.2', 'schild.2', 'schild.3', 'kuehl'];
 const ok = b => (b ? 'OK' : 'MISS');
 console.log('time ' + ((Date.now() - t0) / 1000).toFixed(1) + ' s   stars at ' + T.stars.join(' / ') + ' (shake < ' + T.shake + ')');
 if (M) console.log('mutschli: median 1 star ' + ok(M.s50 === 1) + ', fill < 50% ' + ok(M.fill < .5));

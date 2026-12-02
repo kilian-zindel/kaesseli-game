@@ -33,14 +33,13 @@
     tiers: [[0, 1, 'jung'], [2, 3, 'halbhart'], [4, 1e9, 'alt']],
     bergAge: 4, bergKeller: 2,
     mutschliKeeps: 2, kuehlMutschli: 2, kuehlMilk: 1,
-    kettle: [2, 4, 6], cellar: [3, 6, 12], meadow: [3, 5], schildRungs: [0, 1, 2], shelf: [6, 12], extraDrop: 0, // extra rungs (sign, Sunday) continue the last drop times extraDrop
+    kettle: [2, 4, 6], cellar: [3, 6, 12], meadow: [3, 5], schildRungs: [0, 1, 2], shelf: [5], extraDrop: 0, // v7: shelf is one row of 5 (brett cut); // extra rungs (sign, Sunday) continue the last drop times extraDrop
     // id: start level, max level, costs per next level, requirement
     ups: {
       kessi: { lv0: 1, max: 3, costs: [30, 80] },
       keller: { lv0: 1, max: 3, costs: [50, 120] },
       weide: { lv0: 1, max: 2, costs: [40] },
       schild: { lv0: 1, max: 3, costs: [30, 45] },
-      brett: { lv0: 0, max: 1, costs: [30] },
       kuehl: { lv0: 0, max: 1, costs: [20] }
     },
     heu: [[8, 2], [16, 3], [1e9, 4]], // price of a bale: up to day 8 2.-, up to 16 3.-, then 4.-
@@ -64,7 +63,7 @@
     cowNames: ['Wachtel', 'Albula', 'Wanda', 'Fiona', 'Stella', 'Nelke']
   };
   var GOODS = ['milch', 'mutschli', 'jung', 'halbhart', 'alt', 'berg'];
-  var UPGRADES = ['kessi', 'keller', 'weide', 'schild', 'brett', 'kuehl', 'kuh'];
+  var UPGRADES = ['kessi', 'keller', 'weide', 'schild', 'kuehl', 'kuh'];
 
   // ------------------------------------------------------------ rng (mulberry32)
   function rng(seed) { var a = seed >>> 0; return function () { a = (a + 0x6D2B79F5) >>> 0; var t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
@@ -126,7 +125,7 @@
   function kettleCap(st, k) { return k ? 0 : TUNE.kettle[st.lv.kessi - 1]; }
   function cellarCap(st) { return TUNE.cellar[st.lv.keller - 1]; }
   function cowCap(st) { return TUNE.meadow[st.lv.weide - 1]; }
-  function shelfCap(st) { return TUNE.shelf[st.lv.brett ? 1 : 0]; }
+  function shelfCap(st) { return TUNE.shelf[0]; }
   function bergOk(st) { return st.lv.keller >= TUNE.bergKeller; }
   function heuPer(day) { for (var i = 0; i < TUNE.heu.length; i++) if (day <= TUNE.heu[i][0]) return TUNE.heu[i][1]; return TUNE.heu[TUNE.heu.length - 1][1]; }
   // today's ladders: base, + sign rungs, +2 Sunday, -2 rain. Extra rungs continue the last drop, floor 1.

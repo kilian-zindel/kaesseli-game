@@ -1,5 +1,5 @@
 /* Kässeli client: js/day.js
- * Owns: the tip (the meaningful moment) with the Heu line, the evening (buy), the night (wash, Gute Nacht) and the dawn at the hut, the helicopter cow (in and out), the Alpabzug tally with stars, restart.
+ * Owns: the tip (the meaningful moment, v7: automatic) with the Heu line, the evening on the alp (buy), the night and the dawn on the alp (v7), the helicopter cow (in and out), the Alpabzug tally with stars, restart.
  * Exports (shared classic-script scope): tip buy nextDay heliSeq heliLeaveSeq drawHeli summerSeq drawEnd restart drawWashes
  * Consumes events: orderPaid tipped heu bought dawn aged cured ready heli cowLeft dry can order orderMissed orderGone end
  */
@@ -11,6 +11,7 @@ function addCoin(kind, k) {
 }
 async function tip() {
   if (S.phase !== 'dusk' || S.busy || S.view !== 'hut') return false;
+  S.vis.boxWait = false;
   const c0 = S.st.cash, res = E.act(S.st, { t: 'tip' }); if (!res.ok) return false;
   const v = S.vis; S.busy = true; S.boost = 1; S.lastInput = gnow;
   v.tipping = true; v.cashShown = c0; S.st = res.state; v.heu = null;
@@ -38,7 +39,11 @@ async function tip() {
   v.tipping = false; v.cashShown = S.st.cash;
   for (const e of res.events) if (e.type !== 'tipped' && e.type !== 'orderPaid' && e.type !== 'heu') unrendered(e);
   await sleep(200);
-  S.phase = 'evening'; v.eveT = gnow;
+  S.phase = 'evening';
+  // v7: the evening is on the alp: the view slides back up by itself
+  await sleep(400);
+  if (S.view === 'hut') { au('sfx', 'wagon'); await slide('alp'); }
+  v.eveT = gnow;
   S.busy = false; S.lastInput = gnow; return true;
 }
 
@@ -48,7 +53,7 @@ function buy(id) {
   const r = apply({ t: 'buy', id });
   if (!r.ok) { S.vis.wig['g' + id] = gnow; au('sfx', 'refuse'); return false; }
   for (const e of r.events) {
-    if (e.type === 'bought' && e.id === 'heu') { S.vis.hayT[e.hay - 1] = gnow; au('sfx', 'drop'); }
+    if (e.type === 'bought' && e.id === 'heu') { S.vis.hayT[e.hay - 1] = gnow + (S.vis.hopDelay || 0); if (S.vis.hopDelay) sleep(S.vis.hopDelay).then(() => au('sfx', 'drop')); else au('sfx', 'drop'); if (S.st.hay >= S.st.cows.length) attiDid('hay'); }
     else if (e.type === 'bought') {
       au('sfx', 'build');
       if (id === 'kessi') S.vis.builtT[e.level === 2 ? 'kessi2' : 'kessi3'] = gnow;
@@ -58,49 +63,55 @@ function buy(id) {
   }
   return true;
 }
+// v7: a drag on the hay ghost buys enough bales for tonight (one per cow on the alp); already enough = one bale
+function buyHayTonight() {
+  if (S.phase !== 'evening' || S.busy || S.sliding) return false;
+  const st0 = S.st, want = Math.max(1, st0.cows.length - st0.hay); let n = 0;
+  for (let g = 0; g < want; g++) { S.vis.hopDelay = n * 140; if (!buy('heu')) break; n++; }
+  S.vis.hopDelay = 0;
+  return n > 0;
+}
 
-// ---------------------------------------------------------------- Gute Nacht: the night wash, then dawn at the hut with the Lantsch bell
+// ---------------------------------------------------------------- Gute Nacht (v7): the night falls on the alp, really dark; the cows eat their bales; then the morning
 async function nextDay() {
   if (S.phase !== 'evening' || S.busy || S.sliding) return false;
   const res = E.act(S.st, { t: 'nextDay' }); if (!res.ok) return false;
   S.busy = true; S.boost = 1; S.lastInput = gnow;
   const v = S.vis, end = res.events.find(e => e.type === 'end');
+  if (S.view !== 'alp') await slide('alp');
   if (end) {
-    if (S.view !== 'alp') await slide('alp');
     S.st = res.state; syncCows();
     await summerSeq(end);
     S.busy = false; S.lastInput = gnow; return true;
   }
-  // the night falls where you are; on the alp the cows eat their bales one by one, then down to the hut for the dawn
   const ate = res.events.find(e => e.type === 'ate');
   S.phase = 'night'; au('setMode', 'night');
-  await tween(500, t => { S.wash = .45 * t; });
+  await tween(900, t => { S.wash = .7 * t; S.dusk = 1 - t; });
   v.hayShown = S.st.hay;
-  let eaten = false;
-  if (S.view === 'alp' && ate) { await hayNight(ate); eaten = true; await sleep(300); }
-  if (S.view !== 'hut') await slide('hut');
-  await sleep(400);
+  if (ate) { await sleep(300); await hayNight(ate); }
+  await sleep(700);
+  // tonight's leavers stay on the meadow (drawn from S.ground) until their own helicopter takes them; the herd closes up after the last one
+  const leavers = res.events.filter(e => e.type === 'cowLeft');
+  S.ground = {};
+  for (const e of leavers) { const c = cows.find(k => k.name === e.name); if (c) S.ground[e.name] = Object.assign({}, c); }
   S.hideCows = new Set(res.events.filter(e => e.type === 'heli').map(e => e.name));
   S.hideCans = new Set(res.events.filter(e => e.type === 'can' || e.type === 'ready' || e.type === 'cured').map(e => e.uid));
-  const leaving = res.events.find(e => e.type === 'cowLeft');
-  if (leaving) { const c = cows.find(k => k.name === leaving.name); S.leavingCow = c ? Object.assign({}, c) : null; }
-  S.st = res.state; syncCows();
-  const hs = v.hayShown; v.cross = {}; v.gaps = []; v.log = {}; v.take = null; v.paid = []; v.alpQ = []; v.msg = null; v.heu = null; v.dry = {}; v.hungry = {}; v.hayShown = eaten ? null : hs;
+  S.st = res.state;
+  if (leavers.length) cows = cows.filter(c => !S.ground[c.name]); else syncCows();
+  v.cross = {}; v.gaps = []; v.log = {}; v.take = null; v.paid = []; v.alpQ = []; v.msg = null; v.heu = null; v.dry = {}; v.hungry = {}; v.hayShown = null; v.leftNote = null;
   S.dusk = 0; S.sign = 0; S.dawnTint = 1;
-  const hutEv = [];
+  const ordEv = [];
   for (const e of res.events) {
     if (e.type === 'dawn') S.dayInfo = { kind: e.kind };
-    else if (e.type === 'order' || e.type === 'orderMissed' || e.type === 'orderGone') hutEv.push(e);
-    else if (e.type === 'aged' || e.type === 'cured' || e.type === 'ready' || e.type === 'heli' || e.type === 'can' || e.type === 'dry' || e.type === 'hungry') v.alpQ.push(e);
-    else if (e.type === 'ate') { if (!eaten) v.alpQ.unshift(e); } // not eaten in view yet: the bales go when you come up
-    else if (e.type === 'cowLeft') v.alpQ.unshift(e); // she goes first, before the cans come
+    else if (e.type === 'order' || e.type === 'orderMissed' || e.type === 'orderGone') ordEv.push(e);
+    else if (e.type === 'aged' || e.type === 'cured' || e.type === 'ready' || e.type === 'heli' || e.type === 'can' || e.type === 'dry' || e.type === 'hungry' || e.type === 'cowLeft') v.alpQ.push(e);
+    else if (e.type === 'ate') { /* eaten in view above */ }
     else unrendered(e);
   }
-  S.phase = 'dawn'; au('setMode', 'morning'); au('sfx', 'dawnBell');
-  await tween(700, t => { S.wash = .45 * (1 - t); });
-  tween(2000, t => { S.dawnTint = 1 - t; });
-  for (const e of hutEv) await orderEvent(e);
-  S.busy = false; S.lastInput = gnow; return true;
+  await tween(1100, t => { S.wash = .7 * (1 - t); });
+  S.wash = 0;
+  await morning(ordEv);
+  return true;
 }
 function drawWashes() {
   if (S.dawnTint > 0 && typeof drawDawnTint === 'function') drawDawnTint(ctx, S.dawnTint);
@@ -122,7 +133,7 @@ async function heliSeq(e) {
   au('heli', 'set');
   S.hideCows.delete(name); H.net = 0; H.ang = 0;
   const wc = cows.find(c => c.name === name); if (wc) { wc.ht = 0; wc.look = gnow; wc.earT = gnow; }
-  await sleep(500); au('bell', e.cow, true);
+  await sleep(500); au('bell', e.cow, true); au('sting', 'cow');
   await sleep(600);
   au('heli', 'leave');
   const x1 = H.x, y1 = H.y;
@@ -135,29 +146,29 @@ async function hayNight(e) {
   for (let k = 0; k < e.fed; k++) { n--; v.hayGone.push({ i: n, t: gnow }); v.hayShown = n; au('sfx', 'drop'); await sleep(260); }
   v.hayGone = v.hayGone.filter(g => gnow - g.t < 500);
 }
-// a cow without hay: the helicopter takes her away the next morning, with a pencil note and a low moo
+// a cow without hay: the helicopter takes her away the next morning, with a pencil note and a low moo.
+// v7: one trip per cowLeft event; each trip lifts exactly its own cow (S.ground[name]), however many leave the same night
 async function heliLeaveSeq(e) {
   const prev = S.phase; S.phase = 'heli';
-  const c = S.leavingCow || { name: e.name, x: cowSlot(e.cow).x, y: cowSlot(e.cow).y, s: cowSlot(e.cow).s, seed: A.strSeed(e.name), grey: e.name === 'Albula' };
+  const p0 = cowSlot(e.cow), c = S.ground[e.name] || { name: e.name, x: p0.x, y: p0.y, s: p0.s, seed: A.strSeed(e.name), grey: e.name === 'Albula' };
   S.vis.leftNote = { name: e.name, t: gnow };
   au('setMode', 'heli'); au('heli', 'approach');
   const H = S.heli = { x: LW + 300, y: 120, rope: 200, ang: 0, t0: gnow, rotor: 0, net: 0, typed: 0, name: e.name, grey: c.grey, s: c.s, tag: '' };
   const tx = c.x + (A.HELI_HOOK[0] - .5) * 360, hookY = c.y - 105 * c.s - H.rope, yEnd = hookY - (A.HELI_HOOK[1] - .15) * 150 + 10;
-  S.groundCow = c; // she stands until the net closes
   await tween(2600, t => { H.x = lerp(LW + 300, tx, easeOut(t)); H.y = lerp(100, yEnd, easeInOut(t)); });
   au('heli', 'hover'); await sleep(500);
-  au('sfx', 'cowLeave'); S.groundCow = null; H.net = 1; au('heli', 'set');
+  au('sfx', 'cowLeave'); delete S.ground[e.name]; H.net = 1; au('heli', 'set');
   await sleep(600);
   au('heli', 'leave');
   const x1 = H.x, y1 = H.y;
   await tween(2600, t => { H.x = lerp(x1, LW + 400, easeInOut(t)); H.y = lerp(y1, -80, easeInOut(t)); H.ang = Math.sin(t * 6) * .05; });
-  S.heli = null; S.leavingCow = null; S.phase = prev; au('setMode', 'morning');
+  S.heli = null; S.phase = prev; au('setMode', 'morning');
 }
 function drawLeaving() {
-  const c = S.groundCow, dy = AY();
-  if (c) A.drawSprite(ctx, c.grey ? 'cow-grey' : 'cow', c.x, c.y + dy, { seed: c.seed, scale: c.s, flip: c.flip, shadow: true, pose: { head: .2 } });
+  const dy = AY();
+  for (const nm in S.ground) { const c = S.ground[nm]; A.drawSprite(ctx, c.grey ? 'cow-grey' : 'cow', c.x, c.y + dy, { seed: c.seed, scale: c.s, flip: c.flip, shadow: true, pose: { head: .2 } }); }
   const n = S.vis && S.vis.leftNote; if (!n || S.view !== 'alp' || gnow - n.t > 12000) return;
-  const [x, y] = lay().alp.note, up = clamp((gnow - n.t) / 900, 0, 1);
+  const x = 640, y = 140, up = clamp((gnow - n.t) / 900, 0, 1); // v7: in the open sky, clear of the helicopter's path
   txtA(T('cowGone1', n.name), x, y + dy, 36, PAL.red, { upto: up * 2, rot: -.012 });
   txtA(T('cowGone2'), x, y + dy + 38, 36, PAL.red, { upto: up * 2 - 1, rot: -.012 });
 }

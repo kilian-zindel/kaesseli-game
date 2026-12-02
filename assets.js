@@ -380,15 +380,15 @@
   function rectPts(x, y, w, h) { return [[x, y], [x + w, y], [x + w, y + h], [x, y + h]]; }
   var hand = function (s) { return s + 'px ' + HANDF; }, mono = function (s) { return '500 ' + s + 'px ' + MONOF; };
   var BOARD = mix(PAL.paper, PAL.barn, 0.06);
-  // the hanging board alone (no strings), box 160x130, face 1 = OFFEN?, 2 = GESCHLOSSEN
+  // the hanging board alone (no strings), box 160x130; v7: face 1 = GESCHLOSSEN (ink, the morning), 2 = OFFEN (red, after the tap)
   function drawOffenFace(ctx, seed, pose, variant) {
     var b = [[10, 36], [150, 34], [151, 120], [9, 122]];
     gfill(ctx, b, BOARD, seed + 1, { amp: 1, blobs: 4 });
     plane(ctx, b, [[0, 110], [160, 108], [160, 130], [0, 130]], mix(BOARD, PAL.barn, 0.16), seed + 2);
     dot(ctx, 26, 44, 2.2, mix(PAL.barn, PAL.ink, 0.3)); dot(ctx, 134, 43, 2.2, mix(PAL.barn, PAL.ink, 0.3));
     ctx.save(); ctx.textAlign = 'center'; ctx.textBaseline = 'alphabetic';
-    if (variant === 2) { fitText(ctx, 'GESCHLOSSEN', hand, 40, 126); ctx.fillStyle = PAL.ink; ctx.fillText('GESCHLOSSEN', 80, 92); }
-    else { fitText(ctx, 'OFFEN?', hand, 62, 126); ctx.fillStyle = PAL.red; ctx.translate(80, 98); ctx.rotate(-0.03); ctx.fillText('OFFEN?', 0, 0); }
+    if (variant !== 2) { fitText(ctx, 'GESCHLOSSEN', hand, 40, 126); ctx.fillStyle = PAL.ink; ctx.fillText('GESCHLOSSEN', 80, 92); }
+    else { fitText(ctx, 'OFFEN', hand, 66, 126); ctx.fillStyle = PAL.red; ctx.translate(80, 100); ctx.rotate(-0.03); ctx.fillText('OFFEN', 0, 0); }
     ctx.restore();
   }
   var WAGON = { box: [480, 140], deck: { x: 36, y: 0, w: 428, h: 78 }, standY: 78 };

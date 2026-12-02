@@ -45,12 +45,17 @@ function syncCows() {
   st.cows.forEach((c, i) => {
     let o = cows.find(k => k.name === c.name);
     if (!o) o = { name: c.name, grey: c.name === 'Albula', seed: A.strSeed(c.name), head: hsh(i, 1, 9) < .5 ? 1 : 0, ht: 1, tail: 0, ear: 0, next: 0, tailT: -1e9, earT: -1e9, look: -1e9 };
-    const p = cowSlot(i); o.i = i; o.x = p.x; o.y = p.y; o.s = p.s; o.flip = i % 3 === 1; o.tag = c.name === 'Wanda';
+    const p = cowSlot(i);
+    // v7: when the herd closes up (a cow left), the others walk to their new spot instead of jumping
+    if (o.x != null && (o.x !== p.x || o.y !== p.y)) { const [dx, dy] = cowOff(o); o.ox = o.x + dx - p.x; o.oy = o.y + dy - p.y; o.mT = gnow; }
+    o.i = i; o.x = p.x; o.y = p.y; o.s = p.s; o.flip = i % 3 === 1; o.tag = c.name === 'Wanda';
     keep.push(o);
   });
   cows = keep;
-  if (typeof attiResolve === 'function') attiResolve(); // Kilian never stands where a cow now is
+  if (typeof attiResolve === 'function') attiResolve(); // Ätti never stands where a cow now is
 }
+const COW_WALK = 1600;
+function cowOff(c) { if (!c.mT) return [0, 0]; const p = clamp((gnow - c.mT) / COW_WALK, 0, 1); if (p >= 1) return [0, 0]; const k = 1 - easeInOut(p); return [c.ox * k, c.oy * k]; }
 function updateCows(dt) {
   for (const c of cows) {
     if (gnow > c.next) {
@@ -67,7 +72,7 @@ function updateCows(dt) {
 function drawCows() {
   if (S.endWalk) return;
   const dy = AY(), list = cows.filter(c => !S.hideCows.has(c.name)).sort((a, b) => a.y - b.y);
-  for (const c of list) A.drawSprite(ctx, c.grey ? 'cow-grey' : 'cow', c.x, c.y + dy, { seed: c.seed, scale: c.s, flip: c.flip, shadow: true, pose: { head: c.head, tail: c.tail, ear: c.ear, tag: c.tag } });
+  for (const c of list) { const [ox, oy] = cowOff(c), walking = ox || oy; A.drawSprite(ctx, c.grey ? 'cow-grey' : 'cow', c.x + ox, c.y + oy + dy, { seed: c.seed, scale: c.s, flip: c.flip, shadow: true, pose: { head: c.head, tail: c.tail, ear: c.ear, tag: c.tag, step: walking ? gnow / 900 : undefined } }); }
   // a cow that gave no milk this morning: '0' in pencil over her back, for the morning (event 'dry')
   const dry = S.vis && S.vis.dry;
   const hun = S.vis && S.vis.hungry;
@@ -213,12 +218,12 @@ function drawReady() {
 function drawAlpHops() {
   const v = S.vis, dy = AY();
   for (let i = v.ahops.length - 1; i >= 0; i--) {
-    const h = v.ahops[i], p = (gnow - h.t) / h.dur; if (p >= 1) { v.ahops.splice(i, 1); continue; }
+    const h = v.ahops[i], p = Math.max(0, (gnow - h.t) / h.dur); if (p >= 1) { v.ahops.splice(i, 1); continue; }
     const x = lerp(h.x0, h.x1, easeInOut(p)), y = lerp(h.y0, h.y1, easeInOut(p)) - Math.sin(p * Math.PI) * h.arc;
     A.drawSprite(ctx, h.sprite, x, y + dy, { seed: A.strSeed(h.uid || 'h'), scale: h.s * (1 - p * .25), variant: h.variant });
   }
 }
-function ahop(uid, sprite, from, to, s, arc, variant) { S.vis.ahops.push({ uid, sprite, variant, x0: from[0], y0: from[1], x1: to[0], y1: to[1], t: gnow, dur: 520, s: s || 1, arc: arc == null ? 70 : arc }); }
+function ahop(uid, sprite, from, to, s, arc, variant, delay) { S.vis.ahops.push({ uid, sprite, variant, x0: from[0], y0: from[1], x1: to[0], y1: to[1], t: gnow + (delay || 0), dur: 520, s: s || 1, arc: arc == null ? 70 : arc }); }
 function drawCans() {
   const st = S.st, v = S.vis, dy = AY();
   st.cans.forEach(c => {
@@ -234,10 +239,8 @@ function drawRec(r, sprite, variant, dx, dy, sc) {
 }
 // the way down: a red pencil arrow top-left, the mirror of the hut's 'Alp' arrow
 function drawDownArrow() {
-  if (S.view !== 'alp' || S.sliding || S.phase === 'title' || S.phase === 'end' || S.phase === 'heli' || S.phase === 'dawn') return;
+  if (S.view !== 'alp' || S.sliding || S.phase !== 'make') return;
   const U = lay().alp.downArrow, cx = U.x + 44;
   arrowTo(cx, U.y + 10, cx + 4, U.y + U.h - 10, 3960, 1);
   txtA(T('toHut'), cx + 22, U.y + 70, 38, PAL.red);
-  if (S.phase === 'evening' && otherViewGhost('hut')) markOther(U);
 }
-function markOther(U) { pline(ell(U.x + U.w / 2 + 10, U.y + U.h / 2, U.w / 2 + 14, U.h / 2 + 6, 22).concat([[U.x + U.w + 24, U.y + U.h / 2]]), PAL.red, 1.8, 3970, 1, .9); txt(T('more'), U.x + U.w + 32, U.y + U.h / 2 + 10, fHand(30), PAL.red); }
