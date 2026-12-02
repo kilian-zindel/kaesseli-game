@@ -1,4 +1,4 @@
-/* Kässeli: econ.js. The Alpsommer economy (bible v2 §2, v5 §A-F, v6 §A-C). Pure, deterministic from the seed.
+/* Kässeli: econ.js. The Alpsommer economy (bible v2 §2, v5 §A-F, v6 §A-C, v8 §B/§J garden). Pure, deterministic from the seed.
  *
  * window.Econ (also module.exports under node):
  *   var st = Econ.newRun(seed, {target, tutorial});  // day 1, phase 'dawn' (at the hut); today's cans already stand at the barn
@@ -8,13 +8,16 @@
  * Actions: go  toKettle{can}  make{kind:'mutschli'|'laib'|'berg'}  load{from:'can'|'ready'|'cellar', i|slot}
  *          unload{i} (wagon -> home, alp; a wheel needs a free cellar slot)  stock{i} (wagon -> shelf)  unstock{i} (shelf -> wagon)
  *          fill{order, from:'shelf'|'wagon'|'cellar', i|slot}  close  tip  buy{id}  nextDay
- * Goods: milch mutschli jung halbhart alt berg ('reift' = a Bergkäse under 4 days: unsellable).
+ *          v8 (make|evening): ovenIn{from:'can'|'wagon'|'nest'|'ground', i}  ovenLoad{}  ovenOut{slot?}  shake{}  feed{cow}
+ * Goods: milch mutschli jung halbhart alt berg zopf waehe ('reift' = a Bergkäse under 4 days: unsellable; bakes sell at TUNE.fixed).
+ * Garden (v8): st.tree (apples hanging), st.apples / st.eggs [{uid, made}], st.hens [{name, born, paid}], st.oven {milch, ei, apfel, order}.
+ *   Night order: ate cured ready -> baked | sour(oven) -> rot -> dawn -> orders, aged, cowLeft, heli -> henArrives -> egg -> grew -> cans.
  * One Kessi (v6). A wheel out of the cellar (wagon, shelf) holds no slot (slot -1); coming back it takes any free slot or stays on the wagon.
  * Heu (v6.1): bales bought one per buy{id:'heu'} in the evening (heuPer by day), stacked up to hayMax. Each night every cow on the alp eats one,
  *   oldest first ('ate'). An unfed cow gives no milk next morning ('hungry'); unfed two nights running she leaves ('cowLeft'; never the last cow).
  * Score (v7.1): (Geld = cash at the end + Hof = line items owned at the price paid, starting cows at cowCost) x (1 + orders filled/posted).
  *   tally() also keeps the old fields (einkommen, ruf, rufBonus = the order bonus). Stars by TUNE.stars.
- * Helpers: ladders kindOf tierOf goodOf stacks kettleCap cellarCap cowCap shelfCap cost canBuy score tally stars heuPer cellarValue findFill openOrders orderPay TUNE
+ * Helpers: ovenRecipe ovenNeeds ladders kindOf tierOf goodOf stacks kettleCap cellarCap cowCap shelfCap cost canBuy score tally stars heuPer cellarValue findFill openOrders orderPay TUNE
  */
 (function (root) {
   'use strict';
@@ -33,19 +36,24 @@
     },
     tiers: [[0, 1, 'jung'], [2, 3, 'halbhart'], [4, 1e9, 'alt']],
     bergAge: 4, bergKeller: 2,
-    mutschliKeeps: 2, kuehlMutschli: 2, kuehlMilk: 1,
-    kettle: [2, 4, 6], cellar: [3, 6, 12], meadow: [3, 5, 7], schildRungs: [0, 1, 2], shelf: [5], extraDrop: 0, // v7: shelf is one row of 5 (brett cut); // extra rungs (sign, Sunday) continue the last drop times extraDrop
+    mutschliKeeps: 2,
+    kettle: [2, 4, 6], cellar: [3, 6, 12], meadow: [3, 5, 7], shelf: [5], extraDrop: 0, // v7: shelf is one row of 5 (brett cut); extra rungs (Sunday) continue the last drop times extraDrop
+    // v8 garden: hens lay at most one egg a morning (odds by hen count 1/2/3); a hen bought tonight lays for sure tomorrow
+    huhnCost: 10, hensMax: 3, henNames: ['Rosa', 'Fini', 'Gret'], eggOdds: [0.35, 0.5, 0.65], // v8 sim: bible 8.- / [.4 .55 .7] put bakes at 22% of income
+    eggKeeps: 3, appleKeeps: 2, // v8 sim: bible 3 made every bake a Wähe (100%); 2 gives ~70%
+    treeStart: 2, treeMax: 5, bakeKeeps: 2,
+    fixed: { zopf: 12, waehe: 22 }, // bakes: one price for every one sold, untouched by Sunday and rain
     // id: start level, max level, costs per next level, requirement
     ups: {
       kessi: { lv0: 1, max: 3, costs: [30, 60] },
       keller: { lv0: 1, max: 3, costs: [50, 120] },
       weide: { lv0: 1, max: 3, costs: [40, 80] },
-      schild: { lv0: 1, max: 3, costs: [30, 45] },
-      kuehl: { lv0: 0, max: 1, costs: [20] }
+      ofen: { lv0: 0, max: 1, costs: [40] }
     },
     heu: [[8, 2], [16, 3], [1e9, 4]], // price of a bale: up to day 8 2.-, up to 16 3.-, then 4.-
     startHay: 2, hayMax: 14, hungryLeave: 2,
-    stars: [300, 700, 1400], rufK: 3, // v7.1: score = (Geld + Hof) x (1 + fill) // star thresholds (1 = Ätti's mark); below shake = Ätti shakes his head
+    stars: [300, 800, 1550], rufK: 3, // v8: was 700 / 1400; the garden + no sign/fridge lift the planner ~15%, 3 stars stay ~17% of near-optimal runs
+    // v7.1: score = (Geld + Hof) x (1 + fill) // star thresholds (1 = Ätti's mark); below shake = Ätti shakes his head
     shake: 200,
     cowCost: 20, cowStep: 0, // v7.1: one flat price, so cows six and seven pay for the big Kessi
     // v6 regulars: a new order every 2 days from day 2, every day from day 10, one or two a day from day 16; at most 4 open; due <= last day
@@ -63,8 +71,10 @@
     startCows: ['Bella', 'Nora'],
     cowNames: ['Wachtel', 'Albula', 'Wanda', 'Fiona', 'Stella', 'Nelke']
   };
-  var GOODS = ['milch', 'mutschli', 'jung', 'halbhart', 'alt', 'berg'];
-  var UPGRADES = ['kessi', 'keller', 'weide', 'schild', 'kuehl', 'kuh'];
+  var GOODS = ['milch', 'mutschli', 'jung', 'halbhart', 'alt', 'berg', 'zopf', 'waehe'];
+  var BAKES = ['zopf', 'waehe'];
+  var UPGRADES = ['kessi', 'keller', 'weide', 'ofen', 'kuh', 'huhn'];
+  var OVEN = ['milch', 'ei', 'apfel']; // the oven's three slots
 
   // ------------------------------------------------------------ rng (mulberry32)
   function rng(seed) { var a = seed >>> 0; return function () { a = (a + 0x6D2B79F5) >>> 0; var t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
@@ -85,7 +95,7 @@
     buyers.forEach(function (b) { trust[b] = 0; });
     var lv = {}; for (var id in TUNE.ups) lv[id] = TUNE.ups[id].lv0;
     var st = {
-      v: 6, seed: seed, tut: tut, day: 1, phase: 'dawn', cash: TUNE.startCash, box: 0, target: opts.target > 0 ? opts.target | 0 : TUNE.target,
+      v: 8, seed: seed, tut: tut, day: 1, phase: 'dawn', cash: TUNE.startCash, box: 0, target: opts.target > 0 ? opts.target | 0 : TUNE.target,
       lv: lv, cows: TUNE.startCows.map(function (n) { return { name: n, paid: 0 }; }),
       cowQueue: names, cowsPending: [], cowsBought: 0, cowLeaves: null, rain: rain, uid: 0,
       cans: [], kettles: [{ used: 0, pending: 0 }],
@@ -93,7 +103,9 @@
       cellar: [],                                       // wheels {uid, age, slot (-1 when out), at:'cellar'|'wagon'|'shelf', pending?, berg?}
       log: [], lastSales: [],
       buyers: buyers, trust: trust, orderSeq: 0, orderQueue: [], orders: [], orderPayDue: 0,
-      hay: TUNE.startHay, earned: 0, heuPaid: 0, posted: 0, filledN: 0, missedN: 0
+      hay: TUNE.startHay, earned: 0, heuPaid: 0, posted: 0, filledN: 0, missedN: 0,
+      tree: TUNE.treeStart, apples: [], eggs: [], hens: [],          // v8 garden: apples hanging, on the ground [{uid, made}], in the nest [{uid, made}], hens [{name, born, paid}]
+      oven: { milch: null, ei: null, apfel: null, order: [] }      // each slot null or {uid, made}; order = slots in load order (LIFO out)
     };
     if (tut) { st.buyers = TUNE.orderBuyers.slice(); for (var k = 0; k < 2; k++) st.ready.push({ uid: nid(st, 'm'), made: 1 }); }
     var ev = []; morningCans(st, ev); pinOrders(st, ev);
@@ -108,8 +120,9 @@
   }
   function morningCans(st, ev) {
     st.cows.forEach(function (c, ci) {
+      var apple = c.apple; delete c.apple; // an apple last night: at least one can this morning (hay still comes first)
       if (c.hungry) { ev.push({ type: 'hungry', cow: ci, name: c.name, nights: c.hungry }); return; } // not fed last night: no milk
-      var n = cansFor(st, ci);
+      var n = cansFor(st, ci); if (apple && n < 1) n = 1;
       for (var k = 0; k < n; k++) { var can = { uid: nid(st, 'c'), cow: ci, made: st.day }; st.cans.push(can); ev.push({ type: 'can', uid: can.uid, cow: ci, name: c.name, idx: st.cans.length - 1 }); }
       if (!n) ev.push({ type: 'dry', cow: ci, name: c.name }); // no milk from her today
     });
@@ -129,13 +142,15 @@
   function shelfCap(st) { return TUNE.shelf[0]; }
   function bergOk(st) { return st.lv.keller >= TUNE.bergKeller; }
   function heuPer(day) { for (var i = 0; i < TUNE.heu.length; i++) if (day <= TUNE.heu[i][0]) return TUNE.heu[i][1]; return TUNE.heu[TUNE.heu.length - 1][1]; }
-  // today's ladders: base, + sign rungs, +2 Sunday, -2 rain. Extra rungs continue the last drop, floor 1.
+  // today's ladders: base, +2 Sunday, -2 rain. Extra rungs continue the last drop, floor 1.
+  // Bakes (v8): their fixed price repeated shelfCap times, untouched by Sunday and rain.
   function ladders(st, day) {
     day = day || st.day;
-    var extra = TUNE.schildRungs[st.lv.schild - 1], kind = kindOf(st, day);
+    var extra = 0, kind = kindOf(st, day);
     if (kind === 'sunday') extra += 2; else if (kind === 'rain') extra -= 2;
     var out = {};
     GOODS.forEach(function (g) {
+      if (TUNE.fixed[g] != null) { out[g] = []; for (var f = 0; f < shelfCap(st); f++) out[g].push(TUNE.fixed[g]); return; }
       var base = TUNE.ladders[g].slice();
       var drop = base.length > 1 ? base[base.length - 2] - base[base.length - 1] : 0;
       if (extra > 0) for (var i = 0; i < extra; i++) base.push(Math.max(1, base[base.length - 1] - Math.round(drop * TUNE.extraDrop)));
@@ -147,6 +162,7 @@
   function cost(st, id) {
     if (id === 'heu') return heuPer(st.day);
     if (id === 'kuh') return TUNE.cowCost + TUNE.cowStep * st.cowsBought;
+    if (id === 'huhn') return st.hens.length < TUNE.hensMax ? TUNE.huhnCost : null;
     var u = TUNE.ups[id]; if (!u) return null;
     var lv = st.lv[id]; if (lv >= u.max) return null;
     return u.costs[lv - u.lv0];
@@ -158,6 +174,7 @@
     if (id === 'heu' && st.hay >= TUNE.hayMax) return { ok: false, why: 'max' };
     var c = cost(st, id); if (c == null) return { ok: false, why: 'max' };
     var u = TUNE.ups[id]; if (u && u.req && st.lv[u.req[0]] < u.req[1]) return { ok: false, why: 'req', cost: c };
+    if (id === 'huhn' && !st.lv.ofen) return { ok: false, why: 'req', cost: c }; // no eggs before there is a use for them
     if (id === 'kuh') { if (cowsTotal(st) >= cowCap(st)) return { ok: false, why: 'weide voll', cost: c }; if (!st.cowQueue.length) return { ok: false, why: 'max' }; }
     if (st.cash < c) return { ok: false, why: 'cash', cost: c };
     return { ok: true, cost: c };
@@ -166,7 +183,7 @@
   function cellarValue(st) { return st.cellar.reduce(function (s, w) { return s + (w.pending ? 0 : wheelValue(w)); }, 0); }
   // Hof (v7.1): line items of everything owned, each at the price paid. Every upgrade level is a line; the cows are one line,
   // bought cows at their price, the starting cows at TUNE.cowCost; a cow leaving tonight no longer counts.
-  var UPLABEL = { kessi: 'Kessi', keller: 'Keller', weide: 'Weide', schild: 'Schild', kuehl: 'Kühlschrank' };
+  var UPLABEL = { kessi: 'Kessi', keller: 'Keller', weide: 'Weide', ofen: 'Ofen' };
   function hofItems(st) {
     var items = [];
     for (var id in TUNE.ups) {
@@ -176,6 +193,8 @@
     var n = 0, v = 0;
     st.cows.concat(st.cowsPending).forEach(function (c) { if (c.name === st.cowLeaves) return; n++; v += c.paid || TUNE.cowCost; });
     if (n) items.push({ id: 'kuh', lv: n, label: n === 1 ? '1 Kuh' : n + ' Kühe', value: v });
+    var hn = st.hens.length;
+    if (hn) items.push({ id: 'huhn', lv: hn, label: hn === 1 ? '1 Huhn' : hn + ' Hühner', value: st.hens.reduce(function (a, h) { return a + (h.paid || TUNE.huhnCost); }, 0) });
     return items;
   }
   function hof(st) { return hofItems(st).reduce(function (a, it) { return a + it.value; }, 0); }
@@ -252,7 +271,42 @@
   // a slot is held only by a wheel in the cellar (or curing there tonight); wheels on the wagon or shelf hold none
   function freeSlot(st) { var used = {}; st.cellar.forEach(function (w) { if (w.at === 'cellar') used[w.slot] = 1; }); for (var i = 0; i < cellarCap(st); i++) if (!used[i]) return i; return -1; }
   function wheelHome(st, w) { var fs = freeSlot(st); if (fs < 0) return false; w.at = 'cellar'; w.slot = fs; return true; }
-  function keepsMutschli(st) { return TUNE.mutschliKeeps + (st.lv.kuehl ? TUNE.kuehlMutschli : 0); }
+
+  // ------------------------------------------------------------ the oven (v8)
+  // what bakes tonight: milk + egg = Zopf, + apple = Apfelwähe; null while milk or egg is missing
+  function ovenRecipe(st) { var o = st.oven; return o && o.milch && o.ei ? (o.apfel ? 'waehe' : 'zopf') : null; }
+  // what the oven still needs to bake: [] when it will bake, else the missing ones of milch, ei
+  function ovenNeeds(st) { var o = st.oven, n = []; if (!o || !o.milch) n.push('milch'); if (!o || !o.ei) n.push('ei'); return n; }
+  function byMade(a, b) { return a.made - b.made; }
+  // where a slot's ingredient can come from right now (null = nothing): milk from a can (make) or a wagon milk, egg from the nest, apple from the ground
+  function ovenSource(st, slot) {
+    if (slot === 'milch') {
+      if (st.phase === 'make' && st.cans.length) return { from: 'can', i: 0 };
+      for (var i = 0; i < st.wagon.length; i++) if (st.wagon[i].good === 'milch') return { from: 'wagon', i: i };
+      return null;
+    }
+    if (slot === 'ei') return st.eggs.length ? { from: 'nest' } : null;
+    return st.apples.length ? { from: 'ground' } : null;
+  }
+  // put one thing in (mutates st); returns the event or a why string
+  function ovenPut(st, from, i) {
+    var o = st.oven, it, slot;
+    if (from === 'can') {
+      if (st.phase !== 'make') return 'phase';
+      if (!st.cans[i]) return 'nothing'; slot = 'milch'; if (o.milch) return 'slot full';
+      var c = st.cans.splice(i, 1)[0]; it = { uid: c.uid, made: c.made || st.day };
+    } else if (from === 'wagon') {
+      var w = st.wagon[i]; if (!w) return 'nothing'; if (w.good !== 'milch') return 'not milk';
+      slot = 'milch'; if (o.milch) return 'slot full';
+      st.wagon.splice(i, 1); it = { uid: w.uid, made: w.made };
+    } else if (from === 'nest' || from === 'ground') {
+      var list = from === 'nest' ? st.eggs : st.apples; slot = from === 'nest' ? 'ei' : 'apfel';
+      if (!list.length) return 'nothing'; if (o[slot]) return 'slot full';
+      list.sort(byMade); var x = list.shift(); it = { uid: x.uid, made: x.made };
+    } else return 'from';
+    o[slot] = it; o.order.push(slot);
+    return { type: 'ovenIn', uid: it.uid, good: slot, slot: slot, from: from, recipe: ovenRecipe(st) };
+  }
 
   // ------------------------------------------------------------ actions
   function fail(st, why) { return { ok: false, state: st, events: [], why: why }; }
@@ -260,7 +314,7 @@
   function act(st0, a, inPlace) {
     if (!st0 || !a) return fail(st0, 'bad');
     var t = a.t || a.type, st = inPlace ? st0 : clone(st0), ev = [], ph = st.phase;
-    var inMake = ph === 'make';
+    var inMake = ph === 'make', inGarden = ph === 'make' || ph === 'evening';
     switch (t) {
       case 'go': {
         if (ph !== 'dawn') return fail(st0, 'phase');
@@ -318,6 +372,7 @@
       case 'unload': {
         if (!inMake) return fail(st0, 'phase');
         var u = st.wagon[a.i | 0]; if (!u) return fail(st0, 'none');
+        if (BAKES.indexOf(u.good) >= 0) return fail(st0, 'no home'); // a bake stays on the wagon
         if (u.good === 'wheel' && freeSlot(st) < 0) return fail(st0, 'keller voll');
         st.wagon.splice(a.i | 0, 1);
         if (u.good === 'milch') { st.cans.push({ uid: u.uid, cow: -1, made: u.made }); ev.push({ type: 'unloaded', uid: u.uid, good: 'milch', to: 'cans', idx: st.cans.length - 1 }); }
@@ -375,18 +430,17 @@
             if (gq.wheel) st.cellar = st.cellar.filter(function (x) { return x.uid !== item.uid; });
           } else { ev.push({ type: 'unsold', uid: item.uid, shelfIdx: idx, good: good }); keep.push(item); }
         });
-        // the night ahead: milk sours, Mutschli tire, wheels go home; the Kühlschrank protects shelf and wagon
-        var kM = keepsMutschli(st), kuehl = !!st.lv.kuehl;
+        // the night ahead: milk sours, Mutschli and bakes tire, wheels go home; the oven's contents are untouched
         function overnight(list, where) {
           var out = [];
           list.forEach(function (item) {
-            if (item.good === 'milch') { if (kuehl && st.day - item.made < TUNE.kuehlMilk) { out.push(item); ev.push({ type: 'kept', uid: item.uid, good: 'milch', where: where }); } else ev.push({ type: 'sour', uid: item.uid, where: where }); }
+            if (item.good === 'milch') ev.push({ type: 'sour', uid: item.uid, where: where });
             else if (item.good === 'wheel') {
               var w3 = wheelBy(st, item.uid);
               if (wheelHome(st, w3)) ev.push({ type: 'back', uid: item.uid, slot: w3.slot, where: where, to: 'cellar' });
               else { w3.at = 'wagon'; out.push(item); ev.push({ type: 'back', uid: item.uid, slot: -1, where: where, to: 'wagon' }); } // Keller voll: it stays on the wagon
             }
-            else if (st.day - item.made + 1 >= kM) ev.push({ type: 'kitchen', uid: item.uid, where: where });
+            else if (st.day - item.made + 1 >= (BAKES.indexOf(item.good) >= 0 ? TUNE.bakeKeeps : TUNE.mutschliKeeps)) ev.push({ type: 'kitchen', uid: item.uid, good: item.good, where: where });
             else out.push(item);
           });
           return out;
@@ -420,6 +474,10 @@
         if (a.id === 'heu') {
           st.hay++; st.heuPaid += chk.cost;
           ev.push({ type: 'bought', id: 'heu', hay: st.hay, cost: chk.cost, cashAfter: st.cash });
+        } else if (a.id === 'huhn') {
+          var hname = TUNE.henNames[st.hens.length % TUNE.henNames.length];
+          st.hens.push({ name: hname, born: st.day + 1, paid: chk.cost });
+          ev.push({ type: 'bought', id: 'huhn', name: hname, hens: st.hens.length, cost: chk.cost, cashAfter: st.cash });
         } else if (a.id === 'kuh') {
           var name = st.cowQueue.shift(); st.cowsPending.push({ name: name, paid: chk.cost }); st.cowsBought++;
           ev.push({ type: 'bought', id: 'kuh', name: name, cost: chk.cost, cashAfter: st.cash });
@@ -427,6 +485,58 @@
           st.lv[a.id]++;
           ev.push({ type: 'bought', id: a.id, level: st.lv[a.id], cost: chk.cost, cashAfter: st.cash });
         }
+        break;
+      }
+      case 'ovenIn': {
+        if (!inGarden) return fail(st0, 'phase');
+        if (!st.lv.ofen) return fail(st0, 'no ofen');
+        var pin = ovenPut(st, a.from, a.i | 0); if (typeof pin === 'string') return fail(st0, pin);
+        ev.push(pin);
+        break;
+      }
+      case 'ovenLoad': { // one tap: every free slot takes what is there; missing names what is not (v8 §J)
+        if (!inGarden) return fail(st0, 'phase');
+        if (!st.lv.ofen) return fail(st0, 'no ofen');
+        var missing = [], free = OVEN.filter(function (sl) { return !st.oven[sl]; });
+        if (!free.length) return fail(st0, 'full');
+        free.forEach(function (sl) {
+          var src = ovenSource(st, sl); if (!src) { missing.push(sl); return; }
+          ev.push(ovenPut(st, src.from, src.i | 0));
+        });
+        if (!ev.length) { var nf = fail(st0, 'nothing'); nf.missing = missing; return nf; }
+        return { ok: true, state: st, events: ev, missing: missing, recipe: ovenRecipe(st) };
+      }
+      case 'ovenOut': { // a filled slot (a.slot), else the last one loaded
+        if (!inGarden) return fail(st0, 'phase');
+        if (!st.lv.ofen) return fail(st0, 'no ofen');
+        var oo = st.oven, sl = a.slot || oo.order[oo.order.length - 1];
+        if (!sl || !oo[sl]) return fail(st0, 'nothing');
+        if (sl === 'milch' && !inMake) return fail(st0, 'milk stays');
+        var x = oo[sl]; oo[sl] = null; oo.order = oo.order.filter(function (z) { return z !== sl; });
+        var to;
+        if (sl === 'milch') { st.cans.push({ uid: x.uid, cow: -1, made: x.made }); to = 'cans'; }
+        else if (sl === 'ei') { st.eggs.push(x); st.eggs.sort(byMade); to = 'nest'; }
+        else { st.apples.push(x); st.apples.sort(byMade); to = 'ground'; }
+        ev.push({ type: 'ovenOut', uid: x.uid, good: sl, slot: sl, to: to, recipe: ovenRecipe(st) });
+        break;
+      }
+      case 'shake': {
+        if (!inGarden) return fail(st0, 'phase');
+        if (st.tree <= 0) return fail(st0, 'nothing');
+        var uids = [];
+        for (var sk = 0; sk < st.tree; sk++) { var ap = { uid: nid(st, 'a'), made: st.day }; st.apples.push(ap); uids.push(ap.uid); }
+        st.tree = 0;
+        ev.push({ type: 'shaken', uids: uids, n: uids.length, ground: st.apples.length });
+        break;
+      }
+      case 'feed': {
+        if (!inGarden) return fail(st0, 'phase');
+        var fc = st.cows[a.cow | 0]; if (!fc) return fail(st0, 'no cow');
+        if (!st.apples.length) return fail(st0, 'nothing');
+        if (fc.fedDay === st.day) return fail(st0, 'full');
+        st.apples.sort(byMade); var fa = st.apples.shift();
+        fc.fedDay = st.day; fc.apple = true;
+        ev.push({ type: 'fed', cow: a.cow | 0, name: fc.name, uid: fa.uid });
         break;
       }
       case 'nextDay': {
@@ -451,9 +561,32 @@
           else { c.hungry = (c.hungry || 0) + 1; hungryN.push(c.name); if (c.hungry >= TUNE.hungryLeave) leave.push(c.name); }
         });
         night.unshift({ type: 'ate', fed: fed, hungry: hungryN, left: st.hay });
-        st.day++; st.kettles.forEach(function (K3) { K3.used = 0; K3.pending = 0; });
-        ev.push({ type: 'dawn', day: st.day, kind: kindOf(st, st.day), tomorrow: st.day < TUNE.days ? kindOf(st, st.day + 1) : null });
         night.forEach(function (e) { ev.push(e); });
+        // v8 the oven: milk + egg bake onto the wagon (sold tomorrow); not complete, the milk sours and the rest stays
+        var ov = st.oven, rec = ovenRecipe(st);
+        if (rec) {
+          var bake = { uid: nid(st, 'b'), good: rec, made: st.day + 1 }; st.wagon.push(bake);
+          var used = { milch: ov.milch.uid, ei: ov.ei.uid, apfel: ov.apfel ? ov.apfel.uid : null };
+          st.oven = { milch: null, ei: null, apfel: null, order: [] };
+          ev.push({ type: 'baked', uid: bake.uid, good: rec, used: used, price: TUNE.fixed[rec] });
+        } else if (ov.milch) {
+          ev.push({ type: 'sour', uid: ov.milch.uid, where: 'oven' });
+          ov.milch = null; ov.order = ov.order.filter(function (z) { return z !== 'milch'; });
+        }
+        st.day++; st.kettles.forEach(function (K3) { K3.used = 0; K3.pending = 0; });
+        // eggs and fallen apples rot after their keep (nest, ground, or waiting in the oven); hanging apples never do
+        function rotList(list, good, keeps, where) {
+          return list.filter(function (x) { if (st.day - x.made >= keeps) { ev.push({ type: 'rot', uid: x.uid, good: good, where: where }); return false; } return true; });
+        }
+        st.eggs = rotList(st.eggs, 'ei', TUNE.eggKeeps, 'nest');
+        st.apples = rotList(st.apples, 'apfel', TUNE.appleKeeps, 'ground');
+        [['ei', TUNE.eggKeeps], ['apfel', TUNE.appleKeeps]].forEach(function (p) {
+          var x = st.oven[p[0]]; if (x && st.day - x.made >= p[1]) {
+            ev.push({ type: 'rot', uid: x.uid, good: p[0], where: 'oven' });
+            st.oven[p[0]] = null; st.oven.order = st.oven.order.filter(function (z) { return z !== p[0]; });
+          }
+        });
+        ev.push({ type: 'dawn', day: st.day, kind: kindOf(st, st.day), tomorrow: st.day < TUNE.days ? kindOf(st, st.day + 1) : null });
         // orders: yesterday's missed notes blow away, overdue ones are struck (trust -1, their goods go back), new ones are pinned
         st.orders = st.orders.filter(function (o) { if (o.status === 'missed' && o.missedDay < st.day) { ev.push({ type: 'orderGone', order: o.id }); return false; } return true; });
         st.orders.forEach(function (o) {
@@ -485,6 +618,12 @@
         });
         st.cowsPending.forEach(function (c) { st.cows.push(c); ev.push({ type: 'heli', name: c.name, cow: st.cows.length - 1 }); });
         st.cowsPending = [];
+        // v8 garden at dawn: a new hen hops off the wagon; one egg at most; the tree grows one apple
+        var born = st.hens.filter(function (h) { return h.born === st.day; });
+        born.forEach(function (h) { ev.push({ type: 'henArrives', name: h.name, hens: st.hens.filter(function (z) { return z.born <= st.day; }).length }); });
+        var egg = layEgg(st);
+        if (egg) { st.eggs.push({ uid: egg.uid, made: st.day }); ev.push({ type: 'egg', uid: egg.uid, hen: egg.hen, eggs: st.eggs.length }); }
+        if (st.tree < TUNE.treeMax) { st.tree++; ev.push({ type: 'grew', tree: st.tree }); }
         st.phase = 'dawn';
         morningCans(st, ev);
         break;
@@ -494,8 +633,18 @@
     return { ok: true, state: st, events: ev };
   }
 
+  // one egg a morning at most: certain the morning after a hen arrives, else one roll on its own stream (seed, day, 'egg')
+  function layEgg(st) {
+    var hens = st.hens.filter(function (h) { return h.born <= st.day; }); if (!hens.length) return null;
+    var R = rng((st.seed ^ Math.imul(st.day, 0x7FEB352D) ^ 0x0E66E66) >>> 0); R();
+    var fresh = hens.filter(function (h) { return h.born === st.day; }), roll = R(), pick = R();
+    if (fresh.length) return { uid: nid(st, 'e'), hen: fresh[0].name };
+    if (roll >= TUNE.eggOdds[Math.min(hens.length, TUNE.eggOdds.length) - 1]) return null;
+    return { uid: nid(st, 'e'), hen: hens[Math.floor(pick * hens.length)].name };
+  }
+
   var API = {
-    TUNE: TUNE, GOODS: GOODS, UPGRADES: UPGRADES, newRun: newRun, act: act, ladders: ladders, kindOf: kindOf, tierOf: tierOf, wheelGood: wheelGood,
+    TUNE: TUNE, GOODS: GOODS, BAKES: BAKES, OVEN: OVEN, UPGRADES: UPGRADES, ovenRecipe: ovenRecipe, ovenNeeds: ovenNeeds, newRun: newRun, act: act, ladders: ladders, kindOf: kindOf, tierOf: tierOf, wheelGood: wheelGood,
     goodOf: goodOf, stacks: stacks, kettleCap: kettleCap, cellarCap: cellarCap, cowCap: cowCap, shelfCap: shelfCap, bergOk: bergOk, cost: cost, canBuy: canBuy,
     score: score, tally: tally, stars: stars, hof: hof, hofItems: hofItems, ruf: ruf, heuPer: heuPer, ordersToday: ordersToday, cellarValue: cellarValue, freeSlot: freeSlot, cowsTotal: cowsTotal, findFill: findFill, openOrders: openOrders, orderPay: orderPay
   };
