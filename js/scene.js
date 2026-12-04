@@ -11,7 +11,7 @@ const wheelSprite = w => w && w.berg ? 'berg' : 'laib';
 const ITEM_SPRITE = { milch: 'kanne', mutschli: 'mutschli', zopf: 'zopf', waehe: 'waehe' };
 function modelItem(st, it) {
   if (it.good === 'wheel') { const w = st.cellar.find(c => c.uid === it.uid); return { uid: it.uid, sprite: wheelSprite(w), variant: wheelVar(w), age: w ? w.age : 0, berg: !!(w && w.berg), good: w ? E.wheelGood(w) : 'jung', wheel: true }; }
-  return { uid: it.uid, sprite: ITEM_SPRITE[it.good], good: it.good, old: it.good === 'mutschli' && it.made < st.day };
+  return { uid: it.uid, sprite: ITEM_SPRITE[it.good], good: it.good, old: (it.good === 'mutschli' || it.good === 'zopf' || it.good === 'waehe') && it.made < st.day }; // v8: a bake from yesterday says so too
 }
 function modelShelf(st) { return st.shelf.map(it => modelItem(st, it)); }
 function modelRack(st) { return st.cellar.filter(w => w.at === 'cellar' && !w.pending && !S.hideCans.has(w.uid)).map(w => ({ uid: w.uid, slot: w.slot, variant: wheelVar(w), sprite: wheelSprite(w), age: w.age, berg: !!w.berg, good: E.wheelGood(w) })); }
@@ -129,7 +129,7 @@ function drawKettles() {
   gfill(ctx, rectPts(K.x - 96, y - 132, 8, 132), tim, 3301, { amp: .6, mottle: false });
   gfill(ctx, rectPts(xr - 18, y - 120, 8, 120), tim, 3302, { amp: .6, mottle: false });
   gfill(ctx, [[K.x - 120, y - 150], [xr, y - 128], [xr, y - 118], [K.x - 120, y - 138]], dark, 3303, { amp: .8, mottle: false });
-  if (!MOCK8) drawKessiChimney(); // v8 mock: the apple tree's crown goes between the lean-to and the chimney (input.js)
+  drawKessiChimney(); // v8 §M: the whole Kessi (frame, chimney, pot) sits on top of the apple tree's crown
   if (lv >= 3) for (let i = 0; i < 3; i++) gfill(ctx, rectPts(K.x - 86, y - 16 - i * 14, 46, 12), mix(PAL.barn, PAL.paper, .3 + i * .05), 3310 + i, { amp: .5, mottle: false });
   const cap = E.kettleCap(st, 0), Kst = st.kettles[0];
   gfill(ctx, rectPts(K.x - 50, y - 18, 100, 18), mix(PAL.stone, PAL.paper, .3), 3320, { amp: 1, mottle: false });
@@ -222,7 +222,8 @@ function drawReady() {
     const [x, y] = readyPos(n0 + k), w = 56, h = 40, up = clamp((gnow - (v.madeT[m.uid] || -1e9)) / 300, 0, 1);
     pline([[x - w / 2, y + dy], [x - w / 2, y + dy - h * .7], [x - w * .3, y + dy - h], [x + w * .3, y + dy - h], [x + w / 2, y + dy - h * .7], [x + w / 2, y + dy]], PAL.ink, 1.5, 3450 + k, up, .7, [5, 4]);
   });
-  if (st.overnight.length) { const [x, y] = readyPos(n0 + st.overnight.length - 1); txt(T('morgen'), x + 34, y + dy - 14, fHand(26), PAL.red); }
+  // v8: the row ends left of the hay now: 'tomorrow' goes over tonight's dashed batch (beside it, it would sit on the bales)
+  if (st.overnight.length) { const [x0] = readyPos(n0), [x1, y] = readyPos(n0 + st.overnight.length - 1); txt(T('morgen'), (x0 + x1) / 2, y + dy - 50, fHand(26), PAL.red, { align: 'center' }); }
 }
 function drawAlpHops() {
   const v = S.vis, dy = AY();

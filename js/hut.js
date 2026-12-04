@@ -1,6 +1,6 @@
 /* Kässeli client: js/hut.js
- * Owns: hut drawing (chalk ladder board, the one shelf of 5, the GESCHLOSSEN / OFFEN sign), the alp builds (v7: Kühlschrank, Hofladen sign, Wegweiser), chalk take, the log, the up arrow, HUD tin and slip.
- * Exports (shared classic-script scope): drawBoard drawShelf drawAlpBuilds drawSign signHit drawChalkTake drawLog logAdd drawUpArrow drawTin drawSlipHud drawHeuSlip KINDW
+ * Owns: hut drawing (chalk ladder board, the one shelf of 5, the GESCHLOSSEN / OFFEN sign), the HOFLADEN name board (v8), chalk take, the log, the up arrow, HUD tin and slip.
+ * Exports (shared classic-script scope): drawBoard drawShelf drawHofladen drawSign signHit drawChalkTake drawLog logAdd drawUpArrow drawTin drawSlipHud drawHeuSlip KINDW
  * Consumes events: none (reads S.st and S.vis)
  */
 'use strict';
@@ -45,52 +45,18 @@ function drawShelf() {
     drawRec(r, it.sprite, it.variant, 0, 0);
     if (it.wheel) ageMarks(r.x, r.y, it.age, 1, it.berg);
     if (it.old) txt(T('gestern'), r.x, r.y - 64, fHand(24), PAL.red, { align: 'center' });
-    if (S.frost && S.frost.day === st.day && S.frost.uids.has(it.uid)) drawFrost(r.x, r.y, A.strSeed(it.uid));
   });
 }
-// v7.1: a small frost mark on a good the Kühlschrank kept overnight: pale blue-white flat flecks on its upper edge
-const FROST = ['#EEF3F4', '#CFDCE4'];
-function drawFrost(x, y, seed) {
-  for (let k = 0; k < 11; k++) {
-    const fx = x - 24 + hsh(seed, k, 91) * 48, fy = y - 36 + hsh(seed, k, 92) * 12, r = 2.6 + hsh(seed, k, 93) * 3;
-    ctx.fillStyle = FROST[k % 2]; lumpy(ctx, ell(fx, fy, r, r * .75, 7), seed + k, .5); ctx.fill();
-  }
-  const sx = x + 14, sy = y - 30; // one small six-point fleck
-  for (let a = 0; a < 3; a++) { const an = a * Math.PI / 3 + .2; pline([[sx - Math.cos(an) * 8, sy - Math.sin(an) * 8], [sx + Math.cos(an) * 8, sy + Math.sin(an) * 8]], FROST[0], 2, seed + 20 + a); }
-}
-// v7: the builds stand on the alp (alp space, moved by AY)
-function drawAlpBuilds() {
-  const st = S.st, B = lay().builds, v = S.vis;
-  ctx.save(); ctx.translate(0, AY());
-  const pop = id => { const t = v.builtT[id]; const p = t ? clamp((gnow - t) / 700, 0, 1) : 1; return p < 1 ? easeBack(p) : 1; };
-  if (st.lv.schild >= 3) {
-    const r = B.wegweiser2, p = pop('schild3');
-    ctx.save(); ctx.translate(r.x, r.y); ctx.scale(1, Math.max(.05, p)); ctx.translate(-r.x, -r.y);
-    if (A.drawWegweiser2) A.drawWegweiser2(ctx, r.x, r.y, r.s); else gfill(ctx, rectPts(r.x - 6, r.y - 140, 12, 140), PAL.stone, 3820, { amp: .5, mottle: false });
-    ctx.restore();
-  }
-  else if (st.lv.schild >= 2) drawBuilt('wegweiser', B.schild, pop('schild2')); // L3 replaces the board with the Wegweiser
-  if (st.lv.kuehl) {
-    const r = B.kuehl, p = pop('kuehl');
-    ctx.save(); ctx.translate(r.x, r.y); ctx.scale(1 + (1 - p) * .1, Math.max(.05, p)); ctx.translate(-r.x, -r.y);
-    if (A.drawKuehl) A.drawKuehl(ctx, r.x, r.y, r.s); else gfill(ctx, rectPts(r.x - 45, r.y - 117, 90, 117), mix(PAL.barn, PAL.ink, .3), 3821, { amp: .6, mottle: false });
-    // v7.1: the door swings open at night and at dawn (flat planes: the dark inside, the door turned out to the left)
-    const F = v.fridge, d = F ? F.door : 0;
-    if (d > .02) {
-      const k = r.s, x0 = r.x - 50 * k, y0 = r.y - 130 * k, dx = 16 * k, dy = 32 * k, dw = 52 * k, dh = 72 * k;
-      gfill(ctx, rectPts(x0 + dx, y0 + dy, dw, dh), mix(PAL.ink, PAL.barn, .35), 3822, { amp: .4, mottle: false, brush: false });
-      gfill(ctx, rectPts(x0 + dx + 4, y0 + dy + dh * .45, dw - 8, 3), mix(PAL.nickel, PAL.ink, .4), 3824, { amp: .2, mottle: false, brush: false }); // a shelf inside
-      const out = dw * Math.sin(d * Math.PI * .45) * .55;
-      gfill(ctx, [[x0 + dx, y0 + dy], [x0 + dx - out, y0 + dy + 6], [x0 + dx - out, y0 + dy + dh - 6], [x0 + dx, y0 + dy + dh]], mix(PAL.barn, PAL.paper, .14), 3823, { amp: .4, mottle: false, brush: false });
-    }
-    ctx.restore();
-  }
-  ctx.restore();
-}
-function drawBuilt(id, r, p) {
-  ctx.save(); ctx.translate(r.x + r.w / 2, r.y + r.h); ctx.scale(1 + (1 - p) * .1, Math.max(.05, p)); ctx.translate(-r.w / 2, -r.h);
-  const c = cached('build-' + id, r.w, r.h, g => drawBuild(g, id, r.w, r.h));
-  ctx.drawImage(c, -8, -8, r.w + 16, r.h + 16); ctx.restore();
+// v8 §J: a small painted name board on the hut's fascia (decor, not an upgrade): right of the OPEN sign, clear of it and of the order notes.
+// v8 §L: in English it says FARM SHOP
+function drawHofladen() {
+  const o = lay().hut; if (o.wallX < 100) return; // landscape layout only
+  const x = 1170, y = o.fasciaY + 18, w = 232, h = 50, wood = mix(PAL.barn, PAL.paper, .2), s = T('hofladen');
+  A.shadow(ctx, x + w / 2 + 4, y + h + 4, w * .5, 3, 4301);
+  gfill(ctx, rectPts(x, y, w, h), wood, 4302, { amp: .8, mottle: true });
+  A.plane(ctx, rectPts(x, y, w, h), rectPts(x - 4, y + h - 8, w + 8, 12), mix(wood, PAL.ink, .2), 4303);
+  A.dot(ctx, x + 10, y + 10, 2, mix(PAL.barn, PAL.ink, .3)); A.dot(ctx, x + w - 10, y + 10, 2, mix(PAL.barn, PAL.ink, .3));
+  txt(s, x + w / 2, y + 37, fHand(fitFont(s, fHand, 36, w - 36)), mix(PAL.paper, PAL.ochre, .12), { align: 'center', rot: -.01, alpha: .92 });
 }
 // v7: the sign says GESCHLOSSEN in the morning; tapped it turns on its strings to OFFEN, the free spots fill and the day plays
 function signHit() { const s = lay().sign, h = (A.OFFEN && A.OFFEN.hit) || { x: -72, y: 30, w: 144, h: 94 }; return { x: s.x + h.x, y: s.y + h.y, w: h.w, h: h.h }; }

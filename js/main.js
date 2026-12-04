@@ -24,7 +24,7 @@ function dearestStack(st) {
   return best;
 }
 // a simple player for tests and the Director's scripts: one step per call
-const ACT_BUY = ['kuh', 'kessi', 'keller', 'weide', 'schild', 'kuehl'];
+const ACT_BUY = ['kuh', 'ofen', 'huhn', 'kessi', 'keller', 'weide']; // v8: the test player wants its oven early (the planner's median is day 10)
 function act() {
   const st = S.st, ph = S.phase;
   if (S.vis && S.vis.popup && !S.vis.popup.outT) { dismissPopup(); return 'popup'; }
@@ -33,6 +33,9 @@ function act() {
   if (S.tut) return tutAct(); // the tutorial: do what the highlighted target asks
   if (ph === 'make') {
     if (S.view === 'alp') {
+      // v8: a bake whenever an egg waits: milk + egg (+ an apple) into the oven by one tap, before the Kessi takes the cans
+      const ov = st.oven, egg = ov && (ov.ei || st.eggs.length), milk = ov && (ov.milch || st.cans.length || st.wagon.some(it => it.good === 'milch'));
+      if (st.lv.ofen && egg && milk && (!ov.milch || !ov.ei || (!ov.apfel && st.apples.length)) && ovenTap()) return 'oven';
       const P = st.kettles[0].pending;
       if (st.cans.length && st.kettles[0].used < E.kettleCap(st, 0)) { kettleTap(); return 'pour'; }
       if (P) {
@@ -61,13 +64,16 @@ function act() {
   return 'wait';
 }
 window.__GAME = {
-  v: 7.2,
+  v: 8,
   get S() { return S; }, get phase() { return S.phase; }, get st() { return S.st; }, get view() { return S.view; },
   act, targets, devState, get unrendered() { return S.unrendered; },
   get speed() { return S.speed; }, set speed(x) { S.speed = clamp(+x || 1, .25, 16); },
   get seed() { return S.seed; }, get busy() { return S.busy || S.sliding; },
   get tut() { return S.tut ? { step: S.tut.i, id: tutStep() && tutStep().id, target: tutTarget(), targets: tutTargets(), info: !!(tutStep() && tutStep().info), text: !!(tutStep() && tutStep().text), drawn: !!S.tut.drawn, note: tutNoteRect() } : null; },
   tutSkip: () => tutSkip(), attiTap: () => attiTap(), atti: () => ATTI_S, frank: () => FRANK_S, frankStart: (k, f) => frankStart(k, f), frankTap: () => frankTap(), attiOverlap: () => attiOverlapsCow(), attiFeetIn: () => attiFeetIn(),
+  oven: () => S.st && S.st.oven ? Object.assign(JSON.parse(JSON.stringify(S.st.oven)), { recipe: E.ovenRecipe(S.st), needs: E.ovenNeeds(S.st), lit: !!(S.vis && S.vis.lit) }) : null,
+  garden: () => S.st ? { tree: S.st.tree, eggs: S.st.eggs.length, apples: S.st.apples.length, hens: (S.st.hens || []).map(h => h.name) } : null,
+  ovenTap: () => ovenTap(), ovenDotTap: s => ovenDotTap(s), ovenDrop: (f, i) => ovenDrop(f, i), heli: () => S.heli, heliN: () => S.heliN || 0,
   begin, goUp, goDown, toKettle, pullCan, make, kettleTap, wagonGo, miniTap, pickFill, buyHayTonight, dismissPopup, loadCan, loadReady, loadWheel, tapStack, dragStack, unstock, fillOrder, pullForOrder, closeDay, tip, buy, nextDay, slide, restart, setLang,
   toScreen: (x, y) => [x * scale + offX, y * scale + offY], layout: () => lay(),
   _dbg: () => ({ waits: waits.length, tws: tws.length, gnow, phase: S.phase, busy: S.busy, sliding: S.sliding, boost: S.boost })
@@ -75,7 +81,7 @@ window.__GAME = {
 
 // ---------------------------------------------------------------- start after fonts
 function start() { if (start.done) return; start.done = true; try { A.ATTI_VARIANT = 'young'; } catch (e) { } // v7: Ätti, the young look (v6.1)
-  try { boot(); if (MOCK8) mockStart(); } catch (e) { console.error(e); setTimeout(() => { throw e; }); } }
+  try { boot(); } catch (e) { console.error(e); setTimeout(() => { throw e; }); } }
 try {
   Promise.race([
     Promise.all([document.fonts.load(fHand(40)), document.fonts.load(fMono(20))]).then(() => document.fonts.ready),

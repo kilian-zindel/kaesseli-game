@@ -10,13 +10,13 @@ const FRANK_SC = { alp: .6, hut: 1.6 }; // v7.1: 1.6x the old 1.0 at the hut (~1
 const FRANK_S = { act: null, nextT: null, tapT: -1e9, n: 0 };
 // v7.2 (bible §B): he only vanishes behind a real vertical edge that covers him down to his feet, with his feet just above that object's ground line,
 // or at a screen edge. keep 1 = visible right of x, -1 = visible left of x.
-//   alp: the barn's right corner (ground y 634; only without the fridge, which stands in front of that corner), the hay stack's left side
+//   alp: the barn's right corner (ground y 634; only without the oven, which stands in front of that corner), the hay stack's left side
 //   (only with 9+ bales, three rows tall at the left column, ground y 660), else the right screen edge along the lane behind the fence (y 576).
 //   hut: the right screen edge along the bottom lane (in front of the cash box bench); he sits in front of the store, clear of the chalkboard.
 const fHide = { barn: { x: 477, y: 630, keep: 1 }, fenceR: { x: 1600, y: 576, keep: -1 }, hutR: { x: 1600, y: 884, keep: -1 } };
 function hayEdge() { const H = lay().alp.hay, b = (A.BALES && A.BALES.w) || 44; return S.st && S.st.hay >= 9 ? { x: H.x - 2 * b * H.s + 4, y: H.y - 4, keep: -1 } : null; }
-// the alp side he comes from: the barn corner unless the fridge stands in front of it, then the fence lane from the right screen edge
-function alpEnter() { return S.st && S.st.lv.kuehl ? fHide.fenceR : fHide.barn; }
+// the alp side he comes from: the barn corner unless the oven stands in front of it, then the fence lane from the right screen edge
+function alpEnter() { return S.st && S.st.lv.ofen ? fHide.fenceR : fHide.barn; }
 // the way in / out for an alp edge: [hidden start, first visible point]
 function alpWay(e) {
   if (e === fHide.barn) return [[e.x - 40, e.y], [e.x + 36, e.y + 2]];

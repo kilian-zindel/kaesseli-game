@@ -41,7 +41,7 @@
   // its underside lifted `up` px above v2's (the top rises by up + the growth: 1 ~ +24, 2 ~ +44, 3 ~ +63, 4 ~ +83 px),
   // so it still hangs a little over the Kessi lean-to and the fence's left end (a bigger lift floats it off them: a lollipop). B = the old .78 §D study.
   const TREE = { base: [880, 652], box: [460, 440], org: [240, 420], ell: [[-30, -117, 72, 50], [-72, -96, 40, 32], [38, -104, 46, 38]], clipY: -64,
-    opt: { A: [1, 0], 1: [1.1, 10], 2: [1.2, 16], 3: [1.3, 22], 4: [1.4, 28] },
+    opt: { A: [1, 0], 1: [1.1, 10], 2: [1.2, 16], 3: [1.3, 32], 4: [1.4, 28] }, // build half 1: option 3 nudged 10 px higher (was 22)
     // the five apple spots (fill order 1..5) as x in v2's local coords: along the flat underside, clear of the trunk and the fork
     spots: [[-112, .5], [-80, .6], [26, .55], [62, .62], [96, .5]],
     // options 1..4: apple 1 moves right of the Kessi beam's end, apple 2 between the limbs (the left lobe now sits on the beam: no room under it)

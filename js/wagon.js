@@ -9,11 +9,10 @@ const STACK_SPRITE = { milch: ['kanne', 1], mutschli: ['mutschli', 1], jung: ['l
 function stacksOf(st) { return E.stacks(st).map(s => ({ good: s.good, uids: s.idx.map(i => st.wagon[i].uid), n: s.n })); }
 // what the wagon shows: the live state, or the frozen pre-close load while the day plays
 function wagonStacks() {
-  if (MOCK8 && S.vis && S.vis.mockWagon) return stacksOf(S.st).concat(S.vis.mockWagon);
   const fr = S.vis && S.vis.frozen; if (fr && fr.wagon) return fr.wagon.filter(s => s.uids.length);
-  const F = S.vis && S.vis.fridge, all = stacksOf(S.st); if (!F || !F.inside.size) return all;
-  // v7.1: what sleeps in the Kühlschrank is not on the wagon
-  return all.map(s => { const uids = s.uids.filter(u => !F.inside.has(u)); return { good: s.good, uids, n: uids.length }; }).filter(s => s.n);
+  const F = S.vis && S.vis.wagonHide, all = stacksOf(S.st); if (!F || !F.size) return all;
+  // v8: a bake baked tonight is not on the wagon until it has hopped out of the oven at dawn (garden.js gardenDawn)
+  return all.map(s => { const uids = s.uids.filter(u => !F.has(u)); return { good: s.good, uids, n: uids.length }; }).filter(s => s.n);
 }
 function wagonFreeze(pre) { return stacksOf(pre); }
 function wagonDrop(uid) { const fr = S.vis.frozen; if (!fr || !fr.wagon) return null; for (const s of fr.wagon) { const i = s.uids.indexOf(uid); if (i >= 0) { s.uids.splice(i, 1); s.n = s.uids.length; return s; } } return null; }

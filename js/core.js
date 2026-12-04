@@ -18,8 +18,8 @@ const Q = {
   day: /^\d+$/.test(QS.get('day') || '') ? Math.max(1, Math.min(12, +QS.get('day'))) : null,
   tut: QS.has('tut'), notut: QS.has('notut') // ?tut: start the tutorial at once; ?notut: never offer it
 };
-// ?mock=v8[&scene=1..6][&tree=b]: the v8 art mockup (bible-v8 §I), static hand-placed scenes; null in normal play (js/mock8.js)
-const MOCK8 = QS.get('mock') === 'v8' ? { scene: Math.max(1, Math.min(7, +(QS.get('scene') || 1) || 1)), tree: QS.get('tree') === 'b' ? 'B' : null } : null;
+// ?mock=v8: the v8 sprite sheet at 3x (js/mock8.js); the mock scenes are retired: normal play draws the v8 alp (bible-v8 §M)
+const MOCK8 = QS.get('mock') === 'v8' ? { scene: 6 } : null;
 if (Q.fresh && PF) { try { PF.setMemoryOnly(true); PF.reset(); } catch (e) { } }
 
 // ---------------------------------------------------------------- fonts
@@ -104,14 +104,19 @@ function arrowTo(x1, y1, x2, y2, seed, upto) {
 
 // ---------------------------------------------------------------- game clock, sequencer
 let now = 0, gnow = 0, last = 0;
-const waits = [], tws = [];
+// hnow: the helicopter's clock (bible-v8 §L): game speed only, never the tap boost, so a tap never hurries the delivery
+let hnow = 0;
+const waits = [], tws = [], hwaits = [], htws = [];
 function eff() { return S.speed * (S.boost || 1); }
 function sleep(ms) { return new Promise(r => waits.push({ until: gnow + ms, r })); }
 function tween(ms, fn, ease) { return new Promise(r => { tws.push({ t0: gnow, dur: Math.max(1, ms), fn, ease: ease || (t => t), r }); fn(0); }); }
-function stepClock() {
-  for (let i = tws.length - 1; i >= 0; i--) { const w = tws[i], p = Math.min(1, (gnow - w.t0) / w.dur); try { w.fn(w.ease(p)); } catch (e) { console.error(e); } if (p >= 1) { tws.splice(i, 1); w.r(); } }
-  for (let i = waits.length - 1; i >= 0; i--) if (gnow >= waits[i].until) { const w = waits.splice(i, 1)[0]; w.r(); }
+function hsleep(ms) { return new Promise(r => hwaits.push({ until: hnow + ms, r })); }
+function htween(ms, fn, ease) { return new Promise(r => { htws.push({ t0: hnow, dur: Math.max(1, ms), fn, ease: ease || (t => t), r }); fn(0); }); }
+function stepList(tl, wl, t) {
+  for (let i = tl.length - 1; i >= 0; i--) { const w = tl[i], p = Math.min(1, (t - w.t0) / w.dur); try { w.fn(w.ease(p)); } catch (e) { console.error(e); } if (p >= 1) { tl.splice(i, 1); w.r(); } }
+  for (let i = wl.length - 1; i >= 0; i--) if (t >= wl[i].until) { const w = wl.splice(i, 1)[0]; w.r(); }
 }
+function stepClock() { stepList(tws, waits, gnow); stepList(htws, hwaits, hnow); }
 
 // ---------------------------------------------------------------- state
 const S = {
@@ -126,7 +131,7 @@ S.profile = loadProfile() || { best: 0, summers: 0, mute: false, lang: 'en', mar
 function freshVis() {
   return { rec: {}, spawn: {}, frozen: null, cross: {}, gaps: [], coins: [], hops: [], log: {}, tipA: 0, bhop: 0,
     cashShown: S.st ? S.st.cash : 0, ahops: [], madeT: {}, orderT: {}, foldT: {}, missT: {}, tickT: {}, paid: [], tipping: false, take: null, builtT: {}, flash: {}, wig: {}, msg: null, note1: 0, note2: 0,
-    alpQ: [], alpSeen: 0, popup: null, postT: {}, rowX: {}, fridge: null, boxWait: false, stackT: {}, whops: [], heu: null, dry: {}, hungry: {}, leftNote: null, hayShown: null, hayT: {}, hayGone: [], stirT: -1e9 };
+    alpQ: [], alpSeen: 0, popup: null, postT: {}, rowX: {}, boxWait: false, stackT: {}, whops: [], heu: null, dry: {}, hungry: {}, leftNote: null, hayShown: null, hayT: {}, hayGone: [], stirT: -1e9 };
 }
 
 // ---------------------------------------------------------------- layout (one source of truth)
@@ -167,21 +172,25 @@ function lay() {
   L.sign = { x: 1000, y: 338 };
   // screen-space wagon, bottom-left on both views (A.WAGON: 480 x 140 box, deck x 36..464, stacks stand on y 78)
   L.wagon = portrait ? { x: 10, y: LH - 6, s: .9 } : { x: 10, y: 896, s: 1 };
-  // v7: every build stands on the alp (alp space): the Kühlschrank beside the barn, the Hofladen sign / Wegweiser on the path right of the wagon
-  L.builds = { schild: { x: 494, y: 676, w: 96, h: 124 }, wegweiser2: { x: 545, y: 802, s: .62 }, kuehl: { x: 516, y: 642, s: .85 } };
+  // v8 (bible-v8 §D, §J): the one build on the alp is the Backofen at the barn's right corner (base centre); the fridge and the sign are gone
+  L.builds = { ofen: { x: 518, y: 644 } };
   // v7.1: the open orders as small notes in one row along the top (screen space, both views), right-aligned, ending left of the slip and the tin
   L.row = { x1: LW - 352, y: 8, w: 152, h: 82, gap: 10, max: portrait ? 2 : 4 };
   // alp view (= the title framing, cam 0). Everything here moves with the hill layer. v5: two kettles, the fence and cows moved right.
   L.alp = {
-    door: [300, 600], cans: { x: 204, y: 700, dx: 44, dy: 58, w: 260 },
+    door: [300, 600], cans: { x: 230, y: 700, dx: 44, dy: 58, w: 234 }, // v8: shifted right 26 px so a 2nd row clears the nest
     kettles: [{ x: 660, y: 652 }],
     rack: { x: 14, y: 516, w: 150 },
     downArrow: { x: 20, y: 20, w: 150, h: 120 },
     fence: { y: 584, x0: 990, ends: [1220, 1410, 1590] },
-    ready: { x: 610, y: 800, w: 330 },
+    ready: { x: 596, y: 800, w: 186 }, // v8: the Mutschli row ends left of the hay
     slots: [[1070, 660], [1150, 770], [1050, 860], [1300, 670], [1320, 820], [1500, 690], [1494, 858], [1440, 870]], // v7.1: Weide L3 = 7 cows (slots 5, 6 inside the L3 fence end 1590)
     note: [990, 450],
-    hay: { x: 858, y: 660, s: .85, bw: 37, bh: 24, per: 4 } // the bale stack on the open ground right of the Kessi (A.drawBaleStack anchor, bottom centre), up to TUNE.hayMax (14 in v7.1)
+    hay: { x: 880, y: 806, s: .85, bw: 37, bh: 24, per: 4 }, // v8: straight down in front of the tree, above the cows' left edge (A.drawBaleStack anchor, bottom centre), up to TUNE.hayMax
+    // v8 garden (bible-v8 §D): the old apple tree where the hay was (trunk base), the nest and the hens' yard in front of the barn, the roost at night
+    tree: { x: 880, y: 652 }, nest: { x: 190, y: 716 }, yard: { x0: 210, x1: 450, y0: 714, y1: 752 }, roost: [[160, 724], [192, 719], [224, 726]],
+    // v8 §L: the day, a small paper slip on the alp (alp space, slides with it): between DE · EN and the order notes
+    daySlip: { x: 372, y: 10, w: 150, h: 40 }
   };
   L.alp.kettles.forEach(K => {
     K.drop = { x: K.x - 110, y: K.y - 190, w: 220, h: 200 };
@@ -189,7 +198,6 @@ function lay() {
     // v6.1: picture tags in one row above the kettle, hung from y 334 (hit = A.KESSITAG.hit: 100 x 96 under the hole)
     K.choice = [['mutschli', -120], ['laib', 0], ['berg', 120]].map(([id, dx]) => ({ id, x: K.x + dx - 50, y: 338, w: 100, h: 96, hx: K.x + dx, hy: 334 }));
   });
-  if (MOCK8) mockLayout(LY);
   return LY;
 }
 // v6: the language toggle, top centre on every view (screen space); the wagon body (tap = travel)

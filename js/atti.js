@@ -7,12 +7,12 @@
 'use strict';
 // v7.1 (bible §C): Ätti strolls between six named spots spread across the alp, never the same one twice in a row, pauses 3 to 8 s
 // and faces what he looks at. Every spot sits at least 80 px inside the screen, so he never walks toward an edge. He still never
-// overlaps a cow (each step is checked; blocked = pause, then another spot) and keeps off the Kühlschrank and the sign.
+// overlaps a cow (each step is checked; blocked = pause, then another spot) and keeps off the oven and the tree's trunk.
 const ATTI_SPOTS = [
   { id: 'barn', x: 436, y: 670, face: -1 },   // v7.2: by the barn corner, on the grass in front of the stone base (base bottom y 642)
   { id: 'wagon', x: 528, y: 884, face: -1 },  // the wagon side, on the path
   { id: 'kessi', x: 792, y: 712, face: -1 },  // beside the Kessi
-  { id: 'hay', x: 872, y: 556, face: -1 },    // above the hay stack (14 bales reach y 572)
+  { id: 'tree', x: 940, y: 668, face: -1 },   // v8 §D: under the old apple tree, right of its trunk (was 'hay': the stack moved down in front of the tree)
   { id: 'fence', x: 1064, y: 578, face: 1 },  // behind the fence
   { id: 'cows', x: 1288, y: 578, face: 1 }    // watching the cows over the fence
 ];
@@ -29,18 +29,19 @@ function cowBoxes() {
   for (const nm in (S.ground || {})) { const g = S.ground[nm]; out.push(cowRect(g.x, g.y, g.s)); }
   return out;
 }
-function keepOff() { const B = lay().builds, K = lay().alp.kettles[0], out = [{ x: K.x - 100, y: K.y - 150, w: 200, h: 150 }]; /* the Kessi and its frame: he walks around, never through */ if (S.st && S.st.lv.kuehl) out.push({ x: B.kuehl.x - 46, y: B.kuehl.y - 112, w: 92, h: 112 });
+function keepOff() { const K = lay().alp.kettles[0], out = [{ x: K.x - 100, y: K.y - 150, w: 200, h: 150 }]; /* the Kessi and its frame: he walks around, never through */ if (S.st && S.st.lv.ofen) out.push(ovenFoot());
   if (S.st && S.phase === 'evening') for (const g of ghosts('alp')) out.push(ghostLabel(g).rect); // never under an evening price tag
   return out; }
 const attiX = x => clamp(x, ATTI_M, LW - ATTI_M);
-// v7.2 (bible §C): the buildings' footprints (alp space). His feet never stand inside one: below the barn's stone base with a margin, never on a sign or the fridge.
+// v7.2 (bible §C): the buildings' footprints (alp space). His feet never stand inside one: below the barn's stone base with a margin, never on the oven or the tree's trunk.
 function buildingRects() {
   const B = lay().builds, K = lay().alp.kettles[0], st = S.st, out = [{ id: 'barn', x: 172, y: 420, w: 312, h: 222 }, { id: 'kessi', x: K.x - 100, y: K.y - 150, w: 200, h: 150 }];
-  if (st && st.lv.kuehl) out.push({ id: 'kuehl', x: B.kuehl.x - 46, y: B.kuehl.y - 112, w: 92, h: 112 });
-  if (st && st.lv.schild === 2) out.push({ id: 'schild', x: B.schild.x, y: B.schild.y, w: B.schild.w, h: B.schild.h });
-  if (st && st.lv.schild >= 3) { const r = B.wegweiser2, k = r.s / .72; out.push({ id: 'wegweiser', x: r.x - 62 * k, y: r.y - 140 * k, w: 124 * k, h: 140 * k }); }
+  if (st && st.lv.ofen) out.push(Object.assign({ id: 'ofen' }, ovenFoot()));
+  const T0 = lay().alp.tree; out.push({ id: 'tree', x: T0.x - 16, y: T0.y - 40, w: 30, h: 44 }); // the trunk
   return out;
 }
+// v8: the Backofen's footprint (alp space, base centre 518,644 at .7: block 76 x 49 + chimney), with its dots below
+function ovenFoot() { const B = lay().builds.ofen; return { x: B.x - 42, y: B.y - 76, w: 84, h: 112 }; }
 function feetIn(x, y, m) { m = m || 0; const b = obstacles().builds.find(r => x > r.x - m && x < r.x + r.w + m && y > r.y - m && y < r.y + r.h + m); return b ? b.id : null; }
 function attiFeetIn() { const a = ATTI_S.alp; return a && attiOn() ? feetIn(a.x, a.y, 0) : null; } // test hook
 // the obstacles, computed once per frame (a route checks thousands of points)
@@ -154,7 +155,7 @@ function attiLine() {
   if (ph === 'make' && S.view === 'hut' && !st.shelf.length && st.wagon.length) { sug('shelf'); return T('a_shelf'); }
   const hung = st.cows.find(c => c.hungry); if (hung) { sug('hay'); return T('a_hungry', hung.name); }
   if ((ph === 'make' || ph === 'evening') && st.hay < st.cows.length) { sug('hay'); return T('a_hay', st.cows.length - st.hay); }
-  if (st.lv.kuehl && !ATTI_S.toldKuehl) { ATTI_S.toldKuehl = true; const P = T('a_tips'); return P[P.length - 1]; }
+  if (st.lv.ofen && !ATTI_S.toldOfen) { ATTI_S.toldOfen = true; return T('a_ofen'); }
   const pool = T('a_tips'); return pool[(ATTI_S.pool++) % pool.length];
 }
 function attiTap() {

@@ -37,6 +37,7 @@ function rawTargets() {
       for (const w of rackModel()) { const [x, y] = alpRackPos(w.slot); out.push({ id: 'wheel' + w.slot, kind: 'wheel', slot: w.slot, uid: w.uid, x: x - 34, y: y + dyA - 36, w: 68, h: 36 }); }
       out.push(Object.assign({ id: 'kettle', kind: 'kettle', k: 0 }, mv(L.alp.kettles[0].drop)));
     }
+    if (ph === 'make' || ph === 'evening') ovenTargets().forEach(t => out.push(t)); // v8: a filled dot = out, the oven = load all
     // v7.1: the mini notes on the alp only wiggle; every ghost and its paper price tag buy
     if (ph === 'make' || ph === 'evening') rowShown().forEach(o => { const r = noteRectOf(o.id); if (r && o.status === 'open') out.push(Object.assign({ id: 'mini-' + o.id, kind: 'mini', order: o.id }, r)); });
     if (ph === 'evening') for (const g of ghosts('alp')) { out.push(Object.assign({ id: 'buy-' + g.id, kind: 'buy', bid: g.id }, mv(g.hit))); out.push(Object.assign({ id: 'buy-' + g.id + '-tag', kind: 'buy', bid: g.id }, mv(ghostLabel(g).rect))); }
@@ -95,10 +96,12 @@ const onWagon = (x, y) => { const W0 = lay().wagon; return x >= W0.x && x <= W0.
 function dropItem(d, x, y) {
   const L = lay(), dyA = AY(), mv = r => ({ x: r.x, y: r.y + dyA, w: r.w, h: r.h });
   const r = S.vis.rec[d.uid]; if (r) r.landT = gnow;
-  if (d.kind === 'stack') { S.stackT = now; dragStack(d.t.i, x, y); return; }
+  const onOven = S.view === 'alp' && S.st.lv.ofen && !S.tut && inRect(x, y, mv(ovenDropRect()));
+  if (d.kind === 'stack') { S.stackT = now; if (onOven && d.good === 'milch') { ovenDrop('wagon', ovenWagonMilk()); return; } dragStack(d.t.i, x, y); return; } // v8: the wagon milk onto the oven: one can
   if (d.kind === 'can') {
     const i = S.st.cans.findIndex(c => c.uid === d.uid); if (i < 0) return;
-    if (inRect(x, y, mv(L.alp.kettles[0].drop)) && tutDropOk('kettle')) toKettle(i, 0); else if (onWagon(x, y) && tutDropOk('wagon')) loadCan(i); else au('sfx', 'can');
+    if (onOven) ovenDrop('can', i);
+    else if (inRect(x, y, mv(L.alp.kettles[0].drop)) && tutDropOk('kettle')) toKettle(i, 0); else if (onWagon(x, y) && tutDropOk('wagon')) loadCan(i); else au('sfx', 'can');
   } else if (d.kind === 'mutschli') {
     const i = S.st.ready.findIndex(m => m.uid === d.uid);
     if (i >= 0 && onWagon(x, y)) loadReady(i);
@@ -138,6 +141,8 @@ function activate(t) {
     case 'buy': buy(t.bid); break;
     case 'next': nextDay(); break;
     case 'cow': tapCow(t.i); break;
+    case 'oven': ovenTap(); break;                    // v8 §J: one tap loads every free slot
+    case 'ovendot': ovenDotTap(t.slot); break;        // v8 §J: a filled dot: that one comes back out
     case 'restart': restart(); break;
   }
 }
@@ -159,7 +164,7 @@ let lastReal = 0, lastRAF = 0;
 function tick(t, drawIt) {
   const dt = Math.min(.05, (t - (lastReal || t)) / 1000); lastReal = t; now = t;
   if (drawIt) lastRAF = t;
-  gnow += dt * 1000 * eff();
+  gnow += dt * 1000 * eff(); hnow += dt * 1000 * S.speed; // the helicopter's clock ignores the tap boost (v8 §L)
   try { stepClock(); update(dt * eff()); if (drawIt) draw(); }
   catch (e) { console.error(e); if (!frame.thrown) { frame.thrown = true; setTimeout(() => { throw e; }); } }
 }
@@ -198,8 +203,9 @@ function draw() {
   // the alp (skipped when it is off screen)
   if (S.cam < 1) {
     // v7.2: Frank in the layer of his feet (frank.js frankLayer); the Kessi before the hay (they never overlap) so he can walk between them
-    drawAtti('alp', 'back'); drawFrank('alp', 0); drawFence(st.lv.weide); drawAlpRack(); drawFrank('alp', 1); drawAlpBuilds(); if (MOCK8) mockDraw('builds'); drawFrank('alp', 2); drawKettles(); if (MOCK8) { mockDraw('tree'); drawKessiChimney(); } drawStir(); drawFrank('alp', 3); drawHay(); drawFrank('alp', 4); drawGauges();
-    drawCows(); drawLeaving(); drawAtti('alp'); drawReady(); drawCans(); drawAlpHops(); if (MOCK8) { mockDraw('yard'); mockDraw('labels'); }
+    // v8 §M: the oven and the apple tree (drawAlpBuilds) BEFORE the Kessi, so the whole Kessi sits on top of the crown
+    drawAtti('alp', 'back'); drawFrank('alp', 0); drawFence(st.lv.weide); drawAlpRack(); drawFrank('alp', 1); drawAlpBuilds(); drawFrank('alp', 2); drawKettles(); drawStir(); drawFrank('alp', 3); drawHay(); drawFrank('alp', 4); drawGauges();
+    drawCows(); drawLeaving(); drawAtti('alp'); drawReady(); drawCans(); drawYard(); drawAlpHops(); drawOvenLabels(); drawDaySlip();
     if (S.phase === 'evening') drawGhosts(); // v8: in the alp layer, they slide in with it (were cut in after the slide)
     if (S.view === 'alp' || S.sliding) drawChoice();
     if (S.phase === 'end') drawEnd();
@@ -209,7 +215,7 @@ function draw() {
   if (S.cam > 0 && dyG < LH) {
     blitLayer(Ls.ground, dyG);
     ctx.save(); ctx.translate(0, dyG);
-    drawBoard(); drawShelf(); drawSign(); if (MOCK8) mockDraw('hut'); drawBox(); drawHutOrders(); drawChalkTake(); drawCoins(); drawPaidSlips(); drawLog();
+    drawBoard(); drawShelf(); drawSign(); drawHofladen(); drawBox(); drawHutOrders(); drawChalkTake(); drawCoins(); drawPaidSlips(); drawLog();
     drawHops();
     ctx.restore();
     drawFrank('hut');
@@ -219,7 +225,7 @@ function draw() {
   if (S.phase !== 'end') drawWagon();
   drawUpArrow(); drawDownArrow(); drawNotes();
   drawWashes();
-  if (MOCK8) mockDraw('fire');
+  drawGardenNight(); // v8: after the wash: the furnace (the only full-colour thing at night), the roosting hens, an ingredient hopping in
   ctx.setTransform(DPR * scale, 0, 0, DPR * scale, DPR * offX, DPR * offY);
   if (tOut < 1) { ctx.save(); ctx.globalAlpha = 1 - tOut; drawTitle(); ctx.restore(); }
   drawOrderRow(); drawTin(); drawSlipHud(); drawHeuSlip(); drawLang();
@@ -257,6 +263,7 @@ function drawDragged() {
   let sprite = 'laib', variant = 1;
   if (drag.kind === 'stack') { const sp = goodSprite(drag.good); sprite = sp[0]; variant = sp[1]; }
   else if (drag.kind === 'can') sprite = 'kanne';
+  if (drag.kind === 'stack' && drag.good === 'milch' && S.view === 'alp' && S.st.lv.ofen && inRect(drag.x, drag.y, (r => ({ x: r.x, y: r.y + AY(), w: r.w, h: r.h }))(ovenDropRect()))) { A.drawSprite(ctx, 'kanne', drag.x, drag.y + 24, { seed: 5, scale: 1.08, rot: .04 }); return; } // over the oven: one can, not the stack
   else if (drag.kind === 'mutschli') sprite = 'mutschli';
   else if (drag.kind === 'shelf') { const m = shelfModel().find(z => z && z.uid === drag.uid); if (m) { sprite = m.sprite; variant = m.variant; } }
   else if (drag.kind === 'wheel') { const w = rackModel().find(z => z.uid === drag.uid); if (w) { sprite = w.sprite; variant = w.variant; } }

@@ -1,7 +1,7 @@
 /* Kässeli client: js/flow.js
  * Owns: evening ghosts (v7: all on the alp), Gion's notes, run start and boot, the title extras (Ätti's mark, DE · EN), the slides, the alp actions (kettles, make), the OFFEN sign and the sales reveal.
  * Exports (shared classic-script scope): ghosts ghostLabel drawGhosts drawNotes drawTitleV5 langRect startRun boot begin slide goUp goDown playAlpQ morningCans say apply unrendered canMake toKettle pullCan kettleTap make wagonGo closeDay finishReveal STOP
- * Consumes events: can pour made shut sale unsold kept sour kitchen back spilled dusk (go via goUp)
+ * Consumes events: can pour made shut sale unsold sour kitchen back spilled dusk (go via goUp)
  */
 'use strict';
 // ---------------------------------------------------------------- ghosts (evening): dashed pencil with chalk prices, on the view where they belong
@@ -11,19 +11,17 @@ function ghosts(view) {
   const add = (id, label, hit, px, py) => { const c = E.cost(st, id); if (c == null) return; out.push({ id, label, cost: c, chk: E.canBuy(st, id), hit, px, py }); };
   if (view === 'alp') {
     const K = Al.kettles[0];
-    add('kessi', st.lv.kessi === 1 ? T('up_kessi2') : T('up_kessi3'), { x: K.x + 40, y: K.y - 240, w: 180, h: 130 }, K.x + 150, K.y - 140);
+    add('kessi', st.lv.kessi === 1 ? T('up_kessi2') : T('up_kessi3'), { x: K.x + 40, y: K.y - 240, w: 180, h: 130 }, K.x - 10, K.y - 178); // v8: over the lean-to roof, left of the tree's crown
     const r = Al.rack, rows = alpRackRows(st); add('keller', T('up_keller'), { x: r.x, y: r.y - 110, w: r.w, h: rows * 36 + 132 }, r.x + r.w / 2, r.y - 44); // above the 'Keller' label
     const x0 = fenceEnd(st.lv.weide), x1 = fenceEnd(st.lv.weide + 1); add('weide', T('up_weide'), { x: x0 + 4, y: Al.fence.y - 120, w: Math.max(96, x1 - x0 - 8), h: 150 }, (x0 + x1) / 2, Al.fence.y - 76);
     const n = E.cowsTotal(st);
-    { const H = Al.hay, chk = E.canBuy(st, 'heu'); out.push({ id: 'heu', label: T('up_heu'), cost: E.cost(st, 'heu'), chk, hit: { x: H.x - 80, y: H.y - 110, w: 160, h: 122 }, px: H.x + 10, py: H.y + 84, heu: true }); }
+    { const H = Al.hay, chk = E.canBuy(st, 'heu'); out.push({ id: 'heu', label: T('up_heu'), cost: E.cost(st, 'heu'), chk, hit: { x: H.x - 80, y: H.y - 110, w: 160, h: 122 }, px: H.x + 10, py: H.y + 80, heu: true }); } // v8: below the stack
     if (n < Math.max(...E.TUNE.meadow) && st.cowQueue.length) /* v7.2: up to the biggest pasture (was a hardcoded 5); at cowCap the ghost says 'pasture full' */ { const p = cowSlot(n); add('kuh', st.cowQueue[0], { x: p.x - 80, y: p.y - 170, w: 160, h: 180 }, p.x, p.y - 80 * p.s); }
-    // v7: the Kühlschrank beside the barn and the sign / Wegweiser on the path are bought on the alp too
-    const B = L.builds;
-    if (!MOCK8) add('kuehl', T('up_kuehl'), { x: B.kuehl.x - 46, y: B.kuehl.y - 118, w: 92, h: 120 }, B.kuehl.x, B.kuehl.y - 128);
-    if (MOCK8) { /* v8 §J: the sign upgrade is gone */ }
-    else if (st.lv.schild === 1) add('schild', T('up_schild2'), { x: B.schild.x - 4, y: B.schild.y - 6, w: B.schild.w + 8, h: B.schild.h + 8 }, 566, 800);
-    else if (!MOCK8) add('schild', T('up_schild3'), { x: B.wegweiser2.x - 52, y: B.wegweiser2.y - 126, w: 104, h: 128 }, 566, 800);
-    if (MOCK8) mockGhosts(out);
+    // v8 (bible-v8 §D, §J): the oven at the barn's right corner (its price tag above it), then up to three hens over the evening-empty can strip
+    const c = E.cost(st, 'ofen');
+    if (c != null && !st.lv.ofen) out.push({ id: 'ofen', label: T('up_ofen'), ps: T('ofen') + ' ' + money(c), cost: c, chk: E.canBuy(st, 'ofen'), hit: { x: 470, y: 560, w: 100, h: 92 }, px: 512, py: 558, w: 140 });
+    const hc = E.cost(st, 'huhn'), hn = (st.hens || []).length;
+    if (st.lv.ofen && hc != null && hn < E.TUNE.hensMax) out.push({ id: 'huhn', label: T('huhn'), ps: E.TUNE.henNames[hn] + ' ' + money(hc), cost: hc, chk: E.canBuy(st, 'huhn'), hit: { x: 260, y: 642, w: 150, h: 120 }, px: 335, py: 706 });
   }
   return out;
 }
@@ -57,11 +55,8 @@ function drawGhosts() {
     if (g.id === 'weide') { ctx.restore(); ctx.save(); ctx.translate(wig, 0); drawFence(st.lv.weide + 1, a); ctx.translate(0, dy); }
     if (g.id === 'heu' && st.hay < E.TUNE.hayMax) { const [hx, hy] = hayPos(st.hay), H = L.alp.hay, bw = 44 * H.s, bh = 28 * H.s; pline(rectPts(hx - bw / 2, hy - bh, bw, bh).concat([[hx - bw / 2, hy - bh]]), PAL.ink, 1.4, 4030, 1, a, [5, 4]); }
     if (g.id === 'kuh') { const p = cowSlot(E.cowsTotal(st)); ctx.save(); ctx.globalAlpha = a * .8; dashedCow(p.x, p.y, p.s); ctx.restore(); }
-    if (g.id === 'kuehl') { const r = L.builds.kuehl, w = 100 * r.s, h = 130 * r.s; pline(rectPts(r.x - w / 2, r.y - h, w, h).concat([[r.x - w / 2, r.y - h]]), PAL.ink, 1.6, 4021, 1, a, [7, 6]); }
-    if (g.id === 'schild') {
-      if (st.lv.schild === 1) { const r = L.builds.schild; pline([[r.x + 40, r.y + r.h], [r.x + 40, r.y + 10]], PAL.ink, 1.6, 4022, 1, a, [7, 6]); pline(rectPts(r.x, r.y + 14, r.w, 32).concat([[r.x, r.y + 14]]), PAL.ink, 1.6, 4023, 1, a, [7, 6]); }
-      else { const r = L.builds.wegweiser2, k = r.s / .72; pline([[r.x, r.y], [r.x, r.y - 140 * k]], PAL.ink, 1.6, 4024, 1, a, [7, 6]); pline([[r.x - 60 * k, r.y - 120 * k], [r.x + 50 * k, r.y - 120 * k], [r.x + 62 * k, r.y - 108 * k], [r.x + 50 * k, r.y - 96 * k], [r.x - 60 * k, r.y - 96 * k], [r.x - 60 * k, r.y - 120 * k]], PAL.ink, 1.6, 4025, 1, a, [7, 6]); }
-    }
+    if (g.id === 'ofen') A.G8.drawOvenGhost(ctx, L.builds.ofen.x, L.builds.ofen.y, a);
+    if (g.id === 'huhn') A.G8.drawHenGhost(ctx, 335, 748, a, 1);
     const { full, ps, w2, px } = ghostLabel(g);
     gfill(ctx, rectPts(px - w2 / 2, g.py - 74, w2, 80), PAL.paper, 4050 + g.id.length, { amp: .8, mottle: false, brush: false });
     txt(g.label, px, g.py - 46, fHand(fitFont(g.label, fHand, 28, w2 - 10)), PAL.ink, { align: 'center', alpha: ok ? .9 : .6 });
@@ -121,7 +116,7 @@ function drawLang() {
 // ---------------------------------------------------------------- runs
 function startRun(seed, tutorial) {
   S.seed = seed >>> 0; S.st = E.newRun(S.seed, { target: E.TUNE.stars[0], tutorial: !!tutorial }); S.seed = S.st.seed; S.vis = freshVis();
-  S.dayInfo = { kind: E.kindOf(S.st, 1) }; S.dusk = 0; S.wash = 0; S.dawnTint = 0; S.sign = 0; S.summer = null; S.endWalk = null; S.ground = {}; S.frost = null;
+  S.dayInfo = { kind: E.kindOf(S.st, 1) }; S.dusk = 0; S.wash = 0; S.dawnTint = 0; S.sign = 0; S.summer = null; S.endWalk = null; S.ground = {}; gardenFresh();
   S.hideCows = new Set(); S.hideCans = new Set(S.st.cans.map(c => c.uid));
   S.vis.alpQ = S.st.cans.map((c, i) => ({ type: 'can', uid: c.uid, cow: c.cow, idx: i }));
   syncCows();
@@ -219,7 +214,7 @@ async function playAlpQ() {
       case 'aged': v.flash[e.uid] = gnow; au('sfx', 'wheel'); await sleep(260); break;
       case 'cured': S.hideCans.delete(e.uid); v.flash[e.uid] = gnow; au('sfx', 'wheel'); await sleep(260); break;
       case 'ready': S.hideCans.delete(e.uid); v.spawn[e.uid] = kettleIn(0); delete v.rec[e.uid]; au('sfx', 'drop'); await sleep(200); break;
-      case 'heli': await heliSeq(e); break;
+      case 'heli': heliStart(e); break; // v8 §L: out of the loop: it flies on its own clock while the morning goes on
       case 'cowLeft': await heliLeaveSeq(e); if (--left === 0) syncCows(); break; // the herd closes up only after the last one has gone
       case 'dry': v.dry[e.name] = gnow + 600; break;
       case 'hungry': v.hungry[e.name] = gnow; { const ci = cows.findIndex(c => c.name === e.name); if (ci >= 0) cows[ci].look = gnow; } au('sfx', 'cowLeave'); await sleep(500); break;
@@ -319,9 +314,8 @@ async function revealRun(pre, res, tok) {
         await W(per); break;
       }
       case 'unsold': { const it = v.frozen.shelf[e.shelfIdx]; if (it && v.rec[it.uid]) v.rec[it.uid].wig = gnow; logAdd('unsold'); await W(140); break; }
-      case 'kept': logAdd('kept'); if (e.where === 'wagon') { const s = v.frozen.wagon.find(z => z.uids.indexOf(e.uid) >= 0); if (s) v.stackT[s.good] = gnow; } else if (v.rec[e.uid]) v.rec[e.uid].wig = gnow; await W(160); break;
       case 'sour': hopOut(e.uid, 'pigs', e.where); logAdd('sour'); au('sfx', 'spoil'); await W(220); break;
-      case 'kitchen': if (e.from !== 'kessi') hopOut(e.uid, 'barn', e.where); logAdd('kitchen'); au('sfx', 'spoil'); await W(220); break;
+      case 'kitchen': if (e.from !== 'kessi') hopOut(e.uid, 'barn', e.where); logAdd(e.good === 'zopf' || e.good === 'waehe' ? 'kitchenBake' : 'kitchen'); au('sfx', 'spoil'); await W(220); break;
       case 'back': if (e.to === 'wagon') { logAdd('kellerVoll'); if (e.where === 'shelf') { const it = v.frozen.shelf.find(x => x && x.uid === e.uid); if (it && v.rec[e.uid]) v.rec[e.uid].wig = gnow; } } else { hopOut(e.uid, 'cellar', e.where); logAdd('back'); } au('sfx', 'wheel'); await W(260); break;
       case 'spilled': logAdd('spilled', e.n || 1); await W(60); break;
       case 'dusk': v.take = { amount: e.box, t: gnow }; break;
