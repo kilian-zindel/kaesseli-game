@@ -2,7 +2,7 @@
  * Every new thing is cut from the same paper as the barn: flat matte gouache (gfill), mottle on, no outlines,
  * exactly one shadow plane (lower right), one flat ground shadow. Nothing bobs. The one written exception (§J): the lit oven's
  * furnace light at night, built from flat hard-edged stepped shapes at falling alpha (no blur, no gradient).
- * Registers sprites in KAssets.MANIFEST: tree (variant 1 = A, 2 = B), apple, egg, hen (variant = 1 + look + pose*3), zopf, waehe, ofen, baketag (1 zopf, 2 waehe).
+ * Registers sprites in KAssets.MANIFEST: tree (variant 1 = A, 2 = B, 3..6 = options 1..4), apple, egg, hen (variant = 1 + look + pose*3), zopf, waehe, ofen, baketag (1 zopf, 2 waehe).
  * Exports on KAssets.G8: TREE drawTree treeCrownRect treeApplePos drawTreeApples drawGroundApples drawHen HEN_LOOKS HEN_POSES drawNest drawEgg
  *   OVEN drawOven drawOvenGhost ovenDotPos drawOvenDots drawBakeTag ovenTagXY drawOvenFire fireFrame drawOvenLight drawZopf drawWaehe
  */
@@ -35,24 +35,28 @@
   };
 
   // ------------------------------------------------------------ the old apple tree (ONE). Local coords: trunk base = (0, 0) = alp (880, 652)
-  // crown: a union of lumpy ellipses, one fill, flat-ish wavy underside (apple crowns spread, flat underneath). Bare: no branches, leaves or detail.
-  // v8 §K: variant A is taller and fits like a puzzle piece: a low left shoulder over the Kessi lean-to's right side and chimney
-  //   (top ~y 454, under the Kessi tags), the tall dome right of the tags (x > 828, top ~y 376), a right shoulder that ends above the
-  //   fence's top rail (bottom <= y 536 at x > 980), underside ~y 550. Box ~x 748..1012, y 376..556. B = the old .78 §D study.
-  const TREE = { base: [880, 652], box: [330, 330], org: [172, 312],
-    A: { ell: [[40, -206, 88, 70], [-68, -152, 64, 46], [88, -160, 44, 38], [0, -132, 118, 36]], clip: -102, c: [5, -157], k: 1.35 },
-    ell: [[-30, -117, 72, 50], [-72, -96, 40, 32], [38, -104, 46, 38]], clipY: -64, k: { B: .78 }, tk: { A: 1.55, B: 1 },
-    // the five apple spots (fill order 1..5): x along the underside, clear of the trunk and the limbs (local x -40..12); y follows the crown edge
-    spots: [[-112, .5], [-74, .58], [26, .52], [64, .6], [104, .5]] };
-  // a point of the authored (§D) crown, moved to the B study's crown
-  function tPt(p) { const E1 = TREE.ell[0], k = TREE.k.B; return [E1[0] + (p[0] - E1[0]) * k, E1[1] + (p[1] - E1[1]) * k]; }
+  // crown: three ellipses (abs (850,535) (808,556) (918,548) around the trunk base (880,652)), one fill, flat-ish wavy underside.
+  // §L: the ORIGINAL mock v2 crown (variant A = 1.35x §D's crown about its main ellipse, lifted 48 px). Bare: no branches, leaves or detail.
+  // Options '1'..'4' (the mock's &tree=N): the same tree scaled uniformly by s (crown, trunk width and fork) about the main ellipse,
+  // its underside lifted `up` px above v2's (the top rises by up + the growth: 1 ~ +24, 2 ~ +44, 3 ~ +63, 4 ~ +83 px),
+  // so it still hangs a little over the Kessi lean-to and the fence's left end (a bigger lift floats it off them: a lollipop). B = the old .78 §D study.
+  const TREE = { base: [880, 652], box: [460, 440], org: [240, 420], ell: [[-30, -117, 72, 50], [-72, -96, 40, 32], [38, -104, 46, 38]], clipY: -64,
+    opt: { A: [1, 0], 1: [1.1, 10], 2: [1.2, 16], 3: [1.3, 22], 4: [1.4, 28] },
+    // the five apple spots (fill order 1..5) as x in v2's local coords: along the flat underside, clear of the trunk and the fork
+    spots: [[-112, .5], [-80, .6], [26, .55], [62, .62], [96, .5]] };
+  const tVar = v => v === 'B' ? 'B' : TREE.opt[v] ? String(v) : 'A';
+  // k: crown scale vs §D, s: uniform scale vs v2, lift: px the crown is raised (scaling is about the main ellipse, so the underside stays put + up)
+  function tParam(v) {
+    v = tVar(v); if (v === 'B') return { k: .78, s: 1, lift: 0, tk: 1, lk: .78 };
+    const o = TREE.opt[v], s = o[0], k = 1.35 * s; return { k, s, lift: 48 + 53 * (k - 1.35) + o[1], tk: 1.55 * s, lk: 1.35 };
+  }
+  // a point of the authored (§D) crown, moved to the variant's crown
+  function tPt(p, v) { const E1 = TREE.ell[0], P = tParam(v); return [E1[0] + (p[0] - E1[0]) * P.k, E1[1] + (p[1] - E1[1]) * P.k - P.lift]; }
   const geomMemo = {};
   function crownGeom(v) {
-    v = v === 'B' ? 'B' : 'A'; if (geomMemo[v]) return geomMemo[v];
-    let es, clipY, cx, cy, k;
-    if (v === 'A') { const D = TREE.A; es = D.ell; clipY = D.clip; cx = D.c[0]; cy = D.c[1]; k = D.k; }
-    else { k = TREE.k.B; es = TREE.ell.map(e => tPt(e).concat([e[2] * k, e[3] * k])); clipY = tPt([0, TREE.clipY])[1]; cx = tPt([-25, 0])[0]; cy = es[0][1] + 8 * k; }
-    const pts = [], N = 112;
+    v = tVar(v); if (geomMemo[v]) return geomMemo[v];
+    const P = tParam(v), k = P.k, es = TREE.ell.map(e => tPt(e, v).concat([e[2] * k, e[3] * k]));
+    const clipY = tPt([0, TREE.clipY], v)[1], cx = tPt([-25, 0], v)[0], cy = es[0][1] + 8 * k, pts = [], N = 96;
     for (let i = 0; i < N; i++) {
       const a = i / N * Math.PI * 2, dx = Math.cos(a), dy = Math.sin(a); let best = 0;
       for (const e of es) {
@@ -67,20 +71,21 @@
     }
     const seed = 803 + (v === 'B' ? 7 : 0), amp = 5 * k, step = 14 * k;
     // the outline gfill will actually paint (same seed, amp, step): the apples tuck under its real edge
-    return (geomMemo[v] = { pts, clipY, k, seed, amp, step, lp: A.lumpyPts(pts, seed, amp, true, step) });
+    return (geomMemo[v] = { pts, clipY, k, s: P.s, tk: P.tk, lk: P.lk, seed, amp, step, lp: A.lumpyPts(pts, seed, amp, true, step) });
   }
   function drawTreeBody(g, v) {
-    const G = crownGeom(v), tk = TREE.tk[v] || 1, X = p => p.map(q => [q[0] * tk, q[1]]);
-    shadow(g, -6, 4, 74 * tk * 1.15, 10, 801);
-    // the crown, then the trunk and its fork over it: the limbs show 30 px inside the crown's lower edge (what makes it an apple tree)
-    const top = G.clipY - 30, tr = X([[-9, 2], [9, 2], [3, -50], [0, -64], [-6, -64], [-12, -50]]);
-    const main = X([[-6, -60], [0, -62], [4, top + 4], [1, top - 2], [-4, top + 2]]);
-    const lx = -22 * G.k, limb = X([[-11, -54], [-6, -60], [lx + 4, top + 3], [lx - 1, top - 1], [lx - 3, top + 4]]);
+    const G = crownGeom(v), tk = G.tk, s = G.s, X = p => p.map(q => [q[0] * tk, q[1] * (q[2] ? 1 : s)]);
+    shadow(g, -6 * s, 4, 74 * tk * 1.15, 10 * s, 801);
+    // the crown, then the trunk and its fork over it: the limbs show inside the crown's lower edge (what makes it an apple tree).
+    // Points flagged [x, y, 1] are crown-relative (not scaled again in y).
+    const top = G.clipY - 32 * s, tr = X([[-9, 2], [9, 2], [3, -50], [0, -64], [-6, -64], [-12, -50]]);
+    const main = X([[-6, -60], [0, -62], [4, top + 4, 1], [1, top - 2, 1], [-4, top + 2, 1]]);
+    const lx = -22 * G.lk, limb = X([[-11, -54], [-6, -60], [lx + 4, top + 3, 1], [lx - 1, top - 1, 1], [lx - 3, top + 4, 1]]);
     const trunk = () => {
       gfill(g, limb, C.trunk, 811, { amp: .6, mottle: false });
-      plane(g, limb, X([[-9, -52], [-4, -62], [lx + 4, top - 4], [lx + 8, top - 4]]), C.trunkD, 812);
+      plane(g, limb, X([[-9, -52], [-4, -62], [lx + 4, top - 4, 1], [lx + 8, top - 4, 1]]), C.trunkD, 812);
       gfill(g, main, C.trunk, 813, { amp: .6, mottle: false });
-      plane(g, main, X([[-1, -54], [2, -66], [6, top], [1.6, top]]), C.trunkD, 814);
+      plane(g, main, X([[-1, -54], [2, -66], [6, top, 1], [1.6, top, 1]]), C.trunkD, 814);
       gfill(g, tr, C.trunk, 815, { amp: .8, blobs: 3 });
       plane(g, tr, X([[3, 6], [12, 6], [4, -66], [-1, -66]]), C.trunkD, 816);
     };
@@ -92,9 +97,11 @@
     g.restore();
     trunk();
   }
-  add('tree', TREE.box, [TREE.org[0] / TREE.box[0], TREE.org[1] / TREE.box[1]], (g, s, p, v) => { g.save(); g.translate(TREE.org[0], TREE.org[1]); drawTreeBody(g, v === 2 ? 'B' : 'A'); g.restore(); });
-  // (x, y) = trunk base; o: {variant 'A'|'B', sway: -1..1 (the shake: 2 frames, a small lean of the whole tree)}
-  function drawTree(g, x, y, o) { o = o || {}; return A.drawSprite(g, 'tree', x, y, { res: RK, seed: 800, variant: o.variant === 'B' ? 2 : 1, rot: (o.sway || 0) * .02 }); }
+  // sprite variant: 1 = A (v2), 2 = B, 3..6 = options 1..4
+  const TV = { A: 1, B: 2, 1: 3, 2: 4, 3: 5, 4: 6 }, VT = ['A', 'A', 'B', '1', '2', '3', '4'];
+  add('tree', TREE.box, [TREE.org[0] / TREE.box[0], TREE.org[1] / TREE.box[1]], (g, s, p, v) => { g.save(); g.translate(TREE.org[0], TREE.org[1]); drawTreeBody(g, VT[v] || 'A'); g.restore(); });
+  // (x, y) = trunk base; o: {variant 'A'|'B'|'1'..'4', sway: -1..1 (the shake: 2 frames, a small lean of the whole tree)}
+  function drawTree(g, x, y, o) { o = o || {}; return A.drawSprite(g, 'tree', x, y, { res: RK, seed: 800, variant: TV[tVar(o.variant)], rot: (o.sway || 0) * .02 }); }
   // the crown's box in alp space, (x, y) = trunk base (label checks)
   function treeCrownRect(x, y, v) { const P = crownGeom(v || 'A').lp, xs = P.map(p => p[0]), ys = P.map(p => p[1]); return { x: x + Math.min(...xs), y: y + Math.min(...ys), w: Math.max(...xs) - Math.min(...xs), h: Math.max(...ys) - Math.min(...ys) }; }
   // the lowest point of the painted crown edge at local x
@@ -109,14 +116,14 @@
   const APPLE_H = 11, TREE_APPLE_SC = 1.15;
   // §K: apples hang under the crown, only on green, each half to two-thirds hidden by the crown's lumpy edge: the spot's anchor (bottom centre)
   function treeApplePos(i, variant) {
-    const v = variant === 'B' ? 'B' : 'A', s = TREE.spots[i], x = v === 'A' ? s[0] : s[0] * .6;
-    return [x, crownEdgeY(x, v) + APPLE_H * TREE_APPLE_SC * (1 - s[1])];
+    const v = tVar(variant), sp = TREE.spots[i], x = v === 'B' ? sp[0] * .6 : -30 + (sp[0] + 30) * tParam(v).s;
+    return [x, crownEdgeY(x, v) + APPLE_H * TREE_APPLE_SC * (1 - sp[1])];
   }
   // the apples first, then the tree once more, clipped to a small box round each apple: the crown's own lumpy edge (with its plane
   // and mottle, exactly as painted) covers the top of each apple, so it peeks out from under the green. sway: as drawTree's.
   function drawTreeApples(g, x, y, n, variant, sway) {
     n = Math.min(5, n | 0); if (!n) return;
-    const v = variant === 'B' ? 'B' : 'A', ps = [];
+    const v = tVar(variant), ps = [];
     g.save(); g.translate(x, y); if (sway) g.rotate(sway * .02);
     for (let i = 0; i < n; i++) { const p = treeApplePos(i, v); ps.push(p); drawApple(g, p[0], p[1], { seed: 820 + i, rot: (hsh(i, 3, 821) - .5) * .4, scale: TREE_APPLE_SC, tree: true }); }
     g.beginPath(); ps.forEach(p => g.rect(p[0] - 11, p[1] - 24, 22, 26)); g.clip();
@@ -126,9 +133,9 @@
 
   // ------------------------------------------------------------ apple (box 12 x 11, anchor .5, 1)
   // §J: Swiss-flag red (PAL.red, as the flag) with one small darker plane lower right. §K: a second look, the §D old apple
-  // ('mix': yellow-orange with a flat red cheek on its right ~40%), picked by setApple ('red' | 'mix'; the mock reads &apple=).
+  // ('mix': yellow-orange with a flat red cheek on its right ~40%), picked by setApple ('mix' default per §L | 'red'; the mock reads &apple=).
   // No stalk while on the tree (§K); the stalk stays on the ground and in hands. Sprite variant = 1 + (mix ? 1 : 0) + (no stalk ? 2 : 0).
-  let APPLE_LOOK = 'red';
+  let APPLE_LOOK = 'mix'; // §L: half red is the default
   const AL = { mixBase: mix(PAL.ochre, PAL.sage, .14), mixD: mix(mix(PAL.ochre, PAL.sage, .14), PAL.barn, .3) };
   function drawAppleBody(g, seed, variant) {
     const vv = (variant || 1) - 1, isMix = vv % 2 === 1, stalk = vv < 2;
@@ -382,6 +389,6 @@
 
   // a hen not bought yet: her outline in dashed pencil, (x, y) = feet
   function drawHenGhost(g, x, y, alpha, facing) { const f = facing < 0 ? -1 : 1; dashed(g, HEN_BODY.map(p => [x + (p[0] - 18) * f, y + p[1] - 30]), PAL.ink, 1.4, 4073, alpha, [4, 4], true); dashed(g, [[x - 1 * f, y - 5], [x - 1 * f, y]], PAL.ink, 1.4, 4074, alpha, [2, 2]); dashed(g, [[x + 4 * f, y - 5], [x + 4 * f, y]], PAL.ink, 1.4, 4075, alpha, [2, 2]); }
-  A.G8 = { setRes: k => { RK = k || 1; }, setApple: k => { APPLE_LOOK = k === 'mix' ? 'mix' : 'red'; }, C, TREE, HEN_BODY, drawHenGhost, drawTree, treeCrownRect, treeApplePos, drawTreeApples, drawApple, groundApplePos, drawGroundApples, HEN_LOOKS, HEN_POSES, drawHen, drawNest, drawEgg,
+  A.G8 = { setRes: k => { RK = k || 1; }, setApple: k => { APPLE_LOOK = k === 'red' ? 'red' : 'mix'; }, C, TREE, HEN_BODY, drawHenGhost, drawTree, treeCrownRect, treeApplePos, drawTreeApples, drawApple, groundApplePos, drawGroundApples, HEN_LOOKS, HEN_POSES, drawHen, drawNest, drawEgg,
     OVEN, drawOven, drawOvenGhost, ovenDotPos, drawOvenDots, drawBakeTag, ovenTagXY, drawOvenFire, fireFrame, drawOvenLight, drawZopf, drawWaehe, dashed };
 })(typeof window !== 'undefined' ? window : globalThis);

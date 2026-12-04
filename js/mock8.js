@@ -2,7 +2,8 @@
  * Owns: ?mock=v8 (bible-v8 §I + §J): the v8 art mockup as static, hand-placed scenes. No econ changes: the garden (tree, hens, nest, oven) is mock state in S.vis.g8.
  *   scene 1 alp day (oven loaded milk + egg + apple: 3 dots, Apfelwähe tag, Kessi tags beside it), 3 alp night (furnace), 4 alp evening (ghost labels),
  *   5 hut open (bakes on the shelf, HOFLADEN board), 6 sprite sheet at 3x, 7 alp day: milk + egg loaded, "No apples: shake the tree". (2 = tree B, dropped by §J.)
- *   &apple=red|mix (§K): the flag-red apple (default) or the §D old apple with a red cheek.
+ *   &apple=mix|red (§K, §L): the half-red apple (default) or the flag-red one. &tree=1..4 (§L): the v2 tree scaled 1.1..1.4 and lifted.
+ *   &mstyle=1..4 (§L, read by layers.js): four renderings of the default Lenzerhorn.
  *   Inert in normal play: every hook is behind MOCK8 (core.js).
  * Exports (shared classic-script scope): mockLayout mockGhosts mockStart mockDraw mockSheet
  * Consumes events: none
@@ -52,10 +53,10 @@ function mockState(sc) {
   return st;
 }
 function mockStart() {
-  const sc = MOCK8.scene; A.G8.setApple(QS.get('apple')); // §K: &apple=red (default) | mix, the two apple looks side by side
+  const sc = MOCK8.scene; A.G8.setApple(QS.get('apple')); // §L: &apple=mix (default) | red, the two apple looks side by side
   if (sc === 6) return;
   devState(mockState(sc));
-  const tree = MOCK8.tree || (sc === 2 ? 'B' : 'A');
+  const tq = QS.get('tree'), tree = MOCK8.tree || (/^[1-4]$/.test(tq || '') ? tq : sc === 2 ? 'B' : 'A');
   const day = sc === 1 || sc === 2 || sc === 7;
   S.vis.g8 = {
     tree, apples: sc === 4 ? 3 : 4, ground: sc === 4 || sc === 7 ? 0 : sc === 1 ? 1 : 2, eggs: sc === 3 ? 1 : sc === 4 ? 0 : sc === 7 ? 1 : 2,

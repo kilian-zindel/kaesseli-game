@@ -1,6 +1,6 @@
 /* Kässeli client: js/layers.js
  * Owns: pre-rendered landscape layers (far, Lenzerhorn, ridge, hill+barn, gravel+hut), build sprites, door, Kässeli box, coins, note cards, rain, title.
- * Exports (shared classic-script scope): ensureLayers blitLayer cached drawBuild dashedCow drawDoor drawBox drawCoins noteCard drawRain drawTitle drawNightWash drawDawnTint (+ ?mtn=b horn)
+ * Exports (shared classic-script scope): ensureLayers blitLayer cached drawBuild dashedCow drawDoor drawBox drawCoins noteCard drawRain drawTitle drawNightWash drawDawnTint (+ ?mtn=b|d..g horns, ?mstyle=1..4 renderings of the default horn)
  * Consumes events: none (pure drawing)
  */
 'use strict';
@@ -66,7 +66,7 @@ function drawHorn(g) {
   if (ART_MTN === 'e') return drawHornE(g);
   if (ART_MTN === 'f') return drawHornF(g);
   if (ART_MTN === 'g') return drawHornG(g);
-  if (ART_MTN !== 'old') return drawHornC(g);
+  if (ART_MTN !== 'old') return ART_MSTYLE ? drawHornStyle(g, ART_MSTYLE) : drawHornC(g);
   const L = lay(), h = L.horn, P = HORN.map(p => [h.x + p[0] * h.w, h.y + p[1] * h.h]);
   const rock = mix(PAL.stone, PAL.paper, .18), face = mix(PAL.stone, PAL.ink, .14);
   gfill(g, P, rock, 21, { amp: 1.6, blobs: 10 });
@@ -259,6 +259,79 @@ function drawHornG(g) {
   // the shadowed east flank (as the default)
   A.plane(g, P, [[0, 0], [.05, .02], [.3, .33], [.62, .5], [1.7, 1.1], [1.7, 1.9], [.12, 1.9], [.06, .6]].map(at), C.face, 22);
   hornFieldsC(g, h, P, ridgeYOf(ridge), [[-.04, 8, 30, 96, -.14, null], [.15, 9, 26, 84, .18, null], [.3, 3, 34, 8, .03, null], [.66, 6, 18, 34, .34, null]], [0, 2, 5, 4]);
+  hornCross(g, h.x, h.y);
+}
+// ---- v8 §L style options for the DEFAULT silhouette (?mstyle=1..4): same HORN_C shape and shadow plane, only the rendering changes.
+// 1 soft fields: a few larger flat snow fields with rounded paper-cut edges, no shard streaks.
+// 2 bare: a thin cap on the summit only; the rock in two calm flat tones (no mottle).
+// 3 backdrop: rock and snow pulled toward the paper (low contrast, warm off-white snow), so the horn sits back.
+// 4 ridge bands: snow lying along the ridges as a few broad bands, the rock with the barn's flat stone patches (paper mottle).
+const ART_MSTYLE = (() => { try { const v = new URLSearchParams(location.search).get('mstyle'); return /^[1-4]$/.test(v || '') ? +v : 0; } catch (e) { return 0; } })();
+const HORN_C_SHADE = [[0, 0], [.05, .02], [.3, .33], [.62, .5], [1.7, 1.1], [1.7, 1.9], [.12, 1.9], [.06, .6]];
+// a snow field draped from the skyline between x0..x1 (horn widths): rock kept above it = rim px: a number, or [mean, spread, seed, min]: a bare
+// rock crest of uneven width, never thinner than min (so it reads as rock, not as an outline; below min the snow runs up to the skyline).
+// Lower edge = depth(f) px under the crest.
+function drapeField(h, ry, x0, x1, rim, depth, n) {
+  const top = [], bot = [], R = typeof rim === 'number' ? () => rim : f => { const r = rim[0] + rim[1] * A.jit(rim[2], 7, f * 3); return r >= rim[3] ? r : -3; }; // -3: tucked over the skyline (clipped)
+  for (let k = 0; k <= n; k++) { const f = k / n, x = h.x + lerp(x0, x1, f) * h.w, y = ry(x), r = R(f); top.push([x, y + r]); bot.push([x, y + Math.max(r, 0) + Math.max(1.5, depth(f))]); }
+  return top.concat(bot.reverse());
+}
+// a rounded lower edge: an envelope closing both ends (pinch .5: rounded elliptic ends, no points), plus soft lobes [centre 0..1, px, width]
+const lobes = (base, L, pinch) => f => { let d = base * Math.pow(Math.sin(f * Math.PI), pinch || .5); L.forEach(([c, a, w]) => { d += a * Math.exp(-Math.pow((f - c) / (w || .12), 2)) * Math.sin(f * Math.PI); }); return d; };
+// the snow pieces (absolute coords), then again in the shaded snow tone inside the shadow plane
+function hornSnowAbs(g, P, pieces, shade, col, colSh, o) {
+  g.save(); A.pathOf(g, A.lumpyPts(P, 21, 1.2, true), true); g.clip();
+  pieces.forEach((pc, i) => gfill(g, pc, col, o.seed + i, { amp: o.amp, step: o.step, mottle: false }));
+  A.lumpy(g, shade, o.seed + 50, 1.4); g.clip();
+  pieces.forEach((pc, i) => gfill(g, pc, colSh, o.seed + i, { amp: o.amp, step: o.step, mottle: false, brush: false }));
+  g.restore();
+}
+function drawHornStyle(g, st) {
+  const h = lay().horn, at = hornAt(h), ridge = smoothRidge(HORN_C, 8).map(at), P = ridge.concat([at([1.6, 1.8]), at([-.9, 1.8])]), ry = ridgeYOf(ridge);
+  const shade = HORN_C_SHADE.map(at);
+  const C = st === 3
+    ? { rock: mix(PAL.stone, PAL.paper, .42), face: mix(PAL.stone, PAL.paper, .24), snow: mix(PAL.paper, PAL.stone, .16), snowSh: mix(PAL.paper, PAL.stone, .34) }
+    : { rock: mix(PAL.stone, PAL.paper, .18), face: mix(PAL.stone, PAL.ink, .14), snow: mix(PAL.paper, PAL.stone, .1), snowSh: mix(PAL.paper, PAL.stone, .3) }; // snow a touch greyer than the paper sky, so a cap still has a skyline
+  gfill(g, P, C.rock, 21, st === 2 || st === 3 ? { amp: 1.2, mottle: false } : { amp: 1.2, blobs: 10 });
+  // a flat stone slab (the oven's patches, bigger): a parallelogram leaning down the slope, (c) centre, w x h px
+  const slab = (c, w, hh, i) => { const sk = (c[0] < h.x ? -.5 : .55) * hh, j = (hsh(i, 1, 530) - .5) * 10; return [[c[0] - w / 2 + sk, c[1] - hh / 2 + j], [c[0] + w / 2 + sk, c[1] - hh / 2 - j], [c[0] + w / 2 - sk, c[1] + hh / 2], [c[0] - w / 2 - sk, c[1] + hh / 2]]; };
+  if (st === 4) { // the barn's paper mottle: a few big flat stone patches, +-5% value, matte
+    g.save(); A.pathOf(g, A.lumpyPts(P, 21, 1.2, true), true); g.clip();
+    [[-.42, .62, 70, 30], [-.12, .4, 56, 34], [.1, .78, 80, 26], [-.62, .9, 60, 22], [.36, .5, 64, 22], [.7, .66, 70, 24], [1.0, .8, 60, 20], [-.25, .95, 70, 20]].forEach((p, i) => {
+      g.fillStyle = i % 2 ? mix(C.rock, PAL.paper, .08) : mix(C.rock, PAL.ink, .07); const c = at([p[0], p[1]]);
+      A.lumpy(g, slab(c, p[2], p[3], i), 520 + i, 2.4, 12); g.fill();
+    });
+    g.restore();
+  }
+  A.plane(g, P, shade, C.face, 22);
+  if (st === 4) { // the same patches carry on, darker, inside the shadow plane
+    g.save(); A.pathOf(g, A.lumpyPts(P, 21, 1.2, true), true); g.clip(); A.lumpy(g, shade, 25, 1.4); g.clip();
+    [[.22, .52, 60, 26], [.5, .78, 76, 24], [.9, .95, 70, 22], [.14, .9, 50, 30]].forEach((p, i) => {
+      g.fillStyle = i % 2 ? mix(C.face, PAL.paper, .07) : mix(C.face, PAL.ink, .08); const c = at([p[0], p[1]]);
+      A.lumpy(g, slab(c, p[2], p[3], i + 9), 540 + i, 2.4, 12); g.fill();
+    });
+    g.restore();
+  }
+  let pieces = [];
+  if (st === 1) pieces = [
+    drapeField(h, ry, -.2, .16, [10, 12, 601, 5], lobes(34, [[.4, 20, .14], [.72, 12, .1]]), 28), // the summit snowfield, two soft lobes
+    drapeField(h, ry, -.47, -.28, [10, 12, 602, 5], lobes(18, [[.5, 6]]), 16),                     // a west-shoulder field
+    drapeField(h, ry, .25, .45, [10, 12, 603, 5], lobes(20, [[.45, 8]]), 16),                       // the shoulder ledges
+    drapeField(h, ry, .58, .8, [10, 12, 604, 5], lobes(16, [[.55, 6]]), 16)
+  ];
+  else if (st === 2) pieces = [drapeField(h, ry, -.09, .1, [-3, 0, 611, 0], lobes(12, [[.42, 6, .2]]), 18)];
+  else if (st === 3) pieces = [
+    drapeField(h, ry, -.2, .16, [-3, 0, 601, 0], lobes(30, [[.4, 16, .14], [.72, 10, .1]]), 28),
+    drapeField(h, ry, .25, .45, [-3, 0, 603, 0], lobes(16, [[.45, 6]]), 16),
+    drapeField(h, ry, .58, .8, [-3, 0, 604, 0], lobes(13, [[.55, 5]]), 16)
+  ];
+  else pieces = [ // broad bands lying along the ridges, broken at the notches
+    drapeField(h, ry, -.52, -.03, [9, 10, 621, 6], lobes(34, [[.3, 8, .1], [.72, 12, .1]], .45), 32),
+    drapeField(h, ry, -.01, .215, [9, 10, 622, 6], lobes(32, [[.35, 12, .14]], .45), 24),
+    drapeField(h, ry, .275, .57, [9, 10, 623, 6], lobes(24, [[.5, 8, .14]], .45), 26),
+    drapeField(h, ry, .61, .88, [9, 10, 624, 6], lobes(20, [[.4, 6, .14]], .45), 22)
+  ];
+  hornSnowAbs(g, P, pieces, shade, C.snow, C.snowSh, { seed: 600 + st * 20, amp: st === 4 ? 1.4 : 1.8, step: 10 });
   hornCross(g, h.x, h.y);
 }
 function drawMid(g) {
