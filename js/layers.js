@@ -62,6 +62,10 @@ const HORN = [[-1, 1], [-.86, .9], [-.7, .78], [-.58, .66], [-.47, .56], [-.37, 
   [.03, .025], [.07, .09], [.1, .08], [.135, .15], [.18, .2], [.22, .19], [.26, .27], [.34, .38], [.44, .47], [.56, .58], [.7, .7], [.84, .8], [1, .92], [1.1, 1.8], [-1.1, 1.8]];
 function drawHorn(g) {
   if (ART_MTN === 'b') return drawHornB(g);
+  if (ART_MTN === 'd') return drawHornD(g);
+  if (ART_MTN === 'e') return drawHornE(g);
+  if (ART_MTN === 'f') return drawHornF(g);
+  if (ART_MTN === 'g') return drawHornG(g);
   if (ART_MTN !== 'old') return drawHornC(g);
   const L = lay(), h = L.horn, P = HORN.map(p => [h.x + p[0] * h.w, h.y + p[1] * h.h]);
   const rock = mix(PAL.stone, PAL.paper, .18), face = mix(PAL.stone, PAL.ink, .14);
@@ -126,16 +130,22 @@ function drawHornC(g) {
   // the one shadow plane: the east flank under the summit rib and the shoulder
   A.plane(g, P, [[h.x, h.y], [h.x + h.w * .05, h.y + h.h * .02], [h.x + h.w * .3, h.y + h.h * .33], [h.x + h.w * .62, h.y + h.h * .5], [h.x + h.w * 1.7, h.y + h.h * 1.1],
     [h.x + h.w * 1.7, h.y + h.h * 1.9], [h.x + h.w * .12, h.y + h.h * 1.9], [h.x + h.w * .06, h.y + h.h * .6]], face, 22);
-  const ridgeY = x => { for (let i = 1; i < ridge.length; i++) if (ridge[i][0] >= x) { const a = ridge[i - 1], b = ridge[i]; return lerp(a[1], b[1], (x - a[0]) / ((b[0] - a[0]) || 1)); } return ridge[ridge.length - 1][1]; };
+  const ridgeY = ridgeYOf(ridge);
+  // [x (horn widths), drop below the ridge px, top width px, length px, lean (dx per dy), gap [from, to] (0..1) or null]
+  hornFieldsC(g, h, P, ridgeY, [[-.04, 8, 30, 96, -.14, [.56, .66]], [-.22, 12, 18, 58, -.34, null], [.15, 9, 26, 84, .18, [.6, .7]], [.42, 8, 16, 44, .28, null],
+    [.66, 6, 18, 34, .34, null], [.3, 3, 34, 8, .03, null], [.74, 3, 26, 7, .04, null], [.012, 2, 12, 5, 0, null]], [0, 1, 2, 3, 4, 5, 6, 7]);
+  hornCross(g, h.x, h.y);
+}
+function ridgeYOf(ridge) { return x => { for (let i = 1; i < ridge.length; i++) if (ridge[i][0] >= x) { const a = ridge[i - 1], b = ridge[i]; return lerp(a[1], b[1], (x - a[0]) / ((b[0] - a[0]) || 1)); } return ridge[ridge.length - 1][1]; }; }
+function hornCross(g, x, y) { A.stroke(g, [[x, y - 2], [x, y - 16]], PAL.ink, 1.6, 41); A.stroke(g, [[x - 5, y - 11], [x + 5, y - 11]], PAL.ink, 1.4, 42); }
+// the v6.1 snowfields (gully streaks + ledge patches); ids keep each field's seed so subsets look the same as in the full set
+function hornFieldsC(g, h, P, ridgeY, fields, ids) {
   g.save(); A.pathOf(g, A.lumpyPts(P, 21, 1.2, true), true); g.clip();
   // late-summer snowfields: lying in the gullies, wide at the top, tapering irregularly downhill; some broken in two;
   // a few flat patches on the ledges. Paper-white with a slightly grey shaded east side.
   const snow = mix(PAL.paper, PAL.stone, .05), snowSh = mix(PAL.paper, PAL.stone, .3);
-  // [x (horn widths), drop below the ridge px, top width px, length px, lean (dx per dy), gap [from, to] (0..1) or null]
-  const fields = [[-.04, 8, 30, 96, -.14, [.56, .66]], [-.22, 12, 18, 58, -.34, null], [.15, 9, 26, 84, .18, [.6, .7]], [.42, 8, 16, 44, .28, null],
-    [.66, 6, 18, 34, .34, null], [.3, 3, 34, 8, .03, null], [.74, 3, 26, 7, .04, null], [.012, 2, 12, 5, 0, null]];
-  fields.forEach(([gx, drop, tw, len, lean, gap], i) => {
-    const x0 = h.x + gx * h.w, y0 = ridgeY(x0) + drop, N = 9, sd = 300 + i * 13;
+  fields.forEach(([gx, drop, tw, len, lean, gap], n) => {
+    const i = ids[n], x0 = h.x + gx * h.w, y0 = ridgeY(x0) + drop, N = 9, sd = 300 + i * 13;
     const edge = (f0, f1) => {
       const L = [], R = [];
       for (let k = 0; k <= N; k++) { const f = f0 + (f1 - f0) * k / N, flat = len < 12;
@@ -155,7 +165,101 @@ function drawHornC(g) {
     });
   });
   g.restore();
-  A.stroke(g, [[h.x, h.y - 2], [h.x, h.y - 16]], PAL.ink, 1.6, 41); A.stroke(g, [[h.x - 5, h.y - 11], [h.x + 5, h.y - 11]], PAL.ink, 1.4, 42);
+}
+// ---- v8 comparison variants (?mtn=d|e|f|g). Same palette, flat and matte, summit cross kept.
+// Shared: rock tones, a horn-relative mapper, and two-tone snow (paper white, a grey version inside the shadow plane).
+const MTN_ROCK = () => ({ lit: mix(PAL.stone, PAL.paper, .3), rock: mix(PAL.stone, PAL.paper, .18), face: mix(PAL.stone, PAL.ink, .14),
+  snow: mix(PAL.paper, PAL.stone, .05), snowSh: mix(PAL.paper, PAL.stone, .3) });
+function hornAt(h) { return p => [h.x + p[0] * h.w, h.y + p[1] * h.h]; }
+// pieces: horn-relative polygons; shade: horn-relative shadow polygon (or null); amp: edge wobble;
+// rim: px of bare rock kept above the snow along the skyline, so a snow cap never melts into the paper sky
+function hornClip(g, P, rim) { A.pathOf(g, A.lumpyPts(P, 21, 1.2, true), true); g.clip(); A.pathOf(g, P.map(p => [p[0], p[1] + rim]), true); g.clip(); }
+function hornSnow(g, P, at, pieces, shade, amp, seed, rim) {
+  const C = MTN_ROCK();
+  g.save(); hornClip(g, P, rim || 0);
+  pieces.forEach((pc, i) => gfill(g, pc.map(at), C.snow, seed + i, { amp, mottle: false }));
+  if (shade) {
+    A.lumpy(g, shade.map(at), seed + 50, 1.4); g.clip();
+    pieces.forEach((pc, i) => gfill(g, pc.map(at), C.snowSh, seed + i, { amp, mottle: false, brush: false }));
+  }
+  g.restore();
+}
+// ?mtn=d: a tall, slender single horn, steeper and higher than the default; snow as three big calm fields.
+const HORN_D = [[-.62, 1.02], [-.5, .84], [-.4, .64], [-.31, .45], [-.23, .28], [-.15, .13], [-.08, .01], [-.035, -.08], [0, -.13], [.035, -.11],
+  [.08, -.03], [.125, .08], [.16, .17], [.2, .22], [.245, .25], [.29, .32], [.37, .46], [.48, .64], [.62, .84], [.8, 1.04]];
+function drawHornD(g) {
+  const h = lay().horn, at = hornAt(h), C = MTN_ROCK();
+  const P = smoothRidge(HORN_D, 6).map(at).concat([at([.95, 1.8]), at([-.75, 1.8])]);
+  gfill(g, P, C.rock, 21, { amp: 1.1, blobs: 8 });
+  // the east face: one shadow plane from the summit down the south rib
+  const shade = [[0, -.13], [.04, -.1], [.09, .2], [.11, .5], [.07, 1.9], [1.2, 1.9], [1.2, -.3]];
+  A.plane(g, P, shade.map(at), C.face, 22);
+  hornSnow(g, P, at, [
+    // the summit cap, draped further down the west side
+    [[-.3, -.4], [.3, -.4], [.1, .0], [.03, .06], [-.07, .08], [-.17, .14]],
+    // a broad ledge field across the west face, sloping down to the left
+    [[-.3, .5], [-.17, .42], [-.04, .37], [.09, .35], [.11, .4], [-.01, .44], [-.14, .5], [-.26, .58]],
+    // a lower field on the east face
+    [[.12, .68], [.22, .62], [.34, .6], [.42, .68], [.32, .72], [.2, .75]]
+  ], shade, .8, 400, 6);
+  hornCross(g, h.x, h.y - .13 * h.h);
+}
+// ?mtn=e: a broad low massif, rounded summit, one snow cap: a calm backdrop.
+const HORN_E = [[-1.05, 1.02], [-.85, .76], [-.64, .5], [-.44, .3], [-.26, .16], [-.12, .09], [0, .07], [.14, .09], [.3, .15], [.46, .22],
+  [.62, .27], [.8, .33], [1.0, .47], [1.22, .72], [1.45, 1.02]];
+function drawHornE(g) {
+  const h = lay().horn, at = hornAt(h), C = MTN_ROCK();
+  const ridge = smoothRidge(HORN_E, 8).map(at), P = ridge.concat([at([1.6, 1.8]), at([-1.2, 1.8])]);
+  gfill(g, P, C.rock, 21, { amp: 1, blobs: 8 });
+  const shade = [[0, .07], [.06, .08], [.16, .4], [.3, .8], [.36, 1.9], [1.8, 1.9], [1.8, .0]];
+  A.plane(g, P, shade.map(at), C.face, 22);
+  // one snow cap: follows the ridge, thickest at the summit, a soft two-lobed lower edge
+  const ry = ridgeYOf(ridge), x0 = -.44, x1 = .56, top = [], bot = [];
+  for (let k = 0; k <= 24; k++) {
+    const f = k / 24, xr = lerp(x0, x1, f), x = h.x + xr * h.w, y = ry(x), env = Math.pow(Math.sin(f * Math.PI), .7);
+    top.push([xr, (y - 8 - h.y) / h.h]);
+    const d = 2 + env * (28 + 14 * Math.exp(-Math.pow((f - .32) / .1, 2)) + 9 * Math.exp(-Math.pow((f - .64) / .08, 2)));
+    bot.push([xr, (y + d - h.y) / h.h]);
+  }
+  hornSnow(g, P, at, [top.concat(bot.reverse())], shade, .7, 410, 6);
+  hornCross(g, h.x, ry(h.x));
+}
+// ?mtn=f: two peaks joined by a saddle; rock as three flat paper-cut tones (lit west faces, mid, shadowed east faces).
+const HORN_F = [[-.78, 1.02], [-.6, .74], [-.44, .5], [-.3, .3], [-.17, .14], [-.07, .04], [0, 0], [.07, .05], [.16, .15], [.26, .25], [.36, .31],
+  [.45, .32], [.53, .27], [.6, .2], [.67, .14], [.73, .17], [.82, .27], [.98, .46], [1.18, .72], [1.42, 1.02]];
+function drawHornF(g) {
+  const h = lay().horn, at = hornAt(h), C = MTN_ROCK();
+  const P = HORN_F.map(at).concat([at([1.6, 1.8]), at([-.9, 1.8])]);
+  gfill(g, P, C.rock, 21, { amp: .7, blobs: 6 });
+  // lit west faces of both peaks: straight cuts down the ribs
+  A.plane(g, P, [[0, 0], [-.04, .3], [-.14, .7], [-.22, 1.9], [-1.2, 1.9], [-1.2, -.2]].map(at), C.lit, 23);
+  A.plane(g, P, [[.67, .14], [.62, .42], [.54, .74], [.5, 1.9], [.4, 1.9], [.42, .6], [.45, .33]].map(at), C.lit, 24);
+  // shadowed east faces: a narrow wedge under the main summit, and the neighbour's whole east side
+  const shA = [[0, 0], [.07, .05], [.2, .4], [.28, .8], [.3, 1.9], [.08, 1.9], [.04, .5]];
+  const shB = [[.67, .14], [1.8, .14], [1.8, 1.9], [.72, 1.9], [.7, .7], [.7, .38]];
+  A.plane(g, P, shA.map(at), C.face, 25); A.plane(g, P, shB.map(at), C.face, 26);
+  const cap = [[-.3, -.3], [.3, -.3], [.14, .14], [.07, .11], [.02, .16], [-.06, .12], [-.12, .17]];
+  const cap2 = [[.5, -.2], [.9, -.2], [.77, .24], [.72, .22], [.68, .27], [.62, .23], [.57, .27]];
+  const sad = [[.33, .3], [.45, .31], [.53, .27], [.52, .33], [.45, .37], [.37, .35]];
+  hornSnow(g, P, at, [cap, cap2, sad], null, .5, 420, 5);
+  // the snow on the shadowed faces in the grey snow tone
+  g.save(); hornClip(g, P, 5);
+  [shA, shB].forEach((sh, j) => { g.save(); A.lumpy(g, sh.map(at), 25 + j + 3, 1.4); g.clip();
+    [cap, cap2, sad].forEach((pc, i) => gfill(g, pc.map(at), C.snowSh, 420 + i, { amp: .5, mottle: false, brush: false })); g.restore(); });
+  g.restore();
+  hornCross(g, h.x, h.y);
+}
+// ?mtn=g: the v6.1 default simplified: same silhouette, two big rock planes, half the snow pieces.
+function drawHornG(g) {
+  const h = lay().horn, at = hornAt(h), C = MTN_ROCK();
+  const ridge = smoothRidge(HORN_C, 8).map(at), P = ridge.concat([at([1.6, 1.8]), at([-.9, 1.8])]);
+  gfill(g, P, C.rock, 21, { amp: 1.2, blobs: 8 });
+  // the lit west face, down the left rib
+  A.plane(g, P, [[0, 0], [-.06, .4], [-.2, .8], [-.3, 1.9], [-1.2, 1.9], [-1.2, -.2]].map(at), C.lit, 23);
+  // the shadowed east flank (as the default)
+  A.plane(g, P, [[0, 0], [.05, .02], [.3, .33], [.62, .5], [1.7, 1.1], [1.7, 1.9], [.12, 1.9], [.06, .6]].map(at), C.face, 22);
+  hornFieldsC(g, h, P, ridgeYOf(ridge), [[-.04, 8, 30, 96, -.14, null], [.15, 9, 26, 84, .18, null], [.3, 3, 34, 8, .03, null], [.66, 6, 18, 34, .34, null]], [0, 2, 5, 4]);
+  hornCross(g, h.x, h.y);
 }
 function drawMid(g) {
   const L = lay(), y = L.midY, c = mix(PAL.sage, PAL.paper, .45), c2 = mix(PAL.sage, PAL.paper, .25);

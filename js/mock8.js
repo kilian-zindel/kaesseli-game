@@ -2,6 +2,7 @@
  * Owns: ?mock=v8 (bible-v8 §I + §J): the v8 art mockup as static, hand-placed scenes. No econ changes: the garden (tree, hens, nest, oven) is mock state in S.vis.g8.
  *   scene 1 alp day (oven loaded milk + egg + apple: 3 dots, Apfelwähe tag, Kessi tags beside it), 3 alp night (furnace), 4 alp evening (ghost labels),
  *   5 hut open (bakes on the shelf, HOFLADEN board), 6 sprite sheet at 3x, 7 alp day: milk + egg loaded, "No apples: shake the tree". (2 = tree B, dropped by §J.)
+ *   &apple=red|mix (§K): the flag-red apple (default) or the §D old apple with a red cheek.
  *   Inert in normal play: every hook is behind MOCK8 (core.js).
  * Exports (shared classic-script scope): mockLayout mockGhosts mockStart mockDraw mockSheet
  * Consumes events: none
@@ -51,7 +52,8 @@ function mockState(sc) {
   return st;
 }
 function mockStart() {
-  const sc = MOCK8.scene; if (sc === 6) return;
+  const sc = MOCK8.scene; A.G8.setApple(QS.get('apple')); // §K: &apple=red (default) | mix, the two apple looks side by side
+  if (sc === 6) return;
   devState(mockState(sc));
   const tree = MOCK8.tree || (sc === 2 ? 'B' : 'A');
   const day = sc === 1 || sc === 2 || sc === 7;
@@ -150,8 +152,8 @@ function mockSheet() {
   let x0 = 760;
   A.gfill(ctx, [[x0 - 40, 70], [x0 + 660, 66], [x0 + 664, 176], [x0 - 44, 180]], PAL.sage, 4090, { amp: 1.5, blobs: 5 });
   A.drawSprite(ctx, 'egg', x0, 140, { seed: 870, scale: K }); cap('egg', x0, 162);
-  A.drawSprite(ctx, 'apple', x0 + 90, 140, { seed: 830, scale: K }); cap('apple (tree)', x0 + 90, 162);
-  A.shadow(ctx, x0 + 190, 140, 19, 5, 7); A.drawSprite(ctx, 'apple', x0 + 190, 140, { seed: 851, scale: K, rot: .9 }); cap('apple (ground)', x0 + 190, 162);
+  G.drawApple(ctx, x0 + 90, 140, { seed: 830, scale: K, tree: true }); cap('apple (tree)', x0 + 90, 162);
+  A.shadow(ctx, x0 + 190, 140, 19, 5, 7); G.drawApple(ctx, x0 + 190, 140, { seed: 851, scale: K, rot: .9 }); cap('apple (ground)', x0 + 190, 162);
   ctx.save(); ctx.translate(x0 + 360, 120); ctx.scale(K, K); G.drawNest(ctx, 0, 0, 3); ctx.restore(); cap('nest, 3 eggs', x0 + 360, 162);
   ctx.save(); ctx.translate(x0 + 560, 120); ctx.scale(K, K); G.drawNest(ctx, 0, 0, 0); ctx.restore(); cap('nest, empty', x0 + 560, 162);
   A.drawSprite(ctx, 'zopf', x0 + 100, 330, { seed: 975, scale: K }); cap('Zopf', x0 + 100, 352);
