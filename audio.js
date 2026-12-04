@@ -8,9 +8,7 @@
  * silent no-op before init() or without WebAudio, and never throws.
  *
  * v8 garden calls (client: au(fn, ...args) -> KAudio[fn](...args)):
- *   au('sfx', 'mrrp')            Frank, random variant; au('sfx', 'mrrp', 0|1) picks "mrrp" | "mrr-rp?"
- *   au('sfx', 'cluck')           hen tap/hop (one or two "buk")
- *   au('sfx', 'eggSong')         dawn, an egg came: quiet cluck run + "ba-GAWK"
+ *   au('sfx', 'mrrp' | 'cluck' | 'eggSong')   v8.1: CUT, silent no-ops (safe to call)
  *   au('sfx', 'shake')           tree tapped: leaf rustle (then one appleThud per falling apple, staggered by the client)
  *   au('sfx', 'appleThud')       one apple lands on grass; au('sfx', 'appleThud', 'hard') on wood/the pile
  *   au('sfx', 'ovenTock')        load into and take out of the oven
@@ -839,56 +837,25 @@
     },
 
     /* v8 garden. All soft, warm, under the night crickets; never above a cow bell. */
-    mrrp: function (t, v, k) {   // Frank: a small rolled chirp going up. k 0 = "mrrp", 1 = "mrr-rp?" (longer, two-step)
-      k = k === 0 || k === 1 ? k : (Math.random() < 0.5 ? 0 : 1);
-      var d = jit(k ? 0.36 : 0.24), f0 = jit(k ? 330 : 370), end = t + d + 0.1;
-      var out = G(0, N.sfxIn), lp = F('lowpass', 480, 0.6, out), am = G(0.6, lp);
-      var b1 = F('bandpass', jit(820), 2.2, am), g2 = G(0.45, am), b2 = F('bandpass', jit(1750), 4, g2);
-      var o = O('sawtooth', f0 * 0.86, t, end); o.connect(b1); o.connect(b2);
-      if (k) {
-        o.frequency.setValueAtTime(f0 * 0.86, t); o.frequency.linearRampToValueAtTime(f0 * 0.95, t + d * 0.5);
-        o.frequency.exponentialRampToValueAtTime(f0 * 1.42, t + d * 0.92);
-      } else o.frequency.exponentialRampToValueAtTime(f0 * 1.33, t + d * 0.9);
-      // the rolled r: a 25 Hz tremolo that lets go before the end
-      var tr = O('sine', jit(25, 0.06), t, end), tg = G(0); tr.connect(tg); tg.connect(am.gain);
-      tg.gain.setValueAtTime(0.38, t); tg.gain.setTargetAtTime(0, t + d * (k ? 0.55 : 0.6), 0.03);
-      // the "m": the mouth opens
-      lp.frequency.setValueAtTime(480, t); lp.frequency.exponentialRampToValueAtTime(2600, t + d * 0.35);
-      ahr(out.gain, t, v, 0.035, d * 0.55, d * 0.4);
-      if (k) { out.gain.setTargetAtTime(v * 0.45, t + d * 0.5, 0.012); out.gain.setTargetAtTime(v, t + d * 0.58, 0.015); }
-      var b = nz(t, d, { f: jit(1400), q: 1.1 }); ahr(b.g.gain, t, v * 0.05, 0.04, d * 0.4, d * 0.4);
+    // v8.1: the animal voices are cut (the human: silence beats a bad animal). Kept as silent no-ops so client calls stay harmless.
+    mrrp: function () {},
+    cluck: function () {},
+    eggSong: function () {},
+    shake: function (t, v) {   // a short soft leaf rustle: filtered noise, a gentle swell, nothing tonal
+      var d = jit(0.42, 0.08);
+      var a = nz(t, d, { f: jit(1100), fEnd: jit(850), q: 0.6 }); grains(a.g.gain, t, d - 0.1, 34, v * 0.3, 0.014);
+      var s = nz(t, d, { f: jit(750), q: 0.5 }); ahr(s.g.gain, t, v * 0.25, d * 0.4, 0.03, d * 0.5);
     },
-    cluck: function (t, v) {   // a hen: "buk", sometimes "buk-buk"
-      var two = Math.random() < 0.6, f0 = jit(290);
-      cluck1(t, v, f0, jit(0.075));
-      if (two) cluck1(t + jit(0.13, 0.08), v * 0.8, f0 * jit(0.94, 0.02), jit(0.07));
-    },
-    eggSong: function (t, v) {   // dawn, an egg: a run of clucks speeding up, then "ba-GAWK", off by the barn
-      var out = G(1, N.sfxIn), lp = F('lowpass', 1900, 0.5, out), n = 4 + Math.floor(Math.random() * 3);
-      var tt = t, gap = jit(0.24), f0 = jit(280);
-      for (var k = 0; k < n; k++) {
-        cluck1(tt, v * (0.6 + 0.4 * k / n) * jit(1, 0.08), f0 * (1 + 0.03 * k) * jit(1, 0.02), jit(0.07), lp);
-        tt += gap; gap = Math.max(0.12, gap * 0.86);
-      }
-      cluck1(tt + 0.05, v * 0.75, f0 * 1.05, 0.06, lp);
-      cluck1(tt + 0.17, v, f0 * 1.45, jit(0.3), lp, 0.75);   // the long one, falling
-    },
-    shake: function (t, v) {   // branches swaying: a swell of leaves, a twig knock
-      var d = jit(0.75, 0.08);
-      var a = nz(t, d, { f: jit(1300), fEnd: jit(1000), q: 0.6 }); grains(a.g.gain, t, d - 0.12, 46, v * 0.35, 0.012);
-      var s = nz(t, d, { f: jit(900), q: 0.7 }); ahr(s.g.gain, t, v * 0.22, d * 0.35, 0.05, d * 0.55);
-      var w = nz(t, d, { type: 'lowpass', f: jit(320), q: 0.7, kind: 'brown' }); ahr(w.g.gain, t, v * 0.5, d * 0.3, 0.05, d * 0.6);
-      knock(t + jit(0.05, 0.3), v * 0.3, 520, 4, 0.05);
-    },
-    appleThud: function (t, v, surf) {   // one apple lands. surf 'grass' (default, lower and duller) | 'hard'
+    appleThud: function (t, v, surf) {   // one apple lands. surf 'grass' (default: low, round, soft) | 'hard' (the pile: a bit drier)
       var hard = surf === 'hard', pj = jit(1);
       if (hard) {
-        tone(t, { f: 190 * pj, fEnd: 140 * pj, dur: 0.07, g: v * 0.8, att: 0.003 });
-        knock(t, v * 0.45, 650 * pj, 4, 0.045);
+        tone(t, { f: 175 * pj, fEnd: 125 * pj, dur: 0.06, g: v * 0.8, att: 0.004 });
+        tone(t, { f: 350 * pj, fEnd: 250 * pj, dur: 0.03, g: v * 0.15, att: 0.004 });
+        knock(t, v * 0.35, 600 * pj, 3, 0.03);
       } else {
-        tone(t, { f: 120 * pj, fEnd: 72 * pj, dur: 0.09, g: v * 0.9, att: 0.004 });
-        var n = nz(t, 0.08, { type: 'lowpass', f: 330 * pj, q: 0.7 }); perc(n.g.gain, t, v * 0.6, 0.004, 0.07);
-        var gr = nz(t, 0.06, { f: 1300 * pj, q: 0.8 }); perc(gr.g.gain, t, v * 0.06, 0.006, 0.04);   // the grass gives
+        tone(t, { f: 140 * pj, fEnd: 85 * pj, dur: 0.12, g: v * 0.9, att: 0.008 });
+        tone(t, { f: 280 * pj, fEnd: 170 * pj, dur: 0.06, g: v * 0.2, att: 0.008 });   // a little body small speakers can carry
+        var n = nz(t, 0.1, { type: 'lowpass', f: 260 * pj, q: 0.7 }); perc(n.g.gain, t, v * 0.5, 0.008, 0.08);
       }
     },
     ovenTock: function (t, v) {   // a clay oven door: a stone tock with a little body
@@ -904,33 +871,22 @@
       var p = nz(t + 0.1, 0.3, { f: jit(1700), q: 0.9 }); grains(p.g.gain, t + 0.1, 0.24, 14, v * 0.22, 0.006);
       var s = nz(t + 0.1, 0.3, { f: jit(1000), q: 0.7 }); ahr(s.g.gain, t + 0.1, v * 0.08, 0.05, 0.08, 0.12);
     },
-    munch: function (t, v, cow) {   // a cow eats an apple: a crunch, two wet chews; with a cow index, then her bell
-      [0, jit(0.3), jit(0.58)].forEach(function (dt, k) {
-        var th = t + dt, a = v * (k ? 0.6 - k * 0.1 : 1), d = jit(0.09, 0.15);
-        var c = nz(th, d, { f: jit(k ? 900 : 1300), q: 1 }); grains(c.g.gain, th, d, k ? 6 : 12, a * 0.5, 0.006);
-        tone(th, { f: jit(140), fEnd: 95, dur: 0.07, g: a * 0.5, att: 0.006 });
-        var w = nz(th, 0.1, { type: 'lowpass', f: jit(450), q: 0.7 }); perc(w.g.gain, th, a * 0.3, 0.01, 0.08);
-      });
-      if (typeof cow === 'number' && cow >= 0) cowStrike(cow | 0, t + jit(1.0, 0.05), 0.4, 2600, 1, N.sfx);
+    munch: function (t, v, cow) {   // a cow slowly chews an apple: 3-4 muffled crunches; with a cow index, then her bell
+      var out = G(1, N.sfxIn), lp = F('lowpass', 1100, 0.5, out), n = 3 + (Math.random() < 0.5 ? 1 : 0), tt = t;
+      for (var k = 0; k < n; k++) {
+        var a = v * (k ? 0.75 - k * 0.08 : 0.9) * jit(1, 0.06), d = jit(0.11, 0.15);
+        var c = nz(tt, d, { f: jit(k ? 700 : 850), q: 0.9 }, lp); grains(c.g.gain, tt + 0.01, d, k ? 7 : 10, a * 0.45, 0.008);
+        tone(tt, { f: jit(120), fEnd: 90, dur: 0.08, g: a * 0.4, att: 0.012 }, lp);
+        var w = nz(tt, 0.12, { type: 'lowpass', f: jit(380), q: 0.7 }, lp); ahr(w.g.gain, tt, a * 0.3, 0.02, 0.02, 0.08);
+        tt += jit(0.42, 0.1);
+      }
+      if (typeof cow === 'number' && cow >= 0) cowStrike(cow | 0, tt + jit(0.35, 0.1), 0.4, 2600, 1, N.sfx);
     }
   };
-  // one hen "buk": a short sawtooth through two beak formants, pitch dropping
-  function cluck1(t, v, f0, d, dest, drop) {
-    var out = G(0, dest || N.sfxIn), lp = F('lowpass', 2600, 0.6, out);
-    var b1 = F('bandpass', jit(950), 1.6, lp), g2 = G(0.4, lp), b2 = F('bandpass', jit(1750), 2.5, g2);
-    var o = O('sawtooth', f0 * 1.15, t, t + d * 2 + 0.08); o.connect(b1); o.connect(b2);
-    o.frequency.exponentialRampToValueAtTime(f0 * (drop || 0.85), t + d);
-    // linear onset (an exponential one snaps in its last ms), then a smooth fall
-    var att = d > 0.15 ? 0.03 : 0.014;
-    out.gain.setValueAtTime(0, t); out.gain.linearRampToValueAtTime(v, t + att);
-    if (d > 0.15) out.gain.setValueAtTime(v, t + d * 0.4);
-    out.gain.setTargetAtTime(0, d > 0.15 ? t + d * 0.4 : t + att, d / 3.5);
-    var n = nz(t, 0.03, { f: jit(1200), q: 1.2 }, out); perc(n.g.gain, t, 0.12, 0.006, 0.025);   // beak (out carries v)
-  }
 
   /* v8: the oven fire, a quiet loop while lit. Low warm breath, a soft roar, sparse crackles and the odd resin pop.
    * Everything runs through one gain that fades in/out (tau 0.35 s / 0.4 s), so start and stop never click. */
-  var FIRE_LV = 0.25;
+  var FIRE_LV = 0.085;   // v8.1: follows the night bed down 9 dB, stays under the crickets
   function fireStart(t) {
     var H = { on: true, next: t + 0.15, srcs: [] };
     H.g = G(0, N.sfxIn);
@@ -979,7 +935,7 @@
                 tip: 1.8, note: 2.21, pin: 0.6, nail: 0.5, build: 1.25, spoil: 0.5, overflow: 0.5, tidy: 0.88,
                 skip: 0.67, refuse: 0.68, slip: 1.3, cowTap: 1, chalk: 1.3, can: 2.4, dawnBell: 1.0, signFlip: 2.4, wagon: 1.4, pour: 1.0, press: 0.8, wheel: 1.6,
                 attiHum: 0.13, starTick: 5.0, starBell: 0.8, cowLeave: 0.5,
-                mrrp: 0.21, cluck: 0.2, eggSong: 0.12, shake: 0.3, appleThud: 0.15, ovenTock: 0.4, bakeOut: 0.22, munch: 0.45 };   // v8: pre-comp peaks <= -13 dBFS, loud50 <= -23 (soft bell: -10..-13 / -20..-21)
+                mrrp: 0.21, cluck: 0.2, eggSong: 0.12, shake: 1.0, appleThud: 0.25, ovenTock: 0.4, bakeOut: 0.22, munch: 0.45 };   // v8: pre-comp peaks <= -13 dBFS, loud50 <= -23 (soft bell: -10..-13 / -20..-21)
 
   function horn(t, v) {   // Postauto: C#5 E5 A5, far, the Lenzerhorn answers
     v = v == null ? 1 : v;
@@ -1065,7 +1021,7 @@
     title:   { music: 1.4,  ambience: 1.4,  bells: 0.9,  door: 18000 },
     morning: { music: 1.2,  ambience: 1.8,  bells: 1.3,  door: 18000 },
     day:     { music: 1.3,  ambience: 1.6,  bells: 1.3,  door: 6000 },
-    night:   { music: 0,    ambience: 1.6,  bells: 0,    door: 6000 },
+    night:   { music: 0,    ambience: 0.55, bells: 0,    door: 6000 },   // v8.1: was 1.6 (unchanged since v7); the human: WAY too loud
     dusk:    { music: 1,    ambience: 0.5,  bells: 0.7,  door: 18000 },
     heli:    { music: 0.25, ambience: 1.2,  bells: 0.9,  door: 18000 },
     end:     { music: 1,    ambience: 0.4,  bells: 0.6,  door: 18000 }
