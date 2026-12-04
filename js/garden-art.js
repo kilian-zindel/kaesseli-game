@@ -37,14 +37,14 @@
   // ------------------------------------------------------------ the old apple tree (ONE). Local coords: trunk base = (0, 0) = alp (880, 652)
   // crown: three ellipses (abs (850,535) (808,556) (918,548) around the trunk base (880,652)), one fill, flat-ish wavy underside.
   // §L: the ORIGINAL mock v2 crown (variant A = 1.35x §D's crown about its main ellipse, lifted 48 px). Bare: no branches, leaves or detail.
-  // Options '1'..'4' (the mock's &tree=N): the same tree scaled uniformly by s (crown, trunk width and fork) about the main ellipse,
+  // Options '1'..'4' (the mock's &tree=N; round 2: '3' is the default, 'A' = mock v2): the same tree scaled uniformly by s (crown, trunk width and fork) about the main ellipse,
   // its underside lifted `up` px above v2's (the top rises by up + the growth: 1 ~ +24, 2 ~ +44, 3 ~ +63, 4 ~ +83 px),
   // so it still hangs a little over the Kessi lean-to and the fence's left end (a bigger lift floats it off them: a lollipop). B = the old .78 §D study.
   const TREE = { base: [880, 652], box: [460, 440], org: [240, 420], ell: [[-30, -117, 72, 50], [-72, -96, 40, 32], [38, -104, 46, 38]], clipY: -64,
     opt: { A: [1, 0], 1: [1.1, 10], 2: [1.2, 16], 3: [1.3, 22], 4: [1.4, 28] },
     // the five apple spots (fill order 1..5) as x in v2's local coords: along the flat underside, clear of the trunk and the fork
     spots: [[-112, .5], [-80, .6], [26, .55], [62, .62], [96, .5]] };
-  const tVar = v => v === 'B' ? 'B' : TREE.opt[v] ? String(v) : 'A';
+  const tVar = v => v === 'B' ? 'B' : TREE.opt[v] ? String(v) : '3'; // §L round 2: option 3 is the default ('A' = mock v2)
   // k: crown scale vs §D, s: uniform scale vs v2, lift: px the crown is raised (scaling is about the main ellipse, so the underside stays put + up)
   function tParam(v) {
     v = tVar(v); if (v === 'B') return { k: .78, s: 1, lift: 0, tk: 1, lk: .78 };
@@ -103,7 +103,7 @@
   // (x, y) = trunk base; o: {variant 'A'|'B'|'1'..'4', sway: -1..1 (the shake: 2 frames, a small lean of the whole tree)}
   function drawTree(g, x, y, o) { o = o || {}; return A.drawSprite(g, 'tree', x, y, { res: RK, seed: 800, variant: TV[tVar(o.variant)], rot: (o.sway || 0) * .02 }); }
   // the crown's box in alp space, (x, y) = trunk base (label checks)
-  function treeCrownRect(x, y, v) { const P = crownGeom(v || 'A').lp, xs = P.map(p => p[0]), ys = P.map(p => p[1]); return { x: x + Math.min(...xs), y: y + Math.min(...ys), w: Math.max(...xs) - Math.min(...xs), h: Math.max(...ys) - Math.min(...ys) }; }
+  function treeCrownRect(x, y, v) { const P = crownGeom(v).lp, xs = P.map(p => p[0]), ys = P.map(p => p[1]); return { x: x + Math.min(...xs), y: y + Math.min(...ys), w: Math.max(...xs) - Math.min(...xs), h: Math.max(...ys) - Math.min(...ys) }; }
   // the lowest point of the painted crown edge at local x
   function crownEdgeY(x, v) {
     const P = crownGeom(v).lp; let best = -1e9;

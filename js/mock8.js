@@ -2,7 +2,7 @@
  * Owns: ?mock=v8 (bible-v8 §I + §J): the v8 art mockup as static, hand-placed scenes. No econ changes: the garden (tree, hens, nest, oven) is mock state in S.vis.g8.
  *   scene 1 alp day (oven loaded milk + egg + apple: 3 dots, Apfelwähe tag, Kessi tags beside it), 3 alp night (furnace), 4 alp evening (ghost labels),
  *   5 hut open (bakes on the shelf, HOFLADEN board), 6 sprite sheet at 3x, 7 alp day: milk + egg loaded, "No apples: shake the tree". (2 = tree B, dropped by §J.)
- *   &apple=mix|red (§K, §L): the half-red apple (default) or the flag-red one. &tree=1..4 (§L): the v2 tree scaled 1.1..1.4 and lifted.
+ *   &apple=mix|red (§K, §L): the half-red apple (default) or the flag-red one. &tree=1..4 (§L): the v2 tree scaled 1.1..1.4 and lifted (3 = default; 0 = v2).
  *   &mstyle=1..4 (§L, read by layers.js): four renderings of the default Lenzerhorn.
  *   Inert in normal play: every hook is behind MOCK8 (core.js).
  * Exports (shared classic-script scope): mockLayout mockGhosts mockStart mockDraw mockSheet
@@ -56,7 +56,7 @@ function mockStart() {
   const sc = MOCK8.scene; A.G8.setApple(QS.get('apple')); // §L: &apple=mix (default) | red, the two apple looks side by side
   if (sc === 6) return;
   devState(mockState(sc));
-  const tq = QS.get('tree'), tree = MOCK8.tree || (/^[1-4]$/.test(tq || '') ? tq : sc === 2 ? 'B' : 'A');
+  const tq = QS.get('tree'), tree = MOCK8.tree || (/^[1-4]$/.test(tq || '') ? tq : tq === '0' ? 'A' : sc === 2 ? 'B' : '3'); // §L round 2: option 3 by default, &tree=0 = mock v2
   const day = sc === 1 || sc === 2 || sc === 7;
   S.vis.g8 = {
     tree, apples: sc === 4 ? 3 : 4, ground: sc === 4 || sc === 7 ? 0 : sc === 1 ? 1 : 2, eggs: sc === 3 ? 1 : sc === 4 ? 0 : sc === 7 ? 1 : 2,
@@ -88,7 +88,8 @@ function mockDraw(layer) {
       if (g8.hens.length < 3) G.drawHenGhost(ctx, 335, 748 + dy, .8, 1);
     }
   }
-  if (layer === 'tree') {
+  // the tree in the builds layer (§L round 2): BEHIND the Kessi (beam, posts, chimney, smoke, cauldron, tags, gauge dots), in front of the fence
+  if (layer === 'builds') {
     const T0 = Al.tree;
     G.drawTree(ctx, T0.x, T0.y + dy, { variant: g8.tree });
     G.drawTreeApples(ctx, T0.x, T0.y + dy, g8.apples, g8.tree);

@@ -266,7 +266,9 @@ function drawHornG(g) {
 // 2 bare: a thin cap on the summit only; the rock in two calm flat tones (no mottle).
 // 3 backdrop: rock and snow pulled toward the paper (low contrast, warm off-white snow), so the horn sits back.
 // 4 ridge bands: snow lying along the ridges as a few broad bands, the rock with the barn's flat stone patches (paper mottle).
-const ART_MSTYLE = (() => { try { const v = new URLSearchParams(location.search).get('mstyle'); return /^[1-4]$/.test(v || '') ? +v : 0; } catch (e) { return 0; } })();
+// Round 2 (human liked 1, and 3's lower contrast): 5 = 1 with the summit field up to the skyline, contrast between 1 and 3; 6 = 5 a touch
+// more contrast; 7 = one big summit cap flowing down in soft tongues + 2 shoulder fields; 8 = ?mtn=b's rounded ridge caps, calm unmottled rock.
+const ART_MSTYLE = (() => { try { const v = new URLSearchParams(location.search).get('mstyle'); return /^[1-8]$/.test(v || '') ? +v : 0; } catch (e) { return 0; } })();
 const HORN_C_SHADE = [[0, 0], [.05, .02], [.3, .33], [.62, .5], [1.7, 1.1], [1.7, 1.9], [.12, 1.9], [.06, .6]];
 // a snow field draped from the skyline between x0..x1 (horn widths): rock kept above it = rim px: a number, or [mean, spread, seed, min]: a bare
 // rock crest of uneven width, never thinner than min (so it reads as rock, not as an outline; below min the snow runs up to the skyline).
@@ -289,10 +291,17 @@ function hornSnowAbs(g, P, pieces, shade, col, colSh, o) {
 function drawHornStyle(g, st) {
   const h = lay().horn, at = hornAt(h), ridge = smoothRidge(HORN_C, 8).map(at), P = ridge.concat([at([1.6, 1.8]), at([-.9, 1.8])]), ry = ridgeYOf(ridge);
   const shade = HORN_C_SHADE.map(at);
-  const C = st === 3
-    ? { rock: mix(PAL.stone, PAL.paper, .42), face: mix(PAL.stone, PAL.paper, .24), snow: mix(PAL.paper, PAL.stone, .16), snowSh: mix(PAL.paper, PAL.stone, .34) }
-    : { rock: mix(PAL.stone, PAL.paper, .18), face: mix(PAL.stone, PAL.ink, .14), snow: mix(PAL.paper, PAL.stone, .1), snowSh: mix(PAL.paper, PAL.stone, .3) }; // snow a touch greyer than the paper sky, so a cap still has a skyline
-  gfill(g, P, C.rock, 21, st === 2 || st === 3 ? { amp: 1.2, mottle: false } : { amp: 1.2, blobs: 10 });
+  // tones (PAL mixes): 1/2/4 full contrast, 3 pulled to the paper; 5..8 (§L round 2) in between. Where a field runs up to the skyline the snow
+  // is a cool stone-grey white (.18..2 stone), clearly apart from the warm paper sky, so the summit keeps its edge without an outline.
+  const CS = {
+    3: [mix(PAL.stone, PAL.paper, .42), mix(PAL.stone, PAL.paper, .24), mix(PAL.paper, PAL.stone, .16), mix(PAL.paper, PAL.stone, .34)],
+    5: [mix(PAL.stone, PAL.paper, .3), mix(PAL.stone, PAL.paper, .06), mix(PAL.paper, PAL.stone, .2), mix(PAL.paper, PAL.stone, .35)],
+    6: [mix(PAL.stone, PAL.paper, .24), mix(PAL.stone, PAL.ink, .05), mix(PAL.paper, PAL.stone, .18), mix(PAL.paper, PAL.stone, .32)],
+    7: [mix(PAL.stone, PAL.paper, .3), mix(PAL.stone, PAL.paper, .06), mix(PAL.paper, PAL.stone, .2), mix(PAL.paper, PAL.stone, .35)],
+    8: [mix(PAL.stone, PAL.paper, .27), mix(PAL.stone, PAL.paper, .02), mix(PAL.paper, PAL.stone, .2), mix(PAL.paper, PAL.stone, .35)]
+  }[st] || [mix(PAL.stone, PAL.paper, .18), mix(PAL.stone, PAL.ink, .14), mix(PAL.paper, PAL.stone, .1), mix(PAL.paper, PAL.stone, .3)]; // snow a touch greyer than the paper sky
+  const C = { rock: CS[0], face: CS[1], snow: CS[2], snowSh: CS[3] };
+  gfill(g, P, C.rock, 21, st === 2 || st === 3 || st === 8 ? { amp: 1.2, mottle: false } : { amp: 1.2, blobs: st >= 5 ? 7 : 10 });
   // a flat stone slab (the oven's patches, bigger): a parallelogram leaning down the slope, (c) centre, w x h px
   const slab = (c, w, hh, i) => { const sk = (c[0] < h.x ? -.5 : .55) * hh, j = (hsh(i, 1, 530) - .5) * 10; return [[c[0] - w / 2 + sk, c[1] - hh / 2 + j], [c[0] + w / 2 + sk, c[1] - hh / 2 - j], [c[0] + w / 2 - sk, c[1] + hh / 2], [c[0] - w / 2 - sk, c[1] + hh / 2]]; };
   if (st === 4) { // the barn's paper mottle: a few big flat stone patches, +-5% value, matte
@@ -324,6 +333,23 @@ function drawHornStyle(g, st) {
     drapeField(h, ry, -.2, .16, [-3, 0, 601, 0], lobes(30, [[.4, 16, .14], [.72, 10, .1]]), 28),
     drapeField(h, ry, .25, .45, [-3, 0, 603, 0], lobes(16, [[.45, 6]]), 16),
     drapeField(h, ry, .58, .8, [-3, 0, 604, 0], lobes(13, [[.55, 5]]), 16)
+  ];
+  else if (st === 5 || st === 6) pieces = [ // style 1, the summit field running right up to the skyline
+    drapeField(h, ry, -.2, .16, [-3, 0, 601, 0], lobes(34, [[.4, 20, .14], [.72, 12, .1]]), 28),
+    drapeField(h, ry, -.47, -.28, [10, 12, 602, 5], lobes(18, [[.5, 6]]), 16),
+    drapeField(h, ry, .25, .45, [10, 12, 603, 5], lobes(20, [[.45, 8]]), 16),
+    drapeField(h, ry, .58, .8, [10, 12, 604, 5], lobes(16, [[.55, 6]]), 16)
+  ];
+  else if (st === 7) pieces = [ // one big summit cap, its lower edge flowing down in three soft tongues, and two shoulder fields
+    drapeField(h, ry, -.27, .23, [-3, 0, 701, 0], lobes(30, [[.27, 30, .08], [.55, 38, .09], [.8, 22, .07]]), 40),
+    drapeField(h, ry, .28, .45, [10, 12, 703, 5], lobes(18, [[.45, 7]]), 16),
+    drapeField(h, ry, .6, .79, [10, 12, 704, 5], lobes(14, [[.55, 5]]), 16)
+  ];
+  else if (st === 8) pieces = [ // ?mtn=b's calm rounded caps: snow lying ON the ridge (to the skyline), thickest mid-patch, short gully tails
+    drapeField(h, ry, -.22, .13, [-3, 0, 801, 0], lobes(22, [[.36, 20, .1], [.74, 12, .08]], .6), 28),
+    drapeField(h, ry, -.55, -.37, [-3, 0, 802, 0], lobes(13, [[.55, 12, .1]], .6), 16),
+    drapeField(h, ry, .23, .44, [-3, 0, 803, 0], lobes(14, [[.3, 8, .1], [.7, 14, .1]], .6), 18),
+    drapeField(h, ry, .57, .76, [-3, 0, 804, 0], lobes(12, [[.48, 10, .1]], .6), 16)
   ];
   else pieces = [ // broad bands lying along the ridges, broken at the notches
     drapeField(h, ry, -.52, -.03, [9, 10, 621, 6], lobes(34, [[.3, 8, .1], [.72, 12, .1]], .45), 32),
