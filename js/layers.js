@@ -66,7 +66,7 @@ function drawHorn(g) {
   if (ART_MTN === 'e') return drawHornE(g);
   if (ART_MTN === 'f') return drawHornF(g);
   if (ART_MTN === 'g') return drawHornG(g);
-  if (ART_MTN !== 'old') return ART_MSTYLE ? drawHornStyle(g, ART_MSTYLE) : drawHornC(g);
+  if (ART_MTN !== 'old') return ART_MSTYLE ? drawHornStyle(g, ART_MSTYLE) : drawHornC(g); // default: mstyle 5
   const L = lay(), h = L.horn, P = HORN.map(p => [h.x + p[0] * h.w, h.y + p[1] * h.h]);
   const rock = mix(PAL.stone, PAL.paper, .18), face = mix(PAL.stone, PAL.ink, .14);
   gfill(g, P, rock, 21, { amp: 1.6, blobs: 10 });
@@ -268,7 +268,7 @@ function drawHornG(g) {
 // 4 ridge bands: snow lying along the ridges as a few broad bands, the rock with the barn's flat stone patches (paper mottle).
 // Round 2 (human liked 1, and 3's lower contrast): 5 = 1 with the summit field up to the skyline, contrast between 1 and 3; 6 = 5 a touch
 // more contrast; 7 = one big summit cap flowing down in soft tongues + 2 shoulder fields; 8 = ?mtn=b's rounded ridge caps, calm unmottled rock.
-const ART_MSTYLE = (() => { try { const v = new URLSearchParams(location.search).get('mstyle'); return /^[1-8]$/.test(v || '') ? +v : 0; } catch (e) { return 0; } })();
+const ART_MSTYLE = (() => { try { const v = new URLSearchParams(location.search).get('mstyle'); return /^[0-8]$/.test(v || '') ? +v : 5; } catch (e) { return 5; } })(); // §L round 3: 5 is the default; &mstyle=0 = the v6.1 streaks
 const HORN_C_SHADE = [[0, 0], [.05, .02], [.3, .33], [.62, .5], [1.7, 1.1], [1.7, 1.9], [.12, 1.9], [.06, .6]];
 // a snow field draped from the skyline between x0..x1 (horn widths): rock kept above it = rim px: a number, or [mean, spread, seed, min]: a bare
 // rock crest of uneven width, never thinner than min (so it reads as rock, not as an outline; below min the snow runs up to the skyline).

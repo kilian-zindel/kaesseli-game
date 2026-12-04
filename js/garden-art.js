@@ -43,7 +43,17 @@
   const TREE = { base: [880, 652], box: [460, 440], org: [240, 420], ell: [[-30, -117, 72, 50], [-72, -96, 40, 32], [38, -104, 46, 38]], clipY: -64,
     opt: { A: [1, 0], 1: [1.1, 10], 2: [1.2, 16], 3: [1.3, 22], 4: [1.4, 28] },
     // the five apple spots (fill order 1..5) as x in v2's local coords: along the flat underside, clear of the trunk and the fork
-    spots: [[-112, .5], [-80, .6], [26, .55], [62, .62], [96, .5]] };
+    spots: [[-112, .5], [-80, .6], [26, .55], [62, .62], [96, .5]],
+    // options 1..4: apple 1 moves right of the Kessi beam's end, apple 2 between the limbs (the left lobe now sits on the beam: no room under it)
+    spotsO: [[-84, .5], [-31, .6], [26, .55], [62, .62], [96, .5]],
+    // §L round 3: the Kessi lean-to beam's top edge in tree-local coords (alp (540,502) -> (764,524), trunk base (880,652)); options 1..4 keep
+    // their crown's lower-left edge BEAM_GAP px above it (the Kessi is drawn on top of the tree, so the crown must not reach under it)
+    beam: [-340, -150, -116, -128], beamGap: 4 };
+  // the lowest the crown may reach at local x (options only): above the beam, easing back to free a little past the beam's end
+  function beamLimit(x) {
+    const b = TREE.beam, top = b[1] + (Math.min(x, b[2]) - b[0]) * (b[3] - b[1]) / (b[2] - b[0]) - TREE.beamGap;
+    return x <= b[2] ? top : top + (x - b[2]) * 2;
+  }
   const tVar = v => v === 'B' ? 'B' : TREE.opt[v] ? String(v) : '3'; // §L round 2: option 3 is the default ('A' = mock v2)
   // k: crown scale vs §D, s: uniform scale vs v2, lift: px the crown is raised (scaling is about the main ellipse, so the underside stays put + up)
   function tParam(v) {
@@ -69,9 +79,14 @@
       if (y > wave) y = wave;
       pts.push([x, y]);
     }
-    const seed = 803 + (v === 'B' ? 7 : 0), amp = 5 * k, step = 14 * k;
-    // the outline gfill will actually paint (same seed, amp, step): the apples tuck under its real edge
-    return (geomMemo[v] = { pts, clipY, k, s: P.s, tk: P.tk, lk: P.lk, seed, amp, step, lp: A.lumpyPts(pts, seed, amp, true, step) });
+    const seed = 803 + (v === 'B' ? 7 : 0), amp = 5 * k, step = 14 * k, beam = v !== 'A' && v !== 'B';
+    // options: the left lobe tucks up above the Kessi beam: the base outline is held a lump's depth higher, then the painted (lumpy) edge is
+    // clamped as a safety, so the edge stays lumpy and never dips onto the beam
+    if (beam) pts.forEach(p => { p[1] = Math.min(p[1], beamLimit(p[0]) - amp * .6); });
+    let lp = A.lumpyPts(pts, seed, amp, true, step);
+    if (beam) lp = lp.map(p => [p[0], Math.min(p[1], beamLimit(p[0]))]);
+    // the outline gfill will actually paint (drawn with amp 0 from lp): the apples tuck under its real edge
+    return (geomMemo[v] = { pts, clipY, k, s: P.s, tk: P.tk, lk: P.lk, seed, amp, step, lp });
   }
   function drawTreeBody(g, v) {
     const G = crownGeom(v), tk = G.tk, s = G.s, X = p => p.map(q => [q[0] * tk, q[1] * (q[2] ? 1 : s)]);
@@ -89,7 +104,7 @@
       gfill(g, tr, C.trunk, 815, { amp: .8, blobs: 3 });
       plane(g, tr, X([[3, 6], [12, 6], [4, -66], [-1, -66]]), C.trunkD, 816);
     };
-    const cp = gfill(g, G.pts, C.crown, G.seed, { amp: G.amp, step: G.step, blobs: 11 });
+    const cp = gfill(g, G.lp, C.crown, G.seed, { amp: 0, step: G.step, blobs: 11 }); // G.lp: the lumpy outline, precomputed (amp 0 adds none)
     // the one plane: lower right of the crown
     const py = G.clipY - 28 * G.k, kx = x => -30 + (x + 30) * G.k;
     g.save(); A.pathOf(g, cp, true); g.clip();
@@ -116,7 +131,7 @@
   const APPLE_H = 11, TREE_APPLE_SC = 1.15;
   // §K: apples hang under the crown, only on green, each half to two-thirds hidden by the crown's lumpy edge: the spot's anchor (bottom centre)
   function treeApplePos(i, variant) {
-    const v = tVar(variant), sp = TREE.spots[i], x = v === 'B' ? sp[0] * .6 : -30 + (sp[0] + 30) * tParam(v).s;
+    const v = tVar(variant), sp = (v === 'A' || v === 'B' ? TREE.spots : TREE.spotsO)[i], x = v === 'B' ? sp[0] * .6 : -30 + (sp[0] + 30) * tParam(v).s;
     return [x, crownEdgeY(x, v) + APPLE_H * TREE_APPLE_SC * (1 - sp[1])];
   }
   // the apples first, then the tree once more, clipped to a small box round each apple: the crown's own lumpy edge (with its plane
