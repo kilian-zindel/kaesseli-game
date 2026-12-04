@@ -136,11 +136,12 @@
   }
   // the apples first, then the tree once more, clipped to a small box round each apple: the crown's own lumpy edge (with its plane
   // and mottle, exactly as painted) covers the top of each apple, so it peeks out from under the green. sway: as drawTree's.
-  function drawTreeApples(g, x, y, n, variant, sway) {
+  // pop (optional, v8 half 2: a new apple at dawn): {i, k} = apple i drawn at scale k (0..1, about its hanging point)
+  function drawTreeApples(g, x, y, n, variant, sway, pop) {
     n = Math.min(5, n | 0); if (!n) return;
     const v = tVar(variant), ps = [];
     g.save(); g.translate(x, y); if (sway) g.rotate(sway * .02);
-    for (let i = 0; i < n; i++) { const p = treeApplePos(i, v); ps.push(p); drawApple(g, p[0], p[1], { seed: 820 + i, rot: (hsh(i, 3, 821) - .5) * .4, scale: TREE_APPLE_SC, tree: true }); }
+    for (let i = 0; i < n; i++) { const p = treeApplePos(i, v); ps.push(p); const pk = pop && pop.i === i ? Math.max(0, pop.k) : 1; if (pk > 0) drawApple(g, p[0], p[1] - APPLE_H * TREE_APPLE_SC * (1 - pk) * .5, { seed: 820 + i, rot: (hsh(i, 3, 821) - .5) * .4, scale: TREE_APPLE_SC * pk, tree: true }); }
     g.beginPath(); ps.forEach(p => g.rect(p[0] - 11, p[1] - 24, 22, 26)); g.clip();
     drawTree(g, 0, 0, { variant: v });
     g.restore();
@@ -173,7 +174,7 @@
   }
 
   // ------------------------------------------------------------ hens (box 36 x 30, anchor .5, 1, facing right), 3 looks x stand / peck (2 frames) / run / roost
-  const HEN_LOOKS = { Rosa: 0, Fini: 1, Gret: 2 }, HEN_POSES = { stand: 0, peck1: 1, peck2: 2, run: 3, roost: 4 };
+  const HEN_LOOKS = { Rosa: 0, Fini: 1, Gret: 2 }, HEN_POSES = { stand: 0, peck1: 1, peck2: 2, run: 3, roost: 4, step: 5 }; // step (v8 half 2): the walk's second frame, legs apart, body as stand
   const HEN_COL = [mix(PAL.barn, PAL.ochre, .45), mix(PAL.paper, PAL.stone, .06), mix(PAL.stone, PAL.paper, .5)];
   const HEN_BODY = [[3, 6], [9, 14], [16, 12], [24, 8], [27, 3], [31, 6], [30, 11], [33, 17], [28, 24], [16, 25], [8, 20]];
   function drawHenBody(g, seed, look, pose) {
@@ -191,7 +192,7 @@
     let P = HEN_BODY.map(p => p.slice()), hx = 0, hy = 0, rot = 0;
     if (pose === 1 || pose === 2) { hx = pose === 1 ? 1 : 2; hy = pose === 1 ? 3 : 5; [4, 5, 6].forEach(i => { P[i][0] += hx; P[i][1] += hy; }); P[3][0] += hx * .5; P[3][1] += hy * .5; }
     // legs (behind the body): two 2 px quads; run = apart
-    const legs = pose === 3 ? [[17, 24, 12, 30], [22, 24, 27, 30]] : [[17, 24, 17, 30], [22, 24, 22, 30]];
+    const legs = pose === 3 ? [[17, 24, 12, 30], [22, 24, 27, 30]] : pose === 5 ? [[17, 24, 14, 30], [22, 24, 25, 30]] : [[17, 24, 17, 30], [22, 24, 22, 30]];
     legs.forEach((l, i) => gfill(g, [[l[0] - 1, l[1]], [l[0] + 1, l[1]], [l[2] + 1, l[3]], [l[2] - 1, l[3]]], C.leg, sd + 10 + i, { amp: .1, mottle: false, brush: false }));
     g.save();
     if (pose === 3) { rot = 8 * Math.PI / 180; g.translate(19, 25); g.rotate(rot); g.translate(-19, -25); }

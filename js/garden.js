@@ -2,23 +2,28 @@
  * Owns: the v8 garden on the alp (bible-v8 §B, §D, §F, §J, §L, §M): the Backofen (owned, built pop, three dots, tonight's bake tag, the learner's red-pencil note),
  *   its night (ingredients hop into the mouth, the furnace) and dawn (the bake hops onto the wagon); the old apple tree with its hanging apples, the ground apples,
  *   the nest and eggs, the hens (static stand-ins until their life lands), rot fades, the day slip on the alp.
+ *   v8 half 2: the shake (tree tap: two-frame sway, apples fall and bounce), ground apples by uid, tap/drag apples and eggs into the oven, an apple to a cow, Ätti's garden hints.
  * Exports (shared classic-script scope): drawAlpBuilds drawYard drawOvenLabels drawGardenNight drawDaySlip ovenTargets ovenDropRect ovenTap ovenDotTap ovenDrop gardenNight gardenDawn gardenFresh
- * Consumes events: ovenIn ovenOut baked sour(where oven) rot egg grew henArrives (bought ofen / huhn via day.js buy)
+ *   gardenTargets treeTap applesTap nestTap appleDropAt eggDropAt feedCow cowMouth gardenHints drawGardenHint groundPosOf
+ * Consumes events: ovenIn ovenOut baked sour(where oven) rot egg grew henArrives shaken fed (bought ofen / huhn via day.js buy)
  */
 'use strict';
 const G8 = () => A.G8;
 const OVEN_SLOTS = ['milch', 'ei', 'apfel'];
-const HEN_SPOTS = [[262, 740, 1], [346, 728, -1], [414, 748, 1]]; // where each hen stands (half 1: static; their walk comes with their life)
 const gardenPhase = () => S.phase === 'make' || S.phase === 'evening';
 function gardenCan() { return gardenPhase() && !S.busy && !S.sliding && S.view === 'alp' && S.st && S.st.lv.ofen; }
-function gardenFresh() { const v = S.vis; v.ovenT = {}; v.ovenGone = {}; v.ovenHop = null; v.lit = null; v.rots = []; v.ovenNote = null; v.treeShown = null; v.eggsShown = null; v.wagonHide = new Set(); v.henT = {}; }
+function gardenFresh() { const v = S.vis; v.ovenT = {}; v.ovenGone = {}; v.ovenHop = null; v.lit = null; v.rots = []; v.ovenNote = null; v.treeShown = null; v.eggsShown = null; v.wagonHide = new Set(); v.henT = {}; v.falls = []; v.appleHide = new Set(); v.munch = null; v.shakeT = -1e9; }
 function gv() { const v = S.vis; if (!v.rots) gardenFresh(); return v; }
 // ---------------------------------------------------------------- positions (alp space)
 function ovenB() { return lay().builds.ofen; }
 function ovenDot(slot) { const B = ovenB(); return G8().ovenDotPos(B.x, B.y, OVEN_SLOTS.indexOf(slot)); }
 function ovenDropRect() { return { x: 450, y: 520, w: 140, h: 130 }; } // bible-v8 §D: drags of a can / the wagon milk; a tap loads (§J)
 function nestEggPos(i) { const N = lay().alp.nest; return [N.x + [-9, 0, 9][Math.min(2, i)], N.y + 3]; }
-function shownTree() { const v = gv(); return v.treeShown != null ? v.treeShown : S.st.tree; }
+function shownTree() { const v = gv(); return (v.treeShown != null ? v.treeShown : S.st.tree) + v.falls.filter(f => gnow < f.t).length; } // + apples still waiting to fall
+// a ground apple's spot and tilt, by its uid (stable while older ones leave): the seeded zone x 806..900, y 660..680
+function appleNo(uid) { const n = parseInt(String(uid).replace(/\D/g, ''), 10); return isFinite(n) ? n : A.strSeed(String(uid)) % 97; }
+function groundPosOf(uid) { return G8().groundApplePos(appleNo(uid) % 61); }
+function treeSway() { const k = gnow - gv().shakeT; return k < 0 || k >= 180 ? 0 : k < 90 ? 1 : -1; } // the shake: two frames, a lean each way
 function shownEggs() { const v = gv(); return v.eggsShown != null ? v.eggsShown : S.st.eggs.length; }
 function hensHere() { const st = S.st; return (st.hens || []).filter(h => h.born <= st.day); }
 // ---------------------------------------------------------------- drawing: builds layer (before the Kessi: it sits on top of the crown, §M)
@@ -29,28 +34,60 @@ function drawAlpBuilds() {
     const wt = v.wig.oven, wig = wt && gnow - wt < 300 ? Math.sin((gnow - wt) / 30) * 3 : 0;
     ctx.save(); ctx.translate(B.x + wig, B.y + dy); ctx.scale(1 + (1 - k) * .1, Math.max(.05, k)); G.drawOven(ctx, 0, 0); ctx.restore();
   }
-  const T0 = Al.tree;
-  G.drawTree(ctx, T0.x, T0.y + dy, {});
-  G.drawTreeApples(ctx, T0.x, T0.y + dy, shownTree());
-  G.drawGroundApples(ctx, Math.min(8, st.apples.length), dy);
+  const T0 = Al.tree, sw = treeSway();
+  G.drawTree(ctx, T0.x, T0.y + dy, { sway: sw });
+  const gp = v.growT != null ? clamp((gnow - v.growT) / 250, 0, 1) : 1; // a new apple at dawn pops in (scale 0 to 1, 250 ms, with a little overshoot)
+  G.drawTreeApples(ctx, T0.x, T0.y + dy, shownTree(), undefined, sw, gp < 1 ? { i: v.growI, k: easeBack(gp) } : null);
+  drawGroundApples();
+  drawFalls();
   drawRots('back');
+}
+// the apples on the grass, each at its own spot (hidden while in flight, dragged, or falling); a refused action wiggles the pile
+function drawGroundApples() {
+  const st = S.st, v = gv(), dy = AY(), G = G8(), wt = v.wig.apples, wig = wt && gnow - wt < 300 ? Math.sin((gnow - wt) / 30) * 3 : 0;
+  const dragged = drag && drag.moved && drag.kind === 'apple' ? drag.auid : null;
+  st.apples.slice(0, 10).forEach(a => {
+    if (v.appleHide.has(a.uid) || a.uid === dragged) return;
+    const p = groundPosOf(a.uid), n = appleNo(a.uid), r = (20 + hsh(n, 3, 840) * 60) * Math.PI / 180 * (hsh(n, 4, 840) < .5 ? -1 : 1);
+    G.drawApple(ctx, p[0] + wig, p[1] + dy, { ground: true, seed: 850 + n % 7, rot: r });
+  });
+}
+// the shake: each apple drops from its spot under the crown (gravity), lands with a thud and one small bounce, staggered 90 ms
+function drawFalls() {
+  const v = gv(), dy = AY(), G = G8();
+  for (let i = v.falls.length - 1; i >= 0; i--) {
+    const f = v.falls[i], p = (gnow - f.t) / 420; if (p < 0) continue;
+    let x = f.x1, y = f.y1, rot = f.rot;
+    if (p < 1) { x = lerp(f.x0, f.x1, p); y = f.y0 + (f.y1 - f.y0) * p * p; rot = f.rot * p; }
+    else {
+      if (!f.landed) { f.landed = true; au('sfx', 'appleThud'); }
+      const q = (gnow - f.t - 420) / 240; if (q >= 1) { v.falls.splice(i, 1); v.appleHide.delete(f.uid); continue; }
+      y = f.y1 - Math.sin(q * Math.PI) * 7;
+    }
+    G.drawApple(ctx, x, y + dy, { ground: p >= 1, seed: 850 + appleNo(f.uid) % 7, rot });
+  }
 }
 // the yard (after the cans): the nest with its eggs, the hens; at night they roost by the nest
 function drawYard() {
   const st = S.st, v = gv(), dy = AY(), N = lay().alp.nest, G = G8(), hens = hensHere(); if (!G) return;
   if (st.hens.length || st.eggs.length) {
-    const n = shownEggs(), pe = v.eggT ? clamp((gnow - v.eggT) / 400, 0, 1) : 1;
-    G.drawNest(ctx, N.x, N.y + dy, pe < 1 ? Math.max(0, n - 1) : n);
+    const wt = v.wig.nest, wig = wt && gnow - wt < 300 ? Math.sin((gnow - wt) / 30) * 3 : 0;
+    const n = Math.max(0, shownEggs() - (drag && drag.moved && drag.kind === 'egg' ? 1 : 0)), pe = v.eggT ? clamp((gnow - v.eggT) / 400, 0, 1) : 1;
+    G.drawNest(ctx, N.x + wig, N.y + dy, pe < 1 ? Math.max(0, n - 1) : n);
     if (pe < 1 && n > 0) { const [x, y] = nestEggPos(n - 1); G.drawEgg(ctx, x, y + dy - Math.sin(pe * Math.PI) * 10, { seed: 871 + n - 1, scale: easeBack(pe) }); }
   }
-  if (S.phase === 'night') { roostHens(1); drawRots('yard'); return; } // and once more after the wash, pale (drawGardenNight)
-  hens.forEach((h, i) => {
-    const p = HEN_SPOTS[i % 3], t = v.henT[h.name], up = t ? clamp((gnow - t) / 520, 0, 1) : 1;
-    const x = up < 1 ? lerp(160, p[0], up) : p[0], y = (up < 1 ? lerp(800, p[1], up) - Math.sin(up * Math.PI) * 50 : p[1]) + dy; // a new hen hops off the wagon deck
-    G.drawHen(ctx, x, y, { look: h.name, pose: 'stand', facing: p[2] });
-  });
+  drawHens(); // hens.js: their life; at night they roost by the nest (and once more after the wash, pale: drawGardenNight)
   drawRots('yard');
+  drawMunch();
 }
+// a cow eats an apple (event 'fed'): it shrinks at her mouth in three bites
+function drawMunch() {
+  const m = gv().munch; if (!m) return; const p = (gnow - m.t) / 900; if (p >= 1) { gv().munch = null; return; }
+  const c = cows.find(k => k.name === m.cow); if (!c) return; const [x, y] = cowMouth(c), k = 1 - Math.floor(p * 3) / 3;
+  G8().drawApple(ctx, x, y + AY() + 4, { seed: 851, scale: 1.3 * k, rot: .4 });
+}
+// her muzzle (alp space): the cow sprite's head (box 160 x 110, anchor .5 .95), head up while she chews
+function cowMouth(c) { const h = 0, f = c.flip ? -1 : 1; return [c.x + (148 + 6 * h - 80) * c.s * f, c.y + (50 + 36 * h - 104.5) * c.s]; }
 // after the yard and the cans: the dots, tonight's bake tag, the learner's note (bible-v8 §J draw order)
 function drawOvenLabels() {
   const st = S.st; if (!st.lv.ofen) return;
@@ -80,7 +117,7 @@ function drawGardenNight() {
   const st = S.st, v = S.vis; if (!st || !v || !v.rots || S.cam >= 1 || S.phase === 'title') return;
   const G = G8(), B = ovenB(), dy = AY();
   ctx.save(); ctx.setTransform(DPR * scale, 0, 0, DPR * scale, DPR * offX, DPR * offY);
-  if (S.phase === 'night' && S.wash > 0) roostHens(.42 * clamp(S.wash / .7, 0, 1));
+  if (S.phase === 'night' && S.wash > 0) drawRoostPale(.42 * clamp(S.wash / .7, 0, 1));
   if (v.lit && S.wash > 0) { const k = G.fireFrame(gnow); G.drawOvenLight(ctx, B.x, B.y + dy, k); G.drawOvenFire(ctx, B.x, B.y + dy, k); }
   drawRots('night');
   const h = v.ovenHop; if (h) {
@@ -88,11 +125,6 @@ function drawGardenNight() {
     if (p < 1) { ctx.save(); ctx.globalAlpha *= p > .8 ? (1 - p) / .2 : 1; hopSprite(h.slot, x, y + dy, p * 2); ctx.restore(); }
   }
   ctx.restore();
-}
-// the hens asleep in a tight cluster by the nest (bible-v8 §D roost spots), Fini on the nest
-function roostHens(alpha) {
-  const R = lay().alp.roost, dy = AY(), G = G8();
-  hensHere().forEach((h, i) => { const p = R[i % 3]; ctx.save(); ctx.globalAlpha *= alpha; G.drawHen(ctx, p[0], p[1] + dy, { look: h.name, pose: 'roost', facing: i === 2 ? -1 : 1 }); ctx.restore(); });
 }
 function hopSprite(slot, x, y, rot) {
   const G = G8();
@@ -127,20 +159,24 @@ function missingLines(miss) {
   return out.slice(0, 3);
 }
 // one ingredient flies in: from where it was to its dot; the dot fills when it lands
-function ovenInFx(e, pre, k) {
+function ovenInFx(e, pre, k, at) {
   const v = gv(), d = ovenDot(e.slot), to = [d[0], d[1] - 2], dl = k * 140; let from = null, sprite = 'kanne', variant = 1, sc = .8;
   if (e.from === 'can') { const rc = v.rec[e.uid]; from = rc ? [rc.x, rc.y] : canPos(0); delete v.rec[e.uid]; }
   else if (e.from === 'wagon') { const si = Math.max(0, stacksOf(pre).findIndex(s => s.good === 'milch')), p = stackPos(si); from = [p[0], p[1] - AY()]; landOnWagon('milch', 0); }
-  else if (e.from === 'nest') { from = nestEggPos(0); sprite = 'egg'; sc = 1; }
-  else { from = G8().groundApplePos(0); sprite = 'apple'; variant = 2; sc = 1.2; }
+  else if (e.from === 'nest') { from = at || nestEggPos(0); sprite = 'egg'; sc = 1; }
+  else { // a ground apple; if it is still falling from the shake, it goes from where it is now
+    const f = v.falls.findIndex(z => z.uid === e.uid); from = at || groundPosOf(e.uid);
+    if (f >= 0) { const z = v.falls[f], p = clamp((gnow - z.t) / 420, 0, 1); if (!at) from = [lerp(z.x0, z.x1, p), z.y0 + (z.y1 - z.y0) * p * p]; v.falls.splice(f, 1); }
+    v.appleHide.delete(e.uid); sprite = 'apple'; variant = 2; sc = 1.2; }
   ahop(e.uid, sprite, from, to, sc, 60, variant, dl);
   v.ovenT[e.slot] = gnow + dl + 520;
   sleep(dl + 480).then(() => au('sfx', 'ovenTock'));
 }
-function ovenEvents(r, pre) { let k = 0; for (const e of r.events) if (e.type === 'ovenIn') ovenInFx(e, pre, k++); else unrendered(e); }
+function ovenEvents(r, pre, at) { let k = 0; for (const e of r.events) if (e.type === 'ovenIn') ovenInFx(e, pre, k++, at); else unrendered(e); }
 // tap the oven (§J): every free slot takes what is there; what is missing gets a short red-pencil note
 function ovenTap() {
   if (!gardenCan()) return false;
+  if (HINTS.cur && (HINTS.cur.k === 'h_oven' || HINTS.cur.k === 'h_tart')) HINTS.cur = null; // he showed it; she did it
   const v = gv(), pre = S.st, r = apply({ t: 'ovenLoad' });
   if (!r.ok) { ovenWiggle(); if (r.why === 'nothing' && r.missing) v.ovenNote = { lines: missingLines(r.missing), t: gnow }; return false; }
   ovenEvents(r, pre);
@@ -148,11 +184,11 @@ function ovenTap() {
   return true;
 }
 // a drag onto the oven (§F): a can (make) or one wagon milk
-function ovenDrop(from, i) {
+function ovenDrop(from, i, at) {
   if (!gardenCan()) return false;
   const pre = S.st, r = apply({ t: 'ovenIn', from, i });
   if (!r.ok) { ovenWiggle(); return false; }
-  ovenEvents(r, pre); gv().ovenNote = null; return true;
+  ovenEvents(r, pre, at); gv().ovenNote = null; return true;
 }
 function ovenWagonMilk() { const w = S.st.wagon; for (let i = w.length - 1; i >= 0; i--) if (w[i].good === 'milch') return i; return -1; }
 // tap a filled dot: that one comes back out (milk to the cans in the morning only; in the evening it stays: a wiggle)
@@ -165,7 +201,7 @@ function ovenDotTap(slot) {
     const d = ovenDot(e.slot);
     if (e.to === 'cans') { v.spawn[e.uid] = [d[0], d[1] - 10]; delete v.rec[e.uid]; au('sfx', 'can'); }
     else if (e.to === 'nest') { ahop(e.uid, 'egg', d, nestEggPos(Math.max(0, S.st.eggs.length - 1)), 1, 50); v.eggsShown = S.st.eggs.length - 1; sleep(520).then(() => { v.eggsShown = null; }); au('sfx', 'ovenTock'); }
-    else { ahop(e.uid, 'apple', d, G8().groundApplePos(S.st.apples.length - 1), 1.2, 50, 2); au('sfx', 'ovenTock'); }
+    else { appleHop(e.uid, d); au('sfx', 'ovenTock'); }
   }
   return true;
 }
@@ -181,7 +217,8 @@ async function gardenNight(pre, evs) {
     await sleep(500);
   } else if (sour) {
     const d = ovenDot('milch'); v.ovenGone.milch = 1;
-    v.rots.push({ layer: 'night', sprite: 'kanne', x: d[0], y: d[1] - 4, dx: -40, s: .6, t: gnow }); // drawn after the wash: it reads at night au('sfx', 'spoil'); await sleep(500);
+    v.rots.push({ layer: 'night', sprite: 'kanne', x: d[0], y: d[1] - 4, dx: -40, s: .6, t: gnow }); // drawn after the wash: it reads at night
+    au('sfx', 'spoil'); await sleep(500);
   }
 }
 // the dawn: rot fades (nest, ground, oven), the fire goes out and the bake hops onto the wagon, an egg, an apple on the tree, a new hen
@@ -191,7 +228,7 @@ async function gardenDawn(pre, evs) {
   for (const e of evs) if (e.type === 'rot') {
     if (e.where === 'oven') { const d = ovenDot(e.slot || (e.good === 'ei' ? 'ei' : 'apfel')); v.rots.push({ layer: 'yard', sprite: e.good === 'ei' ? 'egg' : 'apple', variant: 2, x: d[0], y: d[1], t: gnow }); }
     else if (e.where === 'nest') { const p = nestEggPos(idx.nest++); v.rots.push({ layer: 'yard', sprite: 'egg', x: p[0], y: p[1], t: gnow }); }
-    else { const p = G.groundApplePos(idx.ground++); v.rots.push({ layer: 'back', sprite: 'apple', variant: 2, x: p[0], y: p[1], t: gnow, rot: .6 }); }
+    else { const p = groundPosOf(e.uid); v.rots.push({ layer: 'back', sprite: 'apple', variant: 2, x: p[0], y: p[1], t: gnow, rot: .6 }); }
   }
   if (evs.some(e => e.type === 'rot')) au('sfx', 'spoil');
   const baked = evs.find(e => e.type === 'baked');
@@ -205,8 +242,113 @@ async function gardenDawn(pre, evs) {
   }
   v.ovenGone = {};
   const egg = evs.find(e => e.type === 'egg'), grew = evs.find(e => e.type === 'grew'), hens = evs.filter(e => e.type === 'henArrives');
-  for (const h of hens) { v.henT[h.name] = gnow; au('sfx', 'cluck'); await sleep(560); }
-  if (grew) { v.treeShown = null; await sleep(200); }
-  if (egg) { v.eggsShown = null; v.eggT = gnow; au('sfx', 'eggSong'); await sleep(400); }
+  henWake(); // the hens get up from the roost (Fini off the nest) before the egg shows
+  for (const h of hens) { henArrive(h.name); au('sfx', 'cluck'); await sleep(560); }
+  if (grew) { v.treeShown = null; v.growI = grew.tree - 1; v.growT = gnow; await sleep(260); }
+  if (egg) { await sleep(hens.length ? 0 : 450); v.eggsShown = null; v.eggT = gnow; au('sfx', 'eggSong'); await sleep(400); }
   v.treeShown = null; v.eggsShown = null;
+}
+// ---------------------------------------------------------------- the tree, the apples on the grass, the nest (bible-v8 §F): taps, drags, a cow's apple
+const gardenOn = () => gardenPhase() && !S.busy && !S.sliding && S.view === 'alp' && S.st;
+function treeRect() { const T0 = lay().alp.tree, r = G8().treeCrownRect(T0.x, T0.y); return { x: r.x + 10, y: r.y + 10, w: r.w - 20, h: T0.y - r.y - 6 }; } // crown + trunk, alp space
+function applesRect() { return { x: 798, y: 644, w: 110, h: 44 }; }
+function nestRect() { const N = lay().alp.nest; return { x: N.x - 28, y: N.y - 16, w: 52, h: 30 }; }
+// alp, make | evening: apples (only when some lie there), the nest (once there are hens or eggs), the tree, then the hens (last, before Frank and Ätti)
+function gardenTargets() {
+  const st = S.st, out = [], dy = AY(), mv = (id, kind, r) => ({ id, kind, x: r.x, y: r.y + dy, w: r.w, h: r.h });
+  if (st.apples.length) out.push(mv('apples', 'apples', applesRect()));
+  if (st.hens.length || st.eggs.length) out.push(mv('nest', 'nest', nestRect()));
+  out.push(mv('tree', 'tree', treeRect()));
+  henTargets().forEach(t => out.push(t));
+  return out;
+}
+// tap the tree: every hanging apple falls (econ shake); none left = the crown just sways (refused, no text)
+function treeTap() {
+  if (!gardenOn()) return false;
+  const v = gv(), pre = S.st, n = pre.tree, r = apply({ t: 'shake' });
+  v.shakeT = gnow;
+  if (!r.ok) { au('sfx', 'refuse'); return false; }
+  au('sfx', 'shake'); if (HINTS.cur && HINTS.cur.k === 'h_tree') HINTS.cur = null;
+  const T0 = lay().alp.tree, G = G8();
+  for (const e of r.events) {
+    if (e.type !== 'shaken') { unrendered(e); continue; }
+    e.uids.forEach((u, k) => {
+      const tp = G.treeApplePos(Math.max(0, n - 1 - k)), to = groundPosOf(u);
+      v.falls.push({ uid: u, x0: T0.x + tp[0], y0: T0.y + tp[1], x1: to[0], y1: to[1], t: gnow + 180 + k * 90, rot: (hsh(appleNo(u), 3, 840) - .5) * 2.4 });
+      v.appleHide.add(u);
+    });
+  }
+  return true;
+}
+// an apple goes back onto the grass (out of the oven, a refused drag): hidden on the pile till it lands
+function appleHop(uid, from) { const v = gv(); v.appleHide.add(uid); ahop(uid, 'apple', from, groundPosOf(uid), 1.2, 40, 2); sleep(520).then(() => v.appleHide.delete(uid)); }
+// tap the apples: the oldest into the oven; no oven (or its slot full) = the pile wiggles
+function applesTap() {
+  if (!gardenOn()) return false;
+  if (!S.st.lv.ofen || !ovenDrop('ground', 0)) { gv().wig.apples = gnow; return false; }
+  return true;
+}
+function nestTap() {
+  if (!gardenOn()) return false;
+  if (!S.st.lv.ofen || !ovenDrop('nest', 0)) { gv().wig.nest = gnow; return false; }
+  return true;
+}
+// a dragged apple let go at (x, y) screen: on the oven = in; on a cow = she eats it (secret); else it rolls back
+function appleDropAt(uid, x, y) {
+  const dy = AY(), at = [x, y - dy];
+  if (S.st.lv.ofen && inRect(x, y, (r => ({ x: r.x, y: r.y + dy, w: r.w, h: r.h }))(ovenDropRect()))) { if (ovenDrop('ground', 0, at)) return true; appleHop(uid, at); return false; }
+  const c = cows.find(k => !S.hideCows.has(k.name) && Math.hypot(x - k.x, y - (k.y + dy - 50 * k.s)) <= Math.max(44, 64 * k.s));
+  if (c) return feedCow(c.i, at, uid);
+  appleHop(uid, at); au('sfx', 'drop'); return false;
+}
+function eggDropAt(x, y) {
+  const dy = AY(), at = [x, y - dy];
+  if (S.st.lv.ofen && inRect(x, y, (r => ({ x: r.x, y: r.y + dy, w: r.w, h: r.h }))(ovenDropRect())) && ovenDrop('nest', 0, at)) return true;
+  const v = gv(), n = S.st.eggs.length; ahop('egg-back', 'egg', at, nestEggPos(Math.max(0, n - 1)), 1, 40); v.eggsShown = Math.max(0, n - 1); sleep(520).then(() => { v.eggsShown = null; }); au('sfx', 'drop');
+  return false;
+}
+// econ feed: the oldest ground apple to cow i, once a day; she lifts her head, the apple flies to her and she chews it (her bell rings from au munch)
+function feedCow(i, at, uid) {
+  const c = cows[i]; if (!gardenOn() || !c) return false;
+  const r = apply({ t: 'feed', cow: i });
+  if (!r.ok) { gv().wig.apples = gnow; c.earT = gnow; c.tailT = gnow + 100; au('sfx', 'refuse'); if (uid) appleHop(uid, at || groundPosOf(uid)); return false; }
+  for (const e of r.events) {
+    if (e.type !== 'fed') { unrendered(e); continue; }
+    c.look = gnow; ahop(e.uid, 'apple', at || groundPosOf(e.uid), cowMouth(c), 1.3, 40, 2);
+    sleep(500).then(() => { gv().munch = { cow: c.name, t: gnow }; c.look = gnow; c.earT = gnow; c.tailT = gnow + 300; au('sfx', 'munch', i); });
+  }
+  return true;
+}
+// ---------------------------------------------------------------- Ätti's garden hints (bible-v8 §H, brief f): one short line, once a summer, at the moment it first matters,
+// on a paper note beside the thing it is about (oven, hen yard, nest, tree), alp space, 4.5 s of real time; doing the thing (tapping the oven) clears it
+const HINTS = { seed: null, shown: {}, t: -1e9, cur: null };
+// where each note sits (alp space): [x, y, align] with align 'c' = centred on x, 'l' = left edge at x
+const HINT_AT = { h_oven: [520, 708, 'c'], h_tart: [520, 708, 'c'], h_hens: [350, 536, 'c'], h_egg: [24, 742, 'l'], h_tree: [1064, 366, 'l'] };
+function gardenHints() {
+  const st = S.st; if (!st || S.tut || S.busy || S.sliding || S.view !== 'alp' || (S.profile.summers || 0) > 1) return;
+  if (HINTS.seed !== S.seed) { HINTS.seed = S.seed; HINTS.shown = {}; HINTS.t = -1e9; HINTS.cur = null; }
+  if (HINTS.cur && now - HINTS.cur.t < 4500) return;
+  if (gnow - HINTS.t < 5000) return;
+  const say = k => { HINTS.shown[k] = 1; HINTS.t = gnow; HINTS.cur = { k, t: now }; au('sfx', 'note'); };
+  if (S.phase === 'evening' && st.lv.ofen && !st.hens.length && !HINTS.shown.h_hens) return say('h_hens');
+  if (S.phase !== 'make') return;
+  if (st.lv.ofen && !HINTS.shown.h_oven && (st.cans.length || st.eggs.length)) return say('h_oven');
+  if (st.eggs.length && !HINTS.shown.h_egg && st.hens.length) return say('h_egg');
+  if (st.lv.ofen && st.tree >= 3 && !st.apples.length && !HINTS.shown.h_tree) return say('h_tree');
+  if (st.lv.ofen && st.apples.length && !HINTS.shown.h_tart) return say('h_tart');
+}
+function hintRect(k) {
+  const ln = T(k), w = Math.min(520, measure(ln.replace('Ä', 'A'), fHand(30)) + 36), P = HINT_AT[k];
+  const x = clamp(P[2] === 'c' ? P[0] - w / 2 : P[0], 10, LW - w - 10); return { x, y: P[1], w, h: 52, ln };
+}
+// drawn after the yard and the oven labels (the existing note style: paper card, ink hand)
+function drawGardenHint() {
+  const h = HINTS.cur; if (!h || !S.st || S.phase === 'title' || S.phase === 'end') return;
+  const el = now - h.t; if (el >= 4500) { HINTS.cur = null; return; }
+  if (h.k !== 'h_hens' && S.phase !== 'make') return;
+  const r = hintRect(h.k), y = r.y + AY(), fade = clamp((4500 - el) / 400, 0, 1);
+  ctx.save(); ctx.globalAlpha *= fade;
+  noteCard(r.x, y, r.w, r.h, 6350 + h.k.length, -.01, PAL.paper);
+  txtA(r.ln, r.x + r.w / 2, y + 36, fitFont(r.ln.replace('Ä', 'A'), fHand, 30, r.w - 24), PAL.ink, { align: 'center', upto: clamp(el / 500, 0, 1) });
+  ctx.restore(); ctx.restore();
 }

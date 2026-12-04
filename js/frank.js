@@ -39,20 +39,25 @@ function attiInLane() {
 function frankStart(kind, force) { // force (test hook): { out: 'hay' | 'in' }
   const r = k => hsh(FRANK_S.n, k, 7700 + (S.seed || 1) % 997);
   FRANK_S.n++;
-  const view = S.view;
+  const view = S.view, asked = kind;
   if (!kind) {
     if (view === 'hut') kind = r(1) < .65 ? 'sitHut' : 'strollHut';
-    else kind = r(1) < .25 ? 'hunt' : 'stroll';
+    else kind = typeof hensHere === 'function' && hensHere().length && r(9) < .35 ? 'stareHens' : r(1) < .25 ? 'hunt' : 'stroll'; // v8 §E: with hens, 35% he stares at them
   }
+  if (kind === 'stareHens' && (view !== 'alp' || !hensHere().length || attiInLane() || S.phase === 'evening' || S.phase === 'night')) kind = asked ? null : r(1) < .25 ? 'hunt' : 'stroll';
+  if (!kind) return false;
   if ((kind === 'stroll' || kind === 'hunt') && (view !== 'alp' || attiInLane() || S.phase === 'evening')) return false; // the evening price tags stand in his lane
   if ((kind === 'sitHut' || kind === 'strollHut') && view !== 'hut') return false;
   const he = hayEdge(), Hr = fHide.hutR;
   let steps, x, y, hide;
-  if (kind === 'stroll' || kind === 'hunt') {
+  if (kind === 'stroll' || kind === 'hunt' || kind === 'stareHens') {
     const inE = alpEnter(), outE = force && force.out ? (force.out === 'hay' && he ? he : inE) : he && r(3) < .6 ? he : inE, wIn = alpWay(inE), wOut = alpWay(outE).slice().reverse();
     x = wIn[0][0]; y = wIn[0][1]; hide = [inE, outE];
     const walkIn = wIn.slice(1).map(p => ({ to: p })), walkOut = wOut.map((p, i) => i === wOut.length - 1 ? { to: p, out: 1 } : { to: p });
-    if (kind === 'stroll') {
+    if (kind === 'stareHens') { // v8 §E: he sits at the yard's edge facing left, his head follows the nearest hen, the tail tip flicks; one crouch-wiggle; never a pounce
+      const ms = 6000 + r(8) * 4000;
+      steps = walkIn.concat([{ to: [468, 752] }, { pose: 'stare', ms: ms * .5, face: -1 }, { pose: 'wiggle', ms: 600, face: -1 }, { pose: 'stare', ms: ms * .5, face: -1 }, { pose: 'sit', ms: 700, face: -1 }], walkOut);
+    } else if (kind === 'stroll') {
       const mx = 600 + r(2) * 70;
       steps = walkIn.concat([{ to: [mx, 738] }, { pose: 'sit', ms: 1200 }, { pose: 'lick', ms: 3200 + r(4) * 1500 }, { pose: 'sit', ms: 900 }], walkOut);
     } else {
@@ -100,6 +105,7 @@ function updateFrank(dt) {
     if (d > v) { m.x += dx / d * v; m.y += dy / d * v; m.f += dt * 6; } else { m.x = m.to[0]; m.y = m.to[1]; m.f += dt * 1.5; }
   }
   if (s.face) a.face = s.face;
+  if (s.pose === 'stare' || s.pose === 'wiggle') frankWatch(a);
   if (s.pounce) {
     if (!a.p0) a.p0 = [a.x, a.y];
     const p = clamp((gnow - a.t) / s.ms, 0, 1);
@@ -110,6 +116,13 @@ function updateFrank(dt) {
   if (s.caught && a.mouse) a.mouse.gone = true;
   if (gnow - a.t >= s.ms) { a.i++; a.t = gnow; }
 }
+// v8 §E: staring: the tail tip flicks every 1.5 to 3 s (seeded); his head turns toward the nearest hen (smoothed; + = down)
+function frankWatch(a) {
+  if (!a.flickNext || gnow >= a.flickNext) { if (a.flickNext) a.flickT = gnow; a.flicks = (a.flicks || 0) + 1; a.flickNext = gnow + 1500 + hsh(FRANK_S.n, a.flicks, 7730) * 1500; }
+  let best = null, bd = 1e9; if (typeof HENS !== 'undefined') for (const k in HENS.by) { const h = HENS.by[k]; if (!h.here) continue; const d = Math.hypot(h.x - a.x, h.y - a.y); if (d < bd) { bd = d; best = h; } }
+  const sc = FRANK_SC.alp, hx = a.x - 13 * sc, hy = a.y - 58 * sc, want = best ? clamp(Math.atan2(best.y - 16 - hy, Math.max(20, Math.abs(best.x - hx))), -.3, .4) : .1;
+  a.tilt = (a.tilt || 0) + (want - (a.tilt || 0)) * .08;
+}
 function frankCur() {
   const a = FRANK_S.act; if (!a) return null;
   const s = a.steps[a.i] || {};
@@ -117,9 +130,9 @@ function frankCur() {
   if (gnow - FRANK_S.tapT < 1800) pose = 'look';
   else if (s.to) { pose = 'walk'; frame = Math.floor(a.walkT / (a.view === 'hut' ? 150 : 170)) & 3; tail = s.tail ? 1 : 0; }
   else if (s.pounce) pose = 'pounce';
-  else if (s.pose) { pose = s.pose; if (pose === 'crouch' || pose === 'wiggle') frame = (gnow - a.t) / 160; if (pose === 'stare') { const ft = (gnow - a.t) % 2200; tail = ft < 260 ? Math.sin(ft / 260 * Math.PI) : 0; } if (s.curl) tail = .5 + .5 * Math.sin((gnow - a.t) / 900); if (s.tail) tail = 1; }
+  else if (s.pose) { pose = s.pose; if (pose === 'crouch' || pose === 'wiggle') frame = (gnow - a.t) / 160; if (pose === 'stare') { const ft = gnow - (a.flickT || -1e9); tail = ft < 260 ? Math.sin(ft / 260 * Math.PI) : 0; } if (s.curl) tail = .5 + .5 * Math.sin((gnow - a.t) / 900); if (s.tail) tail = 1; }
   const blink = pose === 'look' ? clamp(1 - Math.abs((gnow - FRANK_S.tapT) - 900) / 350, 0, 1) : (pose === 'sit' && ((gnow / 3700) % 1) < .05 ? 1 : 0);
-  return { pose, frame, tail, blink, tilt: s.tilt };
+  return { pose, frame, tail, blink, tilt: pose === 'stare' || pose === 'wiggle' ? a.tilt || 0 : s.tilt };
 }
 function frankOffset(a) { return a.view === 'alp' ? AY() : GY(); }
 function frankRect() {

@@ -34,6 +34,7 @@ function act() {
   if (ph === 'make') {
     if (S.view === 'alp') {
       // v8: a bake whenever an egg waits: milk + egg (+ an apple) into the oven by one tap, before the Kessi takes the cans
+      if (st.lv.ofen && st.tree >= 3 && treeTap()) return 'shake'; // v8 §C: the planner shakes at 3 or more hanging
       const ov = st.oven, egg = ov && (ov.ei || st.eggs.length), milk = ov && (ov.milch || st.cans.length || st.wagon.some(it => it.good === 'milch'));
       if (st.lv.ofen && egg && milk && (!ov.milch || !ov.ei || (!ov.apfel && st.apples.length)) && ovenTap()) return 'oven';
       const P = st.kettles[0].pending;
@@ -72,7 +73,9 @@ window.__GAME = {
   get tut() { return S.tut ? { step: S.tut.i, id: tutStep() && tutStep().id, target: tutTarget(), targets: tutTargets(), info: !!(tutStep() && tutStep().info), text: !!(tutStep() && tutStep().text), drawn: !!S.tut.drawn, note: tutNoteRect() } : null; },
   tutSkip: () => tutSkip(), attiTap: () => attiTap(), atti: () => ATTI_S, frank: () => FRANK_S, frankStart: (k, f) => frankStart(k, f), frankTap: () => frankTap(), attiOverlap: () => attiOverlapsCow(), attiFeetIn: () => attiFeetIn(),
   oven: () => S.st && S.st.oven ? Object.assign(JSON.parse(JSON.stringify(S.st.oven)), { recipe: E.ovenRecipe(S.st), needs: E.ovenNeeds(S.st), lit: !!(S.vis && S.vis.lit) }) : null,
-  garden: () => S.st ? { tree: S.st.tree, eggs: S.st.eggs.length, apples: S.st.apples.length, hens: (S.st.hens || []).map(h => h.name) } : null,
+  garden: () => S.st ? { tree: S.st.tree, eggs: S.st.eggs.length, apples: S.st.apples.length, hens: (S.st.hens || []).map(h => h.name), falls: S.vis && S.vis.falls ? S.vis.falls.length : 0 } : null,
+  hens: () => Object.values(HENS.by).filter(h => h.here).map(h => ({ name: h.name, x: Math.round(h.x), y: Math.round(h.y), roost: h.roost, walk: !!h.walk, pecks: h.pecks })),
+  treeTap: () => treeTap(), applesTap: () => applesTap(), nestTap: () => nestTap(), feedCow: (i, at) => feedCow(i, at), henTap: i => henTap(i), hints: () => HINTS.shown,
   ovenTap: () => ovenTap(), ovenDotTap: s => ovenDotTap(s), ovenDrop: (f, i) => ovenDrop(f, i), heli: () => S.heli, heliN: () => S.heliN || 0,
   begin, goUp, goDown, toKettle, pullCan, make, kettleTap, wagonGo, miniTap, pickFill, buyHayTonight, dismissPopup, loadCan, loadReady, loadWheel, tapStack, dragStack, unstock, fillOrder, pullForOrder, closeDay, tip, buy, nextDay, slide, restart, setLang,
   toScreen: (x, y) => [x * scale + offX, y * scale + offY], layout: () => lay(),

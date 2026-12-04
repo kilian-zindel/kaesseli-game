@@ -92,7 +92,7 @@ function drawOrderRow() {
 function drawNoteFace(o, r, i) {
   const v = S.vis;
     noteCard(r.x, r.y, r.w, r.h, 4200 + i * 7, i % 2 ? .014 : -.012, PAL.paper);
-    txt(o.buyer, r.x + 12, r.y + 36, fHand(fitFont(o.buyer, fHand, 30, r.w - 24)), PAL.ink);
+    txt(BUYERN(o.buyer), r.x + 12, r.y + 36, fHand(fitFont(BUYERN(o.buyer), fHand, 30, r.w - 24)), PAL.ink);
     for (let t = 0; t < (o.trust || 0); t++) pline([[r.x + 14 + t * 14, r.y + 50], [r.x + 18 + t * 14, r.y + 56], [r.x + 25 + t * 14, r.y + 44]], PAL.red, 1.8, 4260 + t + i * 5);
     o.items.forEach((it, k) => {
       const x = r.x + 10 + (k % 2) * 102, y = r.y + 82 + Math.floor(k / 2) * 26;
@@ -114,7 +114,7 @@ function drawPaidSlips() {
   v.paid.forEach((pd, k) => {
     const p = clamp((gnow - pd.t) / 400, 0, 1), x = 1250, y = 470 - k * 64 + (1 - easeBack(p)) * 30;
     noteCard(x, y, 220, 52, 4300 + k * 3, -.01, PAL.blush);
-    const s = pd.buyer + ' +' + money(pd.pay);
+    const s = BUYERN(pd.buyer) + ' +' + money(pd.pay);
     txt(s, x + 110, y + 36, fHand(fitFont(s, fHand, 28, 200)), PAL.ink, { align: 'center', upto: p });
     ctx.restore();
   });

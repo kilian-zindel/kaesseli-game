@@ -223,7 +223,7 @@ function heliTagXY(H) {
 // v7.1: the tally as a paper receipt (econ tally: geld, hofItems, hofTotal, subtotal, fill, faktor, score, stars, next); the client never computes the score.
 // Older tally fields (einkommen, hof, ruf) still render, so the card works before and after the econ change.
 // EN labels are built from id + lv (and the cow count), never by translating econ's German label
-const HOF_EN = { kessi: 'Kessi', keller: 'Cellar', weide: 'Pasture', ofen: 'Oven' };
+const HOF_EN = { kessi: 'Kessi', keller: 'Keller', weide: 'Pasture', ofen: 'Oven' };
 function hofLabel(it) {
   if (LANG() !== 'en') return it.label != null ? String(it.label) : it.id;
   if (it.id === 'kuh') return it.lv + (it.lv === 1 ? ' cow' : ' cows');

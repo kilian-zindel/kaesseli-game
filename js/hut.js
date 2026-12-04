@@ -44,7 +44,11 @@ function drawShelf() {
     const r = v.rec[it.uid]; if (!r) return;
     drawRec(r, it.sprite, it.variant, 0, 0);
     if (it.wheel) ageMarks(r.x, r.y, it.age, 1, it.berg);
-    if (it.old) txt(T('gestern'), r.x, r.y - 64, fHand(24), PAL.red, { align: 'center' });
+    if (it.old) { // v8 half 2: a small paper slip pinned above it (red pencil on the dark wood was hard to read)
+      const s = T('gestern'), f = fHand(22), w = measure(s, f) + 18, y0 = r.y - 86, sd = 3870 + A.strSeed(it.uid) % 50;
+      gfill(ctx, rectPts(r.x - w / 2, y0, w, 26), PAL.paper, sd, { amp: .5, mottle: false, brush: false });
+      txt(s, r.x, y0 + 19, f, PAL.red, { align: 'center', rot: -.02 });
+    }
   });
 }
 // v8 §J: a small painted name board on the hut's fascia (decor, not an upgrade): right of the OPEN sign, clear of it and of the order notes.

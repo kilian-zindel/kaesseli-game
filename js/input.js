@@ -43,6 +43,7 @@ function rawTargets() {
     if (ph === 'evening') for (const g of ghosts('alp')) { out.push(Object.assign({ id: 'buy-' + g.id, kind: 'buy', bid: g.id }, mv(g.hit))); out.push(Object.assign({ id: 'buy-' + g.id + '-tag', kind: 'buy', bid: g.id }, mv(ghostLabel(g).rect))); }
     if (ph === 'make') out.push(Object.assign({ id: 'down', kind: 'down' }, mv(L.alp.downArrow)));
     cows.forEach((c, i) => { if (!S.hideCows.has(c.name)) out.push({ id: 'cow' + i, kind: 'cow', i, cx: c.x, cy: c.y + dyA - 50 * c.s, r: Math.max(44, 64 * c.s) }); });
+    if (ph === 'make' || ph === 'evening') gardenTargets().forEach(t => out.push(t)); // v8 §F: apples, nest, tree, then the hens (hit last, before Frank / Ätti)
   } else {
     if (ph === 'make') {
       hutShown().slice().reverse().forEach(o => { const r = noteRectOf(o.id); if (r && o.status === 'open') out.push(Object.assign({ id: 'order-' + o.id, kind: 'order', order: o.id }, r)); }); // v7.2: full notes left of the board, newest on top
@@ -77,8 +78,9 @@ function onDown(ev) {
   if (S.phase === 'day') { S.boost = 6; return; } // tap to skip the reveal
   if (S.busy && S.phase !== 'title') { S.boost = 4; return; }
   const t = lt; if (!t) { tutMiss(x, y); return; }
-  const kind = { can: 'can', ready: 'mutschli', shelf: 'shelf', stack: 'stack', wheel: 'wheel' }[t.kind] || null;
-  drag = { t, x0: x, y0: y, x, y, moved: false, uid: kind ? (t.uid || 'stack-' + t.good) : null, kind, good: t.good, all: t.kind === 'stack', hay: t.kind === 'buy' && t.bid === 'heu' };
+  const kind = { can: 'can', ready: 'mutschli', shelf: 'shelf', stack: 'stack', wheel: 'wheel', apples: 'apple', nest: 'egg' }[t.kind] || null;
+  const g8 = kind === 'apple' ? S.st.apples[0] : kind === 'egg' ? S.st.eggs[0] : null; if ((kind === 'apple' || kind === 'egg') && !g8) { activate(t); return; } // v8: the oldest apple / egg
+  drag = { t, x0: x, y0: y, x, y, moved: false, uid: kind ? (g8 ? kind + ':' + g8.uid : t.uid || 'stack-' + t.good) : null, auid: g8 && g8.uid, kind, good: t.good, all: t.kind === 'stack', hay: t.kind === 'buy' && t.bid === 'heu' };
 }
 function onMove(ev) {
   if (!drag) return; const [x, y] = toLogical(ev.clientX, ev.clientY); drag.x = x; drag.y = y;
@@ -97,6 +99,8 @@ function dropItem(d, x, y) {
   const L = lay(), dyA = AY(), mv = r => ({ x: r.x, y: r.y + dyA, w: r.w, h: r.h });
   const r = S.vis.rec[d.uid]; if (r) r.landT = gnow;
   const onOven = S.view === 'alp' && S.st.lv.ofen && !S.tut && inRect(x, y, mv(ovenDropRect()));
+  if (d.kind === 'apple') { appleDropAt(d.auid, x, y); return; } // v8 §F: onto the oven, onto a cow, else it rolls back
+  if (d.kind === 'egg') { eggDropAt(x, y); return; }
   if (d.kind === 'stack') { S.stackT = now; if (onOven && d.good === 'milch') { ovenDrop('wagon', ovenWagonMilk()); return; } dragStack(d.t.i, x, y); return; } // v8: the wagon milk onto the oven: one can
   if (d.kind === 'can') {
     const i = S.st.cans.findIndex(c => c.uid === d.uid); if (i < 0) return;
@@ -143,6 +147,10 @@ function activate(t) {
     case 'cow': tapCow(t.i); break;
     case 'oven': ovenTap(); break;                    // v8 §J: one tap loads every free slot
     case 'ovendot': ovenDotTap(t.slot); break;        // v8 §J: a filled dot: that one comes back out
+    case 'tree': treeTap(); break;                    // v8 §F: shake: every hanging apple falls
+    case 'apples': applesTap(); break;                // v8 §F: the oldest ground apple into the oven
+    case 'nest': nestTap(); break;                    // v8 §F: the oldest egg into the oven
+    case 'hen': henTap(t.i); break;                   // v8 §D: she flaps and clucks
     case 'restart': restart(); break;
   }
 }
@@ -173,7 +181,7 @@ setInterval(() => {
   if (t - lastRAF > 250 && lastRAF) tick(t, false);
 }, 100);
 function update(dt) {
-  updateCows(dt); updateAtti(dt); updateFrank(dt);
+  updateCows(dt); updateAtti(dt); updateFrank(dt); updateHens(dt); gardenHints();
   const v = S.vis, st = S.st; if (!v || !st) return;
   if (!v.tipping) v.cashShown = st.cash; // the tin always shows the true cash
   if (S.phase !== 'day' && S.boost > 1 && !S.busy) S.boost = 1;
@@ -205,7 +213,7 @@ function draw() {
     // v7.2: Frank in the layer of his feet (frank.js frankLayer); the Kessi before the hay (they never overlap) so he can walk between them
     // v8 §M: the oven and the apple tree (drawAlpBuilds) BEFORE the Kessi, so the whole Kessi sits on top of the crown
     drawAtti('alp', 'back'); drawFrank('alp', 0); drawFence(st.lv.weide); drawAlpRack(); drawFrank('alp', 1); drawAlpBuilds(); drawFrank('alp', 2); drawKettles(); drawStir(); drawFrank('alp', 3); drawHay(); drawFrank('alp', 4); drawGauges();
-    drawCows(); drawLeaving(); drawAtti('alp'); drawReady(); drawCans(); drawYard(); drawAlpHops(); drawOvenLabels(); drawDaySlip();
+    drawCows(); drawLeaving(); drawAtti('alp'); drawReady(); drawCans(); drawYard(); drawAlpHops(); drawOvenLabels(); drawDaySlip(); drawGardenHint();
     if (S.phase === 'evening') drawGhosts(); // v8: in the alp layer, they slide in with it (were cut in after the slide)
     if (S.view === 'alp' || S.sliding) drawChoice();
     if (S.phase === 'end') drawEnd();
@@ -261,6 +269,8 @@ function drawHops() {
 }
 function drawDragged() {
   let sprite = 'laib', variant = 1;
+  if (drag.kind === 'apple') { A.G8.drawApple(ctx, drag.x, drag.y + 10, { seed: 851, scale: 2, rot: .3 }); return; } // v8: a ground apple / an egg in hand
+  if (drag.kind === 'egg') { A.G8.drawEgg(ctx, drag.x, drag.y + 12, { seed: 871, scale: 1.8, rot: .15 }); return; }
   if (drag.kind === 'stack') { const sp = goodSprite(drag.good); sprite = sp[0]; variant = sp[1]; }
   else if (drag.kind === 'can') sprite = 'kanne';
   if (drag.kind === 'stack' && drag.good === 'milch' && S.view === 'alp' && S.st.lv.ofen && inRect(drag.x, drag.y, (r => ({ x: r.x, y: r.y + AY(), w: r.w, h: r.h }))(ovenDropRect()))) { A.drawSprite(ctx, 'kanne', drag.x, drag.y + 24, { seed: 5, scale: 1.08, rot: .04 }); return; } // over the oven: one can, not the stack

@@ -21,7 +21,7 @@ function ghosts(view) {
     const c = E.cost(st, 'ofen');
     if (c != null && !st.lv.ofen) out.push({ id: 'ofen', label: T('up_ofen'), ps: T('ofen') + ' ' + money(c), cost: c, chk: E.canBuy(st, 'ofen'), hit: { x: 470, y: 560, w: 100, h: 92 }, px: 512, py: 558, w: 140 });
     const hc = E.cost(st, 'huhn'), hn = (st.hens || []).length;
-    if (st.lv.ofen && hc != null && hn < E.TUNE.hensMax) out.push({ id: 'huhn', label: T('huhn'), ps: E.TUNE.henNames[hn] + ' ' + money(hc), cost: hc, chk: E.canBuy(st, 'huhn'), hit: { x: 260, y: 642, w: 150, h: 120 }, px: 335, py: 706 });
+    if (st.lv.ofen && hc != null && hn < E.TUNE.hensMax) out.push({ id: 'huhn', label: T('huhn'), ps: E.TUNE.henNames[hn] + ' ' + money(hc), cost: hc, chk: E.canBuy(st, 'huhn'), hit: { x: 306, y: 710, w: 58, h: 48 }, px: 335, py: 706 }); // half 2: the hit is the dashed hen only (live hens walk the yard round her)
   }
   return out;
 }
