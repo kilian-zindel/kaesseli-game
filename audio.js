@@ -6,6 +6,19 @@
  *
  * window.KAudio (and module.exports under node). Every public method is a
  * silent no-op before init() or without WebAudio, and never throws.
+ *
+ * v8 garden calls (client: au(fn, ...args) -> KAudio[fn](...args)):
+ *   au('sfx', 'mrrp')            Frank, random variant; au('sfx', 'mrrp', 0|1) picks "mrrp" | "mrr-rp?"
+ *   au('sfx', 'cluck')           hen tap/hop (one or two "buk")
+ *   au('sfx', 'eggSong')         dawn, an egg came: quiet cluck run + "ba-GAWK"
+ *   au('sfx', 'shake')           tree tapped: leaf rustle (then one appleThud per falling apple, staggered by the client)
+ *   au('sfx', 'appleThud')       one apple lands on grass; au('sfx', 'appleThud', 'hard') on wood/the pile
+ *   au('sfx', 'ovenTock')        load into and take out of the oven
+ *   au('sfx', 'bakeOut')         the bake set down: warm thump + paper
+ *   au('sfx', 'munch', cowIdx)   cow eats an apple; WITH a cow index it rings her bell itself (~1 s later): don't also call bell()
+ *   au('loop', 'fire', true)     oven lit: crackle loop fades in (idempotent). au('loop', 'fire', false): fades out, no click.
+ *                                Call false when the oven goes out / the night ends. Remembered if called before init().
+ * Rot uses the existing au('sfx', 'spoil').
  */
 (function (root) {
   'use strict';
@@ -823,14 +836,150 @@
     },
     cowLeave: function (t, v) {   // one low, long moo, falling at the end
       moo(t, 4, { pitch: 0.82, len: 1.45, v: v });
+    },
+
+    /* v8 garden. All soft, warm, under the night crickets; never above a cow bell. */
+    mrrp: function (t, v, k) {   // Frank: a small rolled chirp going up. k 0 = "mrrp", 1 = "mrr-rp?" (longer, two-step)
+      k = k === 0 || k === 1 ? k : (Math.random() < 0.5 ? 0 : 1);
+      var d = jit(k ? 0.36 : 0.24), f0 = jit(k ? 330 : 370), end = t + d + 0.1;
+      var out = G(0, N.sfxIn), lp = F('lowpass', 480, 0.6, out), am = G(0.6, lp);
+      var b1 = F('bandpass', jit(820), 2.2, am), g2 = G(0.45, am), b2 = F('bandpass', jit(1750), 4, g2);
+      var o = O('sawtooth', f0 * 0.86, t, end); o.connect(b1); o.connect(b2);
+      if (k) {
+        o.frequency.setValueAtTime(f0 * 0.86, t); o.frequency.linearRampToValueAtTime(f0 * 0.95, t + d * 0.5);
+        o.frequency.exponentialRampToValueAtTime(f0 * 1.42, t + d * 0.92);
+      } else o.frequency.exponentialRampToValueAtTime(f0 * 1.33, t + d * 0.9);
+      // the rolled r: a 25 Hz tremolo that lets go before the end
+      var tr = O('sine', jit(25, 0.06), t, end), tg = G(0); tr.connect(tg); tg.connect(am.gain);
+      tg.gain.setValueAtTime(0.38, t); tg.gain.setTargetAtTime(0, t + d * (k ? 0.55 : 0.6), 0.03);
+      // the "m": the mouth opens
+      lp.frequency.setValueAtTime(480, t); lp.frequency.exponentialRampToValueAtTime(2600, t + d * 0.35);
+      ahr(out.gain, t, v, 0.035, d * 0.55, d * 0.4);
+      if (k) { out.gain.setTargetAtTime(v * 0.45, t + d * 0.5, 0.012); out.gain.setTargetAtTime(v, t + d * 0.58, 0.015); }
+      var b = nz(t, d, { f: jit(1400), q: 1.1 }); ahr(b.g.gain, t, v * 0.05, 0.04, d * 0.4, d * 0.4);
+    },
+    cluck: function (t, v) {   // a hen: "buk", sometimes "buk-buk"
+      var two = Math.random() < 0.6, f0 = jit(290);
+      cluck1(t, v, f0, jit(0.075));
+      if (two) cluck1(t + jit(0.13, 0.08), v * 0.8, f0 * jit(0.94, 0.02), jit(0.07));
+    },
+    eggSong: function (t, v) {   // dawn, an egg: a run of clucks speeding up, then "ba-GAWK", off by the barn
+      var out = G(1, N.sfxIn), lp = F('lowpass', 1900, 0.5, out), n = 4 + Math.floor(Math.random() * 3);
+      var tt = t, gap = jit(0.24), f0 = jit(280);
+      for (var k = 0; k < n; k++) {
+        cluck1(tt, v * (0.6 + 0.4 * k / n) * jit(1, 0.08), f0 * (1 + 0.03 * k) * jit(1, 0.02), jit(0.07), lp);
+        tt += gap; gap = Math.max(0.12, gap * 0.86);
+      }
+      cluck1(tt + 0.05, v * 0.75, f0 * 1.05, 0.06, lp);
+      cluck1(tt + 0.17, v, f0 * 1.45, jit(0.3), lp, 0.75);   // the long one, falling
+    },
+    shake: function (t, v) {   // branches swaying: a swell of leaves, a twig knock
+      var d = jit(0.75, 0.08);
+      var a = nz(t, d, { f: jit(1300), fEnd: jit(1000), q: 0.6 }); grains(a.g.gain, t, d - 0.12, 46, v * 0.35, 0.012);
+      var s = nz(t, d, { f: jit(900), q: 0.7 }); ahr(s.g.gain, t, v * 0.22, d * 0.35, 0.05, d * 0.55);
+      var w = nz(t, d, { type: 'lowpass', f: jit(320), q: 0.7, kind: 'brown' }); ahr(w.g.gain, t, v * 0.5, d * 0.3, 0.05, d * 0.6);
+      knock(t + jit(0.05, 0.3), v * 0.3, 520, 4, 0.05);
+    },
+    appleThud: function (t, v, surf) {   // one apple lands. surf 'grass' (default, lower and duller) | 'hard'
+      var hard = surf === 'hard', pj = jit(1);
+      if (hard) {
+        tone(t, { f: 190 * pj, fEnd: 140 * pj, dur: 0.07, g: v * 0.8, att: 0.003 });
+        knock(t, v * 0.45, 650 * pj, 4, 0.045);
+      } else {
+        tone(t, { f: 120 * pj, fEnd: 72 * pj, dur: 0.09, g: v * 0.9, att: 0.004 });
+        var n = nz(t, 0.08, { type: 'lowpass', f: 330 * pj, q: 0.7 }); perc(n.g.gain, t, v * 0.6, 0.004, 0.07);
+        var gr = nz(t, 0.06, { f: 1300 * pj, q: 0.8 }); perc(gr.g.gain, t, v * 0.06, 0.006, 0.04);   // the grass gives
+      }
+    },
+    ovenTock: function (t, v) {   // a clay oven door: a stone tock with a little body
+      var pj = jit(1);
+      knock(t, v * 0.7, 640 * pj, 4, 0.06);
+      tone(t, { f: 210 * pj, fEnd: 170 * pj, dur: 0.08, g: v * 0.5, att: 0.003 });
+      tone(t + 0.002, { f: 1150 * pj, dur: 0.05, g: v * 0.06, att: 0.002 });
+    },
+    bakeOut: function (t, v) {   // the bake set on the board: a warm soft thump, then its paper settles
+      var pj = jit(1);
+      tone(t, { f: 100 * pj, fEnd: 64 * pj, dur: 0.18, g: v * 0.8, att: 0.012 });
+      var n = nz(t, 0.16, { type: 'lowpass', f: 280 * pj, q: 0.7 }); perc(n.g.gain, t, v * 0.55, 0.01, 0.13);
+      var p = nz(t + 0.1, 0.3, { f: jit(1700), q: 0.9 }); grains(p.g.gain, t + 0.1, 0.24, 14, v * 0.22, 0.006);
+      var s = nz(t + 0.1, 0.3, { f: jit(1000), q: 0.7 }); ahr(s.g.gain, t + 0.1, v * 0.08, 0.05, 0.08, 0.12);
+    },
+    munch: function (t, v, cow) {   // a cow eats an apple: a crunch, two wet chews; with a cow index, then her bell
+      [0, jit(0.3), jit(0.58)].forEach(function (dt, k) {
+        var th = t + dt, a = v * (k ? 0.6 - k * 0.1 : 1), d = jit(0.09, 0.15);
+        var c = nz(th, d, { f: jit(k ? 900 : 1300), q: 1 }); grains(c.g.gain, th, d, k ? 6 : 12, a * 0.5, 0.006);
+        tone(th, { f: jit(140), fEnd: 95, dur: 0.07, g: a * 0.5, att: 0.006 });
+        var w = nz(th, 0.1, { type: 'lowpass', f: jit(450), q: 0.7 }); perc(w.g.gain, th, a * 0.3, 0.01, 0.08);
+      });
+      if (typeof cow === 'number' && cow >= 0) cowStrike(cow | 0, t + jit(1.0, 0.05), 0.4, 2600, 1, N.sfx);
     }
   };
+  // one hen "buk": a short sawtooth through two beak formants, pitch dropping
+  function cluck1(t, v, f0, d, dest, drop) {
+    var out = G(0, dest || N.sfxIn), lp = F('lowpass', 2600, 0.6, out);
+    var b1 = F('bandpass', jit(950), 1.6, lp), g2 = G(0.4, lp), b2 = F('bandpass', jit(1750), 2.5, g2);
+    var o = O('sawtooth', f0 * 1.15, t, t + d * 2 + 0.08); o.connect(b1); o.connect(b2);
+    o.frequency.exponentialRampToValueAtTime(f0 * (drop || 0.85), t + d);
+    // linear onset (an exponential one snaps in its last ms), then a smooth fall
+    var att = d > 0.15 ? 0.03 : 0.014;
+    out.gain.setValueAtTime(0, t); out.gain.linearRampToValueAtTime(v, t + att);
+    if (d > 0.15) out.gain.setValueAtTime(v, t + d * 0.4);
+    out.gain.setTargetAtTime(0, d > 0.15 ? t + d * 0.4 : t + att, d / 3.5);
+    var n = nz(t, 0.03, { f: jit(1200), q: 1.2 }, out); perc(n.g.gain, t, 0.12, 0.006, 0.025);   // beak (out carries v)
+  }
+
+  /* v8: the oven fire, a quiet loop while lit. Low warm breath, a soft roar, sparse crackles and the odd resin pop.
+   * Everything runs through one gain that fades in/out (tau 0.35 s / 0.4 s), so start and stop never click. */
+  var FIRE_LV = 0.25;
+  function fireStart(t) {
+    var H = { on: true, next: t + 0.15, srcs: [] };
+    H.g = G(0, N.sfxIn);
+    H.g.gain.setValueAtTime(0, t); H.g.gain.setTargetAtTime(FIRE_LV, t, 0.35);
+    H.lp = F('lowpass', 3200, 0.5, H.g);                       // crackles land here: no hard edges
+    var blp = F('lowpass', 220, 0.6), bg = G(0.15, H.g); blp.connect(bg);
+    H.srcs.push(Nz('brown', t, null, blp));
+    var bp = F('bandpass', 520, 0.7), rg = G(0.05, H.g); bp.connect(rg);
+    H.srcs.push(Nz('pink', t, null, bp));
+    var l = O('sine', jit(0.23, 0.1), t), lg = G(0.025); l.connect(lg); lg.connect(rg.gain); H.srcs.push(l);
+    return H;
+  }
+  function fireStop(H, t) {
+    H.on = false;
+    H.g.gain.setTargetAtTime(0, t, 0.4);
+    H.srcs.forEach(function (s) { try { s.stop(t + 4); } catch (e) { /* ignore */ } });
+  }
+  function crackle(H, t) {
+    if (Math.random() < 0.07) {   // a knot of resin: a soft pop and a few sparks
+      var p = nz(t, 0.07, { f: jit(700, 0.1), q: 2 }, H.lp); perc(p.g.gain, t, 0.5, 0.002, 0.045);
+      var s = nz(t + 0.01, 0.14, { f: jit(2100, 0.1), q: 1.5 }, H.lp); grains(s.g.gain, t + 0.01, 0.11, 5, 0.12, 0.003);
+    } else {
+      var n = nz(t, 0.03, { f: rnd(1200, 2500), q: rnd(1.2, 2.5) }, H.lp); perc(n.g.gain, t, rnd(0.06, 0.22), 0.0015, rnd(0.008, 0.02));
+    }
+  }
+  function fireTick(t) {
+    var H = S.fire;
+    if (!H || !H.on) return;
+    if (H.next < t - 0.5) H.next = t + 0.05;   // the tab slept
+    while (H.next < t + LOOK) {
+      crackle(H, Math.max(H.next, t + 0.005));
+      H.next += Math.random() < 0.3 ? rnd(0.02, 0.06) : rnd(0.08, 0.45);
+    }
+  }
+  function loopSet(name, on) {
+    if (name !== 'fire') return false;
+    on = !!on; S.fireWant = on;
+    if (on === !!(S.fire && S.fire.on)) return on;
+    var t = now();
+    if (on) S.fire = fireStart(t); else { fireStop(S.fire, t); S.fire = null; }
+    return on;
+  }
   // per-SFX level trims (measured: peaks land in -6..-12 dBFS)
   var LEVEL = { pick: 3.34, drop: 0.43, clink: 0.6, tag: 1.55, latch: 1.41, doorShut: 0.5, doorOpen: 0.5, horn: 1,
                 gravel: 0.71, stick: 1.16, bikebell: 0.45, tyre: 1.94, cardoor: 0.42, scuff: 1.48, clinkMuffled: 2.17,
                 tip: 1.8, note: 2.21, pin: 0.6, nail: 0.5, build: 1.25, spoil: 0.5, overflow: 0.5, tidy: 0.88,
                 skip: 0.67, refuse: 0.68, slip: 1.3, cowTap: 1, chalk: 1.3, can: 2.4, dawnBell: 1.0, signFlip: 2.4, wagon: 1.4, pour: 1.0, press: 0.8, wheel: 1.6,
-                attiHum: 0.13, starTick: 5.0, starBell: 0.8, cowLeave: 0.5 };
+                attiHum: 0.13, starTick: 5.0, starBell: 0.8, cowLeave: 0.5,
+                mrrp: 0.21, cluck: 0.2, eggSong: 0.12, shake: 0.3, appleThud: 0.15, ovenTock: 0.4, bakeOut: 0.22, munch: 0.45 };   // v8: pre-comp peaks <= -13 dBFS, loud50 <= -23 (soft bell: -10..-13 / -20..-21)
 
   function horn(t, v) {   // Postauto: C#5 E5 A5, far, the Lenzerhorn answers
     v = v == null ? 1 : v;
@@ -1027,6 +1176,7 @@
         try { e.fn(Math.max(e.t, t + 0.002)); } catch (x) { warn(x); }
       }
       if (S.heli && S.heli.stopAt && t > S.heli.stopAt) S.heli = null;
+      fireTick(t);
     } catch (e) { warn(e); }
   }
 
@@ -1087,7 +1237,9 @@
     var AC = root.AudioContext || root.webkitAudioContext, m = mode;
     try { ctx.close(); } catch (e) { /* ignore */ }
     ctx = new AC(); N = null; Q = []; bellVoices = []; S.heli = null; stale = false;
+    var fireOn = !!(S.fire && S.fire.on); S.fire = null;
     build(ctx.destination); mode = 'silent';
+    if (fireOn) S.fire = fireStart(ctx.currentTime);
     if (m !== 'silent') applyMode(m, ctx.currentTime);
     silentTick();
   }
@@ -1152,6 +1304,7 @@
         }
         build(opts.out || ctx.destination);
         reseedHerd(ctx.currentTime);
+        if (S.fireWant) S.fire = fireStart(ctx.currentTime);   // the oven was lit before the first gesture
         if (ownCtx) { resumeCtx(); listen(); iosMedia(); }
         if (root.setInterval) S.timer = root.setInterval(tick, TICK_MS);
         return true;
@@ -1159,7 +1312,7 @@
     },
     _buses: guard(function () { return { music: N.music, ambience: N.ambience, sfx: N.sfx, bells: N.bells }; }, null),
     _state: function () {
-      return { init: !!ctx, ctx: ctx ? ctx.state : 'none', mode: mode, muted: muted, queued: Q.length,
+      return { init: !!ctx, ctx: ctx ? ctx.state : 'none', mode: mode, muted: muted, queued: Q.length, fire: !!(S.fire && S.fire.on),
                bellVoices: bellVoices.length, herd: S.herd, heli: !!S.heli,
                stingN: S.stingN, stingReadyIn: ctx ? Math.max(0, Math.round(STING_COOLDOWN - (ctx.currentTime - S.stingAt))) : 0, mornings: S.morn.slice() };
     },
@@ -1214,7 +1367,14 @@
       if (name === 'cowTap') { var ci = Math.max(0, arg | 0); moo(now(), ci); bellNow(ci, true, true); return; }
       SFX[name](now(), LEVEL[name] * jit(1, 0.05), arg);
     }),
+    // v8: au('loop', 'fire', true|false). Idempotent; returns whether it is now on. Unknown names: false.
+    loop: function (name, on) {
+      if (name !== 'fire') return false;
+      if (!ctx || !N) { S.fireWant = !!on; return false; }
+      try { return loopSet(name, on); } catch (e) { warn(e); return false; }
+    },
     SFX_NAMES: Object.keys(SFX),
+    LOOP_NAMES: ['fire'],
     MODES: Object.keys(MODES).filter(function (k) { return k !== 'silent'; })
   };
 
