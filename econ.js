@@ -46,7 +46,7 @@
     fixed: { zopf: 12, waehe: 22, eier: 8 }, // bakes and the egg basket: one price for every one sold, untouched by Sunday and rain
     eggMax: 4,     // v8.1: the nest holds a basket of 4 eggs; a full nest lays no more ('nestFull'); a full basket goes to the wagon as one 'eier'
     cowApple: 1,   // v8.1: an apple to a cow = this many cans on top of her roll next morning (0 if hungry)
-    attiTip: 2,    // v8.1: an apple to Ätti, once a day: this tip into the money box
+    attiTip: 2,    // v8.1: unused since playtest 10: the tip equals one bale of hay today (heuPer)
     // id: start level, max level, costs per next level, requirement
     ups: {
       kessi: { lv0: 1, max: 3, costs: [30, 60] },
@@ -560,7 +560,7 @@
         if (!st.apples.length) return fail(st0, 'nothing');
         if (st.attiDay === st.day) return fail(st0, 'full');
         st.apples.sort(byMade); var aa = st.apples.shift(); st.attiDay = st.day; st.attiN = (st.attiN || 0) + 1;
-        var tipA = TUNE.attiTip, ae = { type: 'attiAte', uid: aa.uid, tip: tipA, n: st.attiN };
+        var tipA = heuPer(st.day), ae = { type: 'attiAte', uid: aa.uid, tip: tipA, n: st.attiN };
         if (inMake) { st.box += tipA; ae.to = 'box'; ae.box = st.box; } else { st.cash += tipA; st.earned += tipA; ae.to = 'cash'; ae.cashAfter = st.cash; }
         ev.push(ae);
         break;
