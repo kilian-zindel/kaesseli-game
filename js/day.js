@@ -10,26 +10,37 @@ function addCoin(kind, k) {
   const ang = hsh(k, 3, 17) * Math.PI * 2, rr = 4 + hsh(k, 4, 17) * 26;
   v.coins.push({ kind, t: gnow, x1: px + Math.cos(ang) * rr * 1.3, y1: py + Math.sin(ang) * rr * .45 - Math.floor(v.coins.length / 6) * 3, k });
 }
+// v8.2: money the econ has already put in the cash while its coin (an order's pay, Ätti's tip) is still on its way: the money display holds it back,
+// then counts it in over dur ms from t (calm, linear); cashHeld() is what the display still owes
+function cashIn(amt, delay, dur) { const v = S.vis; (v.cashIns = v.cashIns || []).push({ amt, t: gnow + (delay || 0), dur: dur || 600 }); }
+function cashHeld() {
+  const v = S.vis; if (!v || !v.cashIns || !v.cashIns.length) return 0;
+  v.cashIns = v.cashIns.filter(c => gnow < c.t + c.dur); let h = 0;
+  for (const c of v.cashIns) { h += c.amt * (1 - clamp((gnow - c.t) / c.dur, 0, 1)); if (gnow >= c.t && !c.hop) { c.hop = 1; v.tinHop = gnow; } }
+  return Math.round(h);
+}
 async function tip() {
   if (S.phase !== 'dusk' || S.busy || S.view !== 'hut') return false;
   S.vis.boxWait = false;
-  const c0 = S.st.cash, res = E.act(S.st, { t: 'tip' }); if (!res.ok) return false;
+  const c0 = S.st.cash - cashHeld(), res = E.act(S.st, { t: 'tip' }); if (!res.ok) return false;
   const v = S.vis; S.busy = true; S.boost = 1; S.lastInput = gnow;
   v.tipping = true; v.cashShown = c0; S.st = res.state; v.heu = null;
   const he = res.events.find(e => e.type === 'heu'), gross = S.st.cash + (he ? he.paid : 0);
-  await ordersPaid(res.events);
+  await ordersPaid(res.events); // v8.2: orders pay on filling; only an older econ still pays them here
   const amt = res.events.find(e => e.type === 'tipped').amount;
-  au('sfx', 'tip');
-  await tween(320, t => { v.tipA = t; }, easeOut);
-  await sleep(200);
-  const n = amt > 0 ? Math.min(16, Math.max(1, Math.ceil(amt / 3))) : 0;
-  for (let i = 0; i < n; i++) { addCoin('nickel', i); au('coin', i, 'exact'); await sleep(Math.max(55, 110 - i * 5)); }
-  au('dayTotal', amt, amt);
-  await sleep(500);
-  v.coinsToTin = gnow;
-  await tween(700, t => { v.cashShown = Math.round(lerp(c0, gross, t)); });
+  if (amt > 0) { // v8.2: an empty box (nothing sold) is not shaken out: the evening just goes on
+    au('sfx', 'tip');
+    await tween(320, t => { v.tipA = t; }, easeOut);
+    await sleep(200);
+    const n = Math.min(16, Math.max(1, Math.ceil(amt / 3)));
+    for (let i = 0; i < n; i++) { addCoin('nickel', i); au('coin', i, 'exact'); await sleep(Math.max(55, 110 - i * 5)); }
+    au('dayTotal', amt, amt);
+    await sleep(500);
+    v.coinsToTin = gnow;
+  }
+  if (gross !== c0) await tween(amt > 0 ? 700 : 500, t => { v.cashShown = Math.round(lerp(c0, gross, t)); });
   v.coins = []; v.coinsToTin = 0;
-  await tween(260, t => { v.tipA = 1 - t; });
+  if (amt > 0) await tween(260, t => { v.tipA = 1 - t; });
   // the Heu: one pencil line on the slip, then the tin counts down (short: the tin empties and a cow will leave)
   if (he) {
     v.heu = { e: he, t: gnow }; au('sfx', 'chalk');

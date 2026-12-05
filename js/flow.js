@@ -287,7 +287,7 @@ async function closeDay() {
   catch (e) { if (e !== STOP) console.error(e); }
   finally { if (!tok.done) finishReveal(tok); }
   // the tutorial's first day: the player taps the cash box once by hand ("Das ist die Kasse."); every other day it counts itself
-  if (S.tut && S.st.day === 1 && S.phase === 'dusk') { S.vis.boxWait = true; return true; }
+  if (S.tut && S.st.day === 1 && S.phase === 'dusk' && S.st.box > 0) { S.vis.boxWait = true; return true; } // v8.2: an empty box is never shaken out
   await sleep(500);
   await tip();
   return true;

@@ -188,7 +188,7 @@ setInterval(() => {
 function update(dt) {
   updateCows(dt); updateAtti(dt); updateFrank(dt); updateHens(dt); gardenHints();
   const v = S.vis, st = S.st; if (!v || !st) return;
-  if (!v.tipping) v.cashShown = st.cash - (v.cashHold || 0); // the tin always shows the true cash (v8.1: less Ätti's tip while its coin is in the air)
+  if (!v.tipping) v.cashShown = st.cash - cashHeld(); // the tin always shows the true cash (v8.2: less a pay or tip whose coin is still in the air, counted in as it lands)
   if (S.phase !== 'day' && S.boost > 1 && !S.busy) S.boost = 1;
   // targets for every visible good: cans and ready Mutschli (alp space), shelf (hut space)
   const tg = {};
@@ -241,7 +241,7 @@ function draw() {
   drawGardenNight(); // v8: after the wash: the furnace (the only full-colour thing at night), the roosting hens, an ingredient hopping in
   ctx.setTransform(DPR * scale, 0, 0, DPR * scale, DPR * offX, DPR * offY);
   if (tOut < 1) { ctx.save(); ctx.globalAlpha = 1 - tOut; drawTitle(); ctx.restore(); }
-  drawOrderRow(); drawTin(); drawSlipHud(); drawHeuSlip(); drawLang();
+  drawOrderRow(); drawTin(); drawPayCoins(); drawSlipHud(); drawHeuSlip(); drawLang();
   drawPopup();
   drawTutorial();
   if (drag && drag.uid && drag.moved) drawDragged();

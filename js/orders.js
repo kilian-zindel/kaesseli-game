@@ -1,8 +1,8 @@
 /* Kässeli client: js/orders.js
  * Owns: the order notes. v7.2: full notes at the hut, left of the board (drawHutOrders); the mini row only on the alp. v7.1: one row of small notes along the top of both views (goods as sprites, tick = filled, faint ring = on the wagon now, due day, pay, '+N' queued);
  *   on the alp a tap only wiggles; at the hut a tap (or a drop) puts ONE fitting item on the note (wagon first, then shelf). The morning popup (one tap dismisses all), the blush pay slips at the tip.
- * Exports (shared classic-script scope): rowShown rowRect hutShown drawHutOrders noteRectOf orderRect orderAt drawOrderRow drawNoteFace drawPaidSlips fillOrder pickFill pullForOrder miniTap orderEvent ordersPaid drawPopup
- * Consumes events: order orderMissed orderGone (dawn), ticked filled (fill), orderPaid (tip)
+ * Exports (shared classic-script scope): payOut drawPayCoins rowShown rowRect hutShown drawHutOrders noteRectOf orderRect orderAt drawOrderRow drawNoteFace drawPaidSlips fillOrder pickFill pullForOrder miniTap orderEvent ordersPaid drawPopup
+ * Consumes events: order orderMissed orderGone (dawn), ticked filled (fill: v8.2 pays into the cash then, cashAfter), orderPaid (tip, older econ only)
  */
 'use strict';
 // v7.1 (bible §B): the open orders hang as small notes in one row along the top of both views (screen space), right-aligned,
@@ -41,7 +41,7 @@ function drawHutOrders() {
     if (fold >= 1) return;
     const wv = v.wig['o' + o.id], wig = wv && gnow - wv < 300 ? Math.sin((gnow - wv) / 30) * 4 : 0, cx = r.x + r.w / 2, cy = r.y + r.h / 2;
     ctx.save();
-    if (fold > 0) { const f = easeInOut(fold); ctx.translate(lerp(0, L.box.x - cx, f), lerp(0, L.box.y - 60 - cy, f)); ctx.translate(cx, cy); ctx.scale(1 - f * .8, 1 - f * .85); ctx.translate(-cx, -cy); }
+    if (fold > 0) { const f = easeInOut(fold); ctx.globalAlpha *= 1 - f; ctx.translate(cx, cy - f * 20); ctx.scale(1 - f * .5, 1 - f * .7); ctx.translate(-cx, -cy); } // v8.2: done, it folds away where it hangs (its pay flies to the cash)
     ctx.translate(wig, 0);
     drawNoteFace(o, r, j);
     ctx.restore(); ctx.restore();
@@ -69,7 +69,7 @@ function drawOrderRow() {
     const fold = o.status === 'filled' ? clamp((gnow - (v.foldT[o.id] || -1e9)) / 650, 0, 1) : 0;
     const cx = r.x + r.w / 2, cy = r.y + r.h / 2;
     ctx.save();
-    if (fold > 0) { const f = easeInOut(fold); ctx.translate(lerp(0, L.box.x - cx, f), lerp(0, L.box.y + GY() - 60 - cy, f)); ctx.translate(cx, cy); ctx.scale(1 - f * .7, 1 - f * .75); ctx.translate(-cx, -cy); }
+    if (fold > 0) { const f = easeInOut(fold); ctx.globalAlpha *= 1 - f; ctx.translate(cx, cy - f * 14); ctx.scale(1 - f * .5, 1 - f * .7); ctx.translate(-cx, -cy); }
     ctx.translate(wig, (1 - easeBack(p)) * -30); ctx.globalAlpha *= p;
     noteCard(r.x, r.y, r.w, r.h, 4620 + j * 5, j % 2 ? .012 : -.01, PAL.paper);
     const late = o.due - st.day <= 1;
@@ -108,7 +108,27 @@ function drawNoteFace(o, r, i) {
       pline(sline(r.x + 8, r.y + r.h - 20, r.x + r.w - 8, r.y + 20), PAL.red, 2.4, 4251 + i, up);
     }
 }
-// tonight's order pay, one blush slip per order beside the box
+// v8.2 (econ: 'filled' carries cashAfter): an order pays the moment it is filled. As its note folds away, three blush coins arc from it into the
+// money display (screen space), one soft coin each as it lands; the display counts the pay in over 600 ms and a small red '+N.-' shows under it
+const PAY_FLY = 560;
+function payOut(e, R) {
+  const v = S.vis, gy = hutView() ? GY() : 0, x0 = R.x + R.w / 2, y0 = R.y + R.h / 2 + gy; v.payCoins = v.payCoins || [];
+  for (let c = 0; c < 3; c++) { const t = gnow + 700 + c * 110; v.payCoins.push({ t, x0: x0 + (c - 1) * 16, y0, k: c }); sleep(700 + c * 110 + PAY_FLY).then(() => au('coin', c, 'round')); }
+  cashIn(e.pay, 700 + PAY_FLY, 600); v.payLbl = { t: gnow + 700 + PAY_FLY, s: '+' + money(e.pay) };
+}
+function drawPayCoins() {
+  const v = S.vis; if (!v || !S.st) return; const tin = lay().tin, tx = tin.x + tin.w / 2, ty = tin.y + 14;
+  if (v.payCoins && v.payCoins.length) {
+    v.payCoins = v.payCoins.filter(c => gnow < c.t + PAY_FLY);
+    for (const c of v.payCoins) {
+      const p = (gnow - c.t) / PAY_FLY; if (p < 0) continue; const q = easeInOut(p), x = lerp(c.x0, tx, q), y = Math.max(16, lerp(c.y0, ty, q) - Math.sin(p * Math.PI) * 30);
+      ctx.fillStyle = PAL.blush; lumpy(ctx, ell(x, y, 10, 5, 12), 1240 + c.k, .6); ctx.fill();
+      ctx.fillStyle = mix(PAL.blush, PAL.ink, .2); lumpy(ctx, ell(x, y + 2.5, 10, 2.5, 10), 1250 + c.k, .4); ctx.fill();
+    }
+  }
+  const l = v.payLbl; if (l) { const p = (gnow - l.t) / 1500; if (p >= 1) v.payLbl = null; else if (p >= 0) txt(l.s, tx, tin.y + tin.h + 34 - p * 6, fHand(30), PAL.red, { align: 'center', alpha: clamp((1 - p) / .3, 0, 1) }); }
+}
+// tonight's order pay, one blush slip per order beside the box (only an older econ pays orders at the tip)
 function drawPaidSlips() {
   const v = S.vis; if (!v.paid.length) return;
   v.paid.forEach((pd, k) => {
@@ -138,6 +158,7 @@ function fillOrder(orderId, from, ref, quiet) {
       delete v.rec[e.uid];
     } else if (e.type === 'filled') {
       v.foldT[e.order] = gnow + 700; au('sfx', 'note');
+      if (e.cashAfter != null) payOut(e, R0); // v8.2: the pay goes into the cash now (no more at the tip)
       const o = S.st.orders.find(x => x.id === e.order); if (o && o.items.length >= 3) au('sting', 'order'); // a big order filled: the organ, maybe (audio decides)
     }
     else unrendered(e);

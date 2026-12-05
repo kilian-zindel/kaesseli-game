@@ -143,9 +143,9 @@ function drawGardenNight() {
   if (S.phase === 'night' && S.wash > 0) drawRoostPale(.42 * clamp(S.wash / .7, 0, 1));
   if (v.lit && S.wash > 0) { const k = G.fireFrame(gnow); G.drawOvenLight(ctx, B.x, B.y + dy, k); G.drawOvenFire(ctx, B.x, B.y + dy, k); }
   drawRots('night');
-  const h = v.ovenHop; if (h) {
-    const p = clamp((gnow - h.t) / 560, 0, 1), d = ovenDot(h.slot), x = lerp(d[0] + 14, B.x, p), y = lerp(d[1] + 6, B.y - 6, p) - Math.sin(p * Math.PI) * 62;
-    if (p < 1) { ctx.save(); ctx.globalAlpha *= p > .8 ? (1 - p) / .2 : 1; hopSprite(h.slot, x, y + dy, p * 2); ctx.restore(); }
+  const h = v.ovenHop; if (h) for (const sl of h.slots) { // v8.2: every used ingredient in one quick beat, side by side
+    const p = clamp((gnow - h.t) / OVEN_HOP_MS, 0, 1), d = ovenDot(sl), x = lerp(d[0] + 14, B.x, p), y = lerp(d[1] + 6, B.y - 6, p) - Math.sin(p * Math.PI) * 40;
+    if (p < 1) { ctx.save(); ctx.globalAlpha *= p > .8 ? (1 - p) / .2 : 1; hopSprite(sl, x, y + dy, p * 2); ctx.restore(); }
   }
   ctx.restore();
 }
@@ -259,15 +259,16 @@ function ovenDotTap(slot) {
   return true;
 }
 // ---------------------------------------------------------------- the night (nextDay), in the order econ gives: baked | sour(oven), then rot, then the dawn
+const OVEN_HOP_MS = 300;
 async function gardenNight(pre, evs) {
   const v = gv(), baked = evs.find(e => e.type === 'baked'), sour = evs.find(e => e.type === 'sour' && e.where === 'oven');
   if (baked) {
-    for (const sl of pre.oven.order.length ? pre.oven.order : OVEN_SLOTS) {
-      if (!pre.oven[sl] || !baked.used[sl]) continue; // v8.1: a Zopf leaves the apple in its slot
-      v.ovenHop = { slot: sl, t: gnow }; v.ovenGone[sl] = 1; au('sfx', 'ovenTock'); await sleep(560);
-    }
+    // v8.2 (human call: the night was too slow): the used ingredients hop into the mouth together in one 300 ms beat, then the fire is lit
+    // (was one hop of 560 ms each, then 500 ms: 1.62 s for milk + egg, 2.18 s with the apple; now 0.3 + 0.25 = 0.55 s)
+    const slots = (pre.oven.order.length ? pre.oven.order : OVEN_SLOTS).filter(sl => pre.oven[sl] && baked.used[sl]); // v8.1: a Zopf leaves the apple in its slot
+    if (slots.length) { v.ovenHop = { slots, t: gnow }; slots.forEach(sl => { v.ovenGone[sl] = 1; }); au('sfx', 'ovenTock'); await sleep(OVEN_HOP_MS); }
     v.ovenHop = null; v.lit = { uid: baked.uid, good: baked.good }; au('loop', 'fire', true);
-    await sleep(500);
+    await sleep(250);
   } else if (sour) {
     const d = ovenDot('milch'); v.ovenGone.milch = 1;
     v.rots.push({ layer: 'night', sprite: 'kanne', x: d[0], y: d[1] - 4, dx: -40, s: .6, t: gnow }); // drawn after the wash: it reads at night
@@ -398,7 +399,7 @@ function feedCow(i, at, uid) {
   return true;
 }
 // v8.1 §N: an apple for Ätti (econ feedAtti): it flies to his hand, he eats it in three bites (munch, no bell), says one dry line, and leaves a tip:
-// in the morning into the cash box (the coin drops toward the hut, '+N.- Kasse'), in the evening straight into the tin (it counts up when the coin lands)
+// v8.2: the tip always goes straight into the cash: the coin flies from his hand to the money display, which counts it in during the flight
 function attiHand() { const a = ATTI_S.alp, s = ATTI_SCALE.alp; return a ? [a.x + 26 * (a.face || 1) * s, a.y - 104 * s] : [940, 590]; } // in front of his chin
 function feedAtti(at, uid) {
   if (!gardenOn() || !ATTI_S.alp) { if (uid) appleHop(uid, at || groundPosOf(uid)); return false; }
@@ -408,15 +409,14 @@ function feedAtti(at, uid) {
   for (const e of r.events) {
     if (e.type !== 'attiAte') { unrendered(e); continue; }
     ahop(e.uid, 'apple', at || groundPosOf(e.uid), attiHand(), 1.3, 40, 2);
-    if (e.to === 'cash') v.cashHold = (v.cashHold || 0) + e.tip;
+    if (e.to === 'cash') cashIn(e.tip, 1450, 900); // counts up while the coin flies (it leaves his hand after the bites)
     sleep(500).then(() => {
       v.attiEat = { t: gnow, e }; au('sfx', 'munch');
       return sleep(950);
     }).then(() => {
       const ls = T('attiAte'); attiSay(ls[(e.n - 1) % ls.length]);
       v.attiCoin = { t: gnow, to: e.to, tip: e.tip, from: attiHand() }; au('coin', 0, 'exact');
-      return sleep(700);
-    }).then(() => { if (e.to === 'cash') v.cashHold = Math.max(0, (v.cashHold || 0) - e.tip); });
+    });
   }
   return true;
 }

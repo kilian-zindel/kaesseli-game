@@ -96,7 +96,7 @@ function drawUpArrow() {
 
 // ---------------------------------------------------------------- HUD: tin (always the true cash), day slip
 function drawTin() {
-  const t = lay().tin, v = S.vis;
+  const v = S.vis, hp = clamp((gnow - (v.tinHop || -1e9)) / 180, 0, 1), t = Object.assign({}, lay().tin); if (hp < 1) t.y -= Math.sin(hp * Math.PI) * 3; // v8.2: a small hop as money counts in
   gfill(ctx, [[t.x + 4, t.y + 10], [t.x + t.w - 4, t.y + 10], [t.x + t.w - 2, t.y + t.h], [t.x + 2, t.y + t.h]], PAL.nickel, 1101, { amp: .8 });
   A.plane(ctx, [[t.x + 4, t.y + 10], [t.x + t.w - 4, t.y + 10], [t.x + t.w - 2, t.y + t.h], [t.x + 2, t.y + t.h]], rectPts(t.x + t.w * .66, t.y, t.w, t.h + 4), mix(PAL.nickel, PAL.ink, .2), 1102);
   gfill(ctx, rectPts(t.x, t.y + 2, t.w, 12), mix(PAL.nickel, PAL.ink, .12), 1103, { amp: .6, mottle: false });
