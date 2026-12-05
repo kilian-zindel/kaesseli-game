@@ -17,7 +17,7 @@ t('start state: day 1 at dawn, cans waiting, deterministic', () => {
   const s = E.newRun(42);
   assert.strictEqual(s.phase, 'dawn'); assert.strictEqual(s.cash, 30); assert.strictEqual(s.day, 1); assert.strictEqual(s.cows.length, 2);
   assert.deepStrictEqual(s.lv, { kessi: 1, keller: 1, weide: 1, ofen: 0 });
-  assert.deepStrictEqual([s.tree, s.apples, s.eggs, s.hens], [E.TUNE.treeStart, [], [], []]); assert.deepStrictEqual(s.oven, { milch: null, ei: null, apfel: null, order: [] });
+  assert.deepStrictEqual([s.tree, s.apples, s.eggs, s.hens], [E.TUNE.treeStart, [], [], []]); assert.deepStrictEqual(s.oven, { milch: null, ei: null, apfel: null, order: [], bake: null }); assert.deepStrictEqual([s.attiDay, s.attiN], [0, 0]);
   assert.ok(s.cans.length >= 0 && s.cans.length <= 4); assert.strictEqual(s.kettles.length, 1);
   assert.strictEqual(E.shelfCap(s), 5); assert.strictEqual(s.target, E.TUNE.target);
   assert.strictEqual(E.newRun(42, { target: 617 }).target, 617);
@@ -389,14 +389,17 @@ t('oven: milk + egg bake a Zopf overnight onto the wagon (made tomorrow); slots 
   let r = A(s, { t: 'ovenIn', from: 'can', i: 0 }); assert.deepStrictEqual(pick(evs(r, 'ovenIn')[0]), { uid: 'k0', good: 'milch', slot: 'milch' }); s = r.state;
   assert.strictEqual(E.ovenRecipe(s), null); assert.deepStrictEqual(E.ovenNeeds(s), ['ei']);
   r = A(s, { t: 'ovenIn', from: 'nest' }); assert.deepStrictEqual(pick(evs(r, 'ovenIn')[0]), { uid: 'e0', good: 'ei', slot: 'ei' }); s = r.state;
-  assert.strictEqual(E.ovenRecipe(s), 'zopf'); assert.deepStrictEqual(E.ovenNeeds(s), []); assert.strictEqual(s.eggs.length, 0); assert.strictEqual(s.cans.length, 1);
+  assert.strictEqual(E.ovenRecipe(s), null, 'v8.1: loaded is not chosen'); assert.deepStrictEqual(E.ovenOptions(s), ['zopf']); assert.deepStrictEqual(evs(r, 'ovenIn')[0].options, ['zopf']);
+  assert.deepStrictEqual(E.ovenNeeds(s), []); assert.strictEqual(s.eggs.length, 0); assert.strictEqual(s.cans.length, 1);
+  r = A(s, { t: 'ovenBake', good: 'zopf' }); assert.deepStrictEqual(r.events, [{ type: 'ovenChosen', good: 'zopf', price: 12, was: null, keeps: [] }]); s = r.state;
+  assert.strictEqual(E.ovenRecipe(s), 'zopf');
   r = A(s, { t: 'close' }); assert.deepStrictEqual(r.state.oven.milch.uid, 'k0', 'close leaves the oven alone (milk does not sour by day)');
   assert.ok(!evs(r, 'sour').some(e => e.where === 'oven'));
   s = A(r.state, { t: 'tip' }).state; const d = s.day;
   r = A(s, { t: 'nextDay' });
   const b = evs(r, 'baked')[0]; assert.deepStrictEqual([b.good, b.used], ['zopf', { milch: 'k0', ei: 'e0', apfel: null }]);
   const w = r.state.wagon.find(i => i.uid === b.uid); assert.deepStrictEqual([w.good, w.made], ['zopf', d + 1]);
-  assert.deepStrictEqual(r.state.oven, { milch: null, ei: null, apfel: null, order: [] });
+  assert.deepStrictEqual(r.state.oven, { milch: null, ei: null, apfel: null, order: [], bake: null });
   const ty = r.events.map(e => e.type), at = k => ty.indexOf(k);
   assert.ok(at('ate') < at('baked') && at('baked') < at('dawn') && at('dawn') < at('egg') && at('egg') < at('grew') && at('grew') < ty.findIndex(x => x === 'can' || x === 'dry' || x === 'hungry'), ty.join(' '));
 });
@@ -404,7 +407,8 @@ function pick(e) { return { uid: e.uid, good: e.good, slot: e.slot }; }
 t('oven: + an apple = Apfelwähe; its price is fixed (22) and ignores Sunday and rain; bakes keep 2 days, never go home', () => {
   let s = garden(6, { eggs: [null], apples: [null] });
   s = A(s, { t: 'ovenIn', from: 'ground' }).state; s = A(s, { t: 'ovenIn', from: 'can', i: 0 }).state; s = A(s, { t: 'ovenIn', from: 'nest' }).state;
-  assert.strictEqual(E.ovenRecipe(s), 'waehe');
+  assert.strictEqual(E.ovenRecipe(s), null); assert.deepStrictEqual(E.ovenOptions(s), ['zopf', 'waehe']);
+  s = A(s, { t: 'ovenBake', good: 'waehe' }).state; assert.strictEqual(E.ovenRecipe(s), 'waehe');
   const r = A(evening(s), { t: 'nextDay' }), b = evs(r, 'baked')[0];
   assert.deepStrictEqual([b.good, b.used], ['waehe', { milch: 'k0', ei: 'e0', apfel: 'a0' }]);
   const n = E.shelfCap(s), F = E.TUNE.fixed;
@@ -467,14 +471,14 @@ t('ovenLoad (§J): one tap fills every free slot; missing names what is not ther
   let s = garden(10, { eggs: [2, null], apples: [null] }); s.day = 3; s.eggs[0].made = 2; s.eggs[1].made = 3;
   let r = E.act(s, { t: 'ovenLoad' }); assert.ok(r.ok);
   assert.deepStrictEqual(evs(r, 'ovenIn').map(e => e.good), ['milch', 'ei', 'apfel']); assert.deepStrictEqual(r.missing, []);
-  assert.strictEqual(r.state.oven.ei.uid, 'e0', 'the oldest egg'); assert.strictEqual(r.recipe, 'waehe'); assert.strictEqual(r.state.cans.length, 1);
+  assert.strictEqual(r.state.oven.ei.uid, 'e0', 'the oldest egg'); assert.deepStrictEqual([r.recipe, r.options], [null, ['zopf', 'waehe']]); assert.strictEqual(r.state.cans.length, 1);
   assert.strictEqual(E.act(r.state, { t: 'ovenLoad' }).why, 'full');
   r = E.act(garden(10, { apples: [null] }), { t: 'ovenLoad' }); assert.ok(r.ok); assert.deepStrictEqual(r.missing, ['ei']); assert.deepStrictEqual(E.ovenNeeds(r.state), ['ei']);
   assert.deepStrictEqual(evs(r, 'ovenIn').map(e => e.good), ['milch', 'apfel']);
-  r = E.act(garden(10, { eggs: [null] }), { t: 'ovenLoad' }); assert.ok(r.ok); assert.deepStrictEqual(r.missing, ['apfel']); assert.strictEqual(E.ovenRecipe(r.state), 'zopf');
+  r = E.act(garden(10, { eggs: [null] }), { t: 'ovenLoad' }); assert.ok(r.ok); assert.deepStrictEqual(r.missing, ['apfel']); assert.deepStrictEqual(E.ovenOptions(r.state), ['zopf']);
   r = E.act(garden(10, { cans: 0 }), { t: 'ovenLoad' }); assert.ok(!r.ok); assert.strictEqual(r.why, 'nothing'); assert.deepStrictEqual(r.missing, ['milch', 'ei', 'apfel']);
   let p = garden(10, { cans: 0, eggs: [null] }); p.oven.milch = { uid: 'x', made: p.day }; p.oven.order = ['milch'];
-  r = E.act(p, { t: 'ovenLoad' }); assert.deepStrictEqual([r.ok, r.missing, r.recipe], [true, ['apfel'], 'zopf'], 'a filled slot is left alone');
+  r = E.act(p, { t: 'ovenLoad' }); assert.deepStrictEqual([r.ok, r.missing, r.options], [true, ['apfel'], ['zopf']], 'a filled slot is left alone');
   let ev = garden(10, { cans: 2, eggs: [null] }); ev.phase = 'evening'; ev.wagon = [{ uid: 'wm', good: 'milch', made: ev.day }];
   r = E.act(ev, { t: 'ovenLoad' }); assert.strictEqual(r.state.oven.milch.uid, 'wm', 'evening: wagon milk, never a can');
   assert.strictEqual(E.act(E.newRun(10), { t: 'ovenLoad' }).why, 'phase');
@@ -508,7 +512,7 @@ t('eggs: one roll a morning on its own stream, ~eggOdds by hen count; determinis
   const a = E.newRun(3), b = E.newRun(3); for (const s of [a, b]) { s.phase = 'evening'; s.lv.ofen = 1; s.hens = [{ name: 'Rosa', born: 1 }]; }
   assert.deepStrictEqual(A(a, { t: 'nextDay' }).events, A(b, { t: 'nextDay' }).events, 'deterministic');
   let s = E.newRun(4); s.phase = 'evening'; s.eggs = [{ uid: 'e1', made: 1 }, { uid: 'e2', made: 2 }]; s.hay = 99;
-  const rots = []; for (let d = 1; d <= 4; d++) { const r = A(s, { t: 'nextDay' }); evs(r, 'rot').forEach(e => rots.push([r.state.day, e.uid, e.good, e.where])); s = r.state; s.phase = 'evening'; s.cans = []; }
+  const rots = []; for (let d = 1; d <= T.eggKeeps + 1; d++) { const r = A(s, { t: 'nextDay' }); evs(r, 'rot').forEach(e => rots.push([r.state.day, e.uid, e.good, e.where])); s = r.state; s.phase = 'evening'; s.cans = []; }
   assert.deepStrictEqual(rots, [[1 + T.eggKeeps, 'e1', 'ei', 'nest'], [2 + T.eggKeeps, 'e2', 'ei', 'nest']]);
 });
 t('tree: starts with 2, +1 each dawn up to 5 (grew); shake drops all (make or evening); ground apples rot after appleKeeps', () => {
@@ -524,7 +528,7 @@ t('tree: starts with 2, +1 each dawn up to 5 (grew); shake drops all (make or ev
   assert.deepStrictEqual([rotN, rotDay - d0], [5, T.appleKeeps]); assert.strictEqual(s.apples.length, 0);
   s.phase = 'make'; assert.ok(A(s, { t: 'shake' }).ok, 'make phase too');
 });
-t('feed (secret): one apple per cow per day; next morning she gives at least one can (never dry); hungry still wins; then cleared', () => {
+t('feed (v8.1): one apple per cow per day; next morning +1 can on top of her roll (a dry cow gives 1, the apple can is marked); hungry still wins; then cleared', () => {
   let found = 0;
   for (let seed = 1; seed <= 300 && found < 3; seed++) {
     const s = E.newRun(seed); s.phase = 'evening'; s.hay = 99; s.apples = [{ uid: 'a1', made: 1 }, { uid: 'a2', made: 1 }];
@@ -533,14 +537,90 @@ t('feed (secret): one apple per cow per day; next morning she gives at least one
     let r = A(s, { t: 'feed', cow: 0 }); assert.deepStrictEqual(r.events[0], { type: 'fed', cow: 0, name: s.cows[0].name, uid: 'a1' });
     assert.strictEqual(E.act(r.state, { t: 'feed', cow: 0 }).why, 'full'); assert.ok(A(r.state, { t: 'feed', cow: 1 }).ok, 'another cow may');
     const m = A(r.state, { t: 'nextDay' });
-    assert.ok(!evs(m, 'dry').some(e => e.cow === 0)); assert.strictEqual(evs(m, 'can').filter(e => e.cow === 0).length, 1);
+    assert.ok(!evs(m, 'dry').some(e => e.cow === 0)); assert.deepStrictEqual(evs(m, 'can').filter(e => e.cow === 0).map(e => !!e.apple), [true]);
     assert.ok(!m.state.cows[0].apple, 'cleared');
     const h = JSON.parse(JSON.stringify(r.state)); h.hay = 0; h.cows[0].hungry = 0; h.cows.forEach(c => { c.hungry = 0; });
     const hm = A(h, { t: 'nextDay' }); assert.ok(evs(hm, 'hungry').some(e => e.cow === 0), 'hungry wins over the apple');
   }
   assert.ok(found >= 3);
+  let plus = 0;
+  for (let seed = 1; seed <= 200 && plus < 5; seed++) { // a cow that gives 1 or 2 anyway gives one more
+    const s = E.newRun(seed); s.phase = 'evening'; s.hay = 99; s.apples = [{ uid: 'a1', made: 1 }];
+    const n0 = evs(A(s, { t: 'nextDay' }), 'can').filter(e => e.cow === 0).length; if (!n0) continue; plus++;
+    const c = evs(A(A(s, { t: 'feed', cow: 0 }).state, { t: 'nextDay' }), 'can').filter(e => e.cow === 0);
+    assert.strictEqual(c.length, n0 + E.TUNE.cowApple); assert.deepStrictEqual(c.map(e => !!e.apple), Array(n0).fill(false).concat([true]));
+  }
+  assert.strictEqual(plus, 5);
   const s = garden(13); assert.strictEqual(E.act(s, { t: 'feed', cow: 0 }).why, 'nothing'); s.apples = [{ uid: 'a', made: s.day }];
   assert.strictEqual(E.act(s, { t: 'feed', cow: 9 }).why, 'no cow'); assert.strictEqual(E.act(E.newRun(13), { t: 'feed', cow: 0 }).why, 'phase');
+});
+t('v8.1 ovenBake: loaded is not chosen; a tag commits; fails phase, no ofen, kind, not ready, no apple, chosen; another tag switches; an ingredient out drops it', () => {
+  let s = garden(20, { eggs: [null], apples: [null] });
+  assert.strictEqual(E.act(s, { t: 'ovenBake', good: 'zopf' }).why, 'not ready');
+  assert.strictEqual(E.act(E.newRun(20), { t: 'ovenBake', good: 'zopf' }).why, 'phase');
+  const no = JSON.parse(JSON.stringify(s)); no.lv.ofen = 0; assert.strictEqual(E.act(no, { t: 'ovenBake', good: 'zopf' }).why, 'no ofen');
+  s = A(s, { t: 'ovenIn', from: 'can', i: 0 }).state; s = A(s, { t: 'ovenIn', from: 'nest' }).state;
+  assert.strictEqual(E.act(s, { t: 'ovenBake', good: 'brot' }).why, 'kind');
+  assert.strictEqual(E.act(s, { t: 'ovenBake', good: 'waehe' }).why, 'no apple');
+  s = A(s, { t: 'ovenBake', good: 'zopf' }).state; assert.strictEqual(E.act(s, { t: 'ovenBake', good: 'zopf' }).why, 'chosen');
+  let r = A(s, { t: 'ovenIn', from: 'ground' }); assert.deepStrictEqual([evs(r, 'ovenIn')[0].recipe, evs(r, 'ovenIn')[0].options], ['zopf', ['zopf', 'waehe']], 'an apple in keeps the Zopf choice');
+  r = A(r.state, { t: 'ovenBake', good: 'waehe' }); assert.deepStrictEqual(r.events[0], { type: 'ovenChosen', good: 'waehe', price: 22, was: 'zopf', keeps: [] }); s = r.state;
+  r = A(s, { t: 'ovenOut', slot: 'apfel' }); const o = evs(r, 'ovenOut')[0];
+  assert.deepStrictEqual([o.recipe, o.options, o.unchosen], [null, ['zopf'], 'waehe'], 'apple out drops the Wähe'); assert.strictEqual(r.state.oven.bake, null);
+  s = A(r.state, { t: 'ovenBake', good: 'zopf' }).state; r = A(s, { t: 'ovenOut', slot: 'ei' }); assert.strictEqual(evs(r, 'ovenOut')[0].unchosen, 'zopf');
+  s = A(r.state, { t: 'ovenIn', from: 'nest' }).state; s.phase = 'evening'; assert.ok(A(s, { t: 'ovenBake', good: 'zopf' }).ok, 'evening too');
+});
+t('v8.1 no tag chosen = nothing bakes: milk + egg loaded, the milk sours (unbaked), the egg stays', () => {
+  let s = garden(21, { eggs: [null] }); s = A(s, { t: 'ovenLoad' }).state; assert.deepStrictEqual(E.ovenOptions(s), ['zopf']);
+  const r = A(evening(s), { t: 'nextDay' });
+  assert.strictEqual(evs(r, 'baked').length, 0); assert.deepStrictEqual(evs(r, 'sour').filter(e => e.where === 'oven').map(e => [e.uid, e.unbaked]), [['k0', true]]);
+  assert.strictEqual(r.state.oven.milch, null); assert.strictEqual(r.state.oven.ei.uid, 'e0'); assert.deepStrictEqual(r.state.oven.order, ['ei']);
+});
+t('v8.1 Zopf with an apple loaded: the Zopf bakes, the apple stays in its slot (baked.kept), ages there', () => {
+  let s = garden(22, { eggs: [null], apples: [null] }); s = A(s, { t: 'ovenLoad' }).state;
+  const r0 = A(s, { t: 'ovenBake', good: 'zopf' }); assert.deepStrictEqual(r0.events[0].keeps, ['apfel']);
+  const r = A(evening(r0.state), { t: 'nextDay' }), b = evs(r, 'baked')[0];
+  assert.deepStrictEqual([b.good, b.used, b.kept], ['zopf', { milch: 'k0', ei: 'e0', apfel: null }, { apfel: 'a0' }]);
+  assert.deepStrictEqual(r.state.oven, { milch: null, ei: null, apfel: { uid: 'a0', made: s.day }, order: ['apfel'], bake: null });
+});
+t('v8.1 eggs basket: the nest holds eggMax (4); a full nest lays none (nestFull); basket{} puts one eier on the wagon at the fixed price, keeps 2 days, no home', () => {
+  const T = E.TUNE; assert.strictEqual(T.eggMax, 4);
+  let s = garden(23, { eggs: [null, null, null] });
+  assert.strictEqual(E.act(s, { t: 'basket' }).why, 'not full'); assert.strictEqual(E.act(E.newRun(23), { t: 'basket' }).why, 'phase');
+  let e = evening(s); e.hens = [{ name: 'Rosa', born: e.day + 1, paid: 10 }];
+  let r = A(e, { t: 'nextDay' }); assert.deepStrictEqual(evs(r, 'egg').map(x => [x.eggs, x.full]), [[4, true]]); s = r.state;
+  s.eggs.forEach(x => { x.made = s.day; }); // keep them fresh for the test
+  s = evening(s); s.hens[0].born = s.day + 1; r = A(s, { t: 'nextDay' });
+  assert.deepStrictEqual(evs(r, 'egg'), []); assert.deepStrictEqual(evs(r, 'nestFull').map(x => [x.hen, x.eggs]), [['Rosa', 4]]); s = go(r.state);
+  s.oven.ei = { uid: 'eo', made: s.day }; s.oven.order = ['ei']; assert.strictEqual(E.act(s, { t: 'ovenOut' }).why, 'nest full');
+  r = A(s, { t: 'basket' }); const k = evs(r, 'basket')[0];
+  assert.deepStrictEqual([k.good, k.eggs.length, k.price, k.made, k.nest], ['eier', 4, T.fixed.eier, s.day, 0]); s = r.state;
+  assert.strictEqual(s.eggs.length, 0); const w = s.wagon.find(x => x.uid === k.uid); assert.deepStrictEqual([w.good, w.made], ['eier', s.day]);
+  assert.strictEqual(E.act(s, { t: 'unload', i: s.wagon.indexOf(w) }).why, 'no home');
+  assert.deepStrictEqual(E.ladders(s, 7).eier, Array(E.shelfCap(s)).fill(T.fixed.eier), 'Sunday leaves it alone');
+  assert.deepStrictEqual(E.stacks(s).find(x => x.good === 'eier').n, 1);
+  let sh = A(s, { t: 'stock', i: s.wagon.indexOf(w) }).state; sh.rain = [30, 31];
+  const c = A(sh, { t: 'close' }); assert.deepStrictEqual(evs(c, 'sale').filter(x => x.good === 'eier').map(x => x.price), [T.fixed.eier]);
+  // unsold: keeps bakeKeeps days, then the kitchen
+  let u = A(s, { t: 'close' }); assert.ok(!evs(u, 'kitchen').some(x => x.uid === k.uid)); u = A(A(u.state, { t: 'tip' }).state, { t: 'nextDay' }); u = go(u.state); u.cans = [];
+  assert.deepStrictEqual(evs(A(u, { t: 'close' }), 'kitchen').filter(x => x.uid === k.uid).map(x => x.good), ['eier']);
+  // in the evening the basket sells from tomorrow
+  let v = garden(23, { eggs: [null, null, null, null] }); v = evening(v); const kv = evs(A(v, { t: 'basket' }), 'basket')[0]; assert.strictEqual(kv.made, v.day + 1);
+  for (const tier of ['early', 'mid', 'late']) T.orderPool[tier].forEach(g => assert.ok(g.indexOf('eier') < 0));
+});
+t('v8.1 feedAtti: oldest ground apple, once a day (full), tip into the box in make (cash in the evening); phase, nothing', () => {
+  const T = E.TUNE; let s = garden(24, { apples: [2, 1] }); s.day = 3; s.box = 5;
+  assert.strictEqual(E.act(E.newRun(24), { t: 'feedAtti' }).why, 'phase');
+  let r = A(s, { t: 'feedAtti' }); assert.deepStrictEqual(r.events, [{ type: 'attiAte', uid: 'a1', tip: T.attiTip, n: 1, to: 'box', box: 5 + T.attiTip }]);
+  assert.deepStrictEqual(r.state.apples.map(a => a.uid), ['a0']); assert.strictEqual(E.act(r.state, { t: 'feedAtti' }).why, 'full');
+  const cash = r.state.cash, t2 = A(A(r.state, { t: 'close' }).state, { t: 'tip' }); assert.strictEqual(evs(t2, 'tipped')[0].amount, 5 + T.attiTip); assert.strictEqual(t2.state.cash, cash + 5 + T.attiTip);
+  let e = garden(24, { apples: [null] }); e.phase = 'evening'; const c0 = e.cash;
+  r = A(e, { t: 'feedAtti' }); assert.deepStrictEqual([r.events[0].to, r.events[0].cashAfter, r.state.cash, r.state.box], ['cash', c0 + T.attiTip, c0 + T.attiTip, 0]);
+  assert.strictEqual(E.act(r.state, { t: 'feedAtti' }).why, 'nothing');
+  e = r.state; e.apples = [{ uid: 'b', made: e.day }]; e = go(A(e, { t: 'nextDay' }).state); assert.ok(A(e, { t: 'feedAtti' }).ok, 'tomorrow again');
+});
+t('v8.1 the oven stays the better use of an egg: a basket pays less per egg than the Zopf adds over a can of milk', () => {
+  const T = E.TUNE; assert.ok(T.fixed.eier / T.eggMax < T.fixed.zopf - T.ladders.mutschli[0], T.fixed.eier / T.eggMax + ' per egg');
 });
 t('a whole summer with the garden (oven, 3 hens, shake, ovenLoad, feed) never fails and is deterministic', () => {
   const run = seed => {
@@ -550,6 +630,9 @@ t('a whole summer with the garden (oven, 3 hens, shake, ovenLoad, feed) never fa
       else if (s.phase === 'make') {
         if (s.tree >= 3) s = A(s, { t: 'shake' }).state;
         if (s.lv.ofen && s.eggs.length && !s.oven.milch) { const r = E.act(s, { t: 'ovenLoad' }); if (r.ok) s = r.state; }
+        if (E.ovenOptions(s).length && !E.ovenRecipe(s)) s = A(s, { t: 'ovenBake', good: E.ovenOptions(s).slice(-1)[0] }).state;
+        if (s.eggs.length >= E.TUNE.eggMax) s = A(s, { t: 'basket' }).state;
+        if (s.apples.length && s.attiDay !== s.day) s = A(s, { t: 'feedAtti' }).state;
         if (s.apples.length > 2) s = A(s, { t: 'feed', cow: 0 }).state;
         while (s.cans.length && s.kettles[0].used < E.kettleCap(s, 0)) s = A(s, { t: 'toKettle', can: 0 }).state;
         while (s.kettles[0].pending) s = A(s, { t: 'make', kind: 'mutschli' }).state;

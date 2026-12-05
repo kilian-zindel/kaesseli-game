@@ -10,6 +10,8 @@
  *   (a last-evening buy only banks Hof; the brief wants the big Kessi fed by real cows). BUYLOG=1 prints purchase days.
  * v8 garden: planner and greedy (once they own an oven) shake at >= 3 hanging and load 1 can + egg (+ apple) whenever an egg is there;
  *   never feed apples. 'nooven' = the planner that never buys the oven (a choice, not a must). Prints the v8 §C table.
+ * v8.1: the oven bakes only a chosen tag: the sim picks Wähe when an apple is in, else Zopf. A full nest (eggMax) goes to the wagon as a basket.
+ *   Never feeds Ätti or cows. env NOBAKE=1: never loads the oven (eggs only go in baskets), NOBASKET=1: never baskets. Prints eggs laid / baked / basketed / rotted / lost to a full nest.
  * Safety: the planner has a rollout budget (ROLL_MAX, default 250 per run; v7.1: 300 gave identical results, slower) and rollouts mutate a private copy (econ act inPlace).
  */
 'use strict';
@@ -27,7 +29,8 @@ function A(s, a) { if (!inRoll && a.t === 'buy') logBuy(s, a.id);
     const w = o.items.reduce((x, it) => x + T.ladders[it.good][0], 0); for (const it of o.items) G8.orders[it.good] = (G8.orders[it.good] || 0) + o.pay * T.ladders[it.good][0] / w; }
   const r = E.act(s, a, INPLACE);
   if (!r.ok) throw new Error(JSON.stringify(a) + ' ' + r.why + ' day ' + s.day + ' ' + s.phase); if (!inRoll && a.t === 'nextDay') for (const e of r.events) { if (e.type === 'hungry') HUN++; if (e.type === 'cowLeft') GONE++;
-    if (e.type === 'baked') { G8.bakes++; if (e.good === 'waehe') G8.waehe++; } if (e.type === 'egg') G8.eggs++; if (e.type === 'rot' && e.good === 'ei') G8.rotE++; }
+    if (e.type === 'baked') { G8.bakes++; if (e.good === 'waehe') G8.waehe++; } if (e.type === 'egg') G8.eggs++; if (e.type === 'rot' && e.good === 'ei') G8.rotE++; if (e.type === 'nestFull') G8.lost++; }
+  if (!inRoll && a.t === 'basket') G8.baskets++;
   return r.state; }
 let RUNBUY = {}; // this run's purchases (key -> day), for the 'bought before the last evening' rates
 function logBuy(s, id) { if (id === 'heu') return; const k = id + (id === 'kuh' ? '.' + (s.cowsBought + 1) : id === 'huhn' ? '.' + (s.hens.length + 1) : T.ups[id].max > 1 ? '.' + (s.lv[id] + 1) : ''); RUNBUY[k] = s.day; if (process.env.BUYLOG) (BUYDAY[k] = BUYDAY[k] || []).push(s.day); }
@@ -124,7 +127,9 @@ function sellWheels(s, pol) {
 function garden(s) {
   if (!s.lv.ofen) return s;
   if (s.tree >= 3) s = A(s, { t: 'shake' });
-  if (s.day < T.days && (s.eggs.length || s.oven.ei) && !E.ovenRecipe(s)) { const r = E.act(s, { t: 'ovenLoad' }, INPLACE); if (r.ok) s = r.state; }
+  if (s.day < T.days && !process.env.NOBAKE && (s.eggs.length || s.oven.ei) && !E.ovenOptions(s).length) { const r = E.act(s, { t: 'ovenLoad' }, INPLACE); if (r.ok) s = r.state; }
+  const o = E.ovenOptions(s); if (o.length && !E.ovenRecipe(s)) s = A(s, { t: 'ovenBake', good: o[o.length - 1] }); // v8.1: choose the tag (Wähe if it can)
+  if (s.eggs.length >= T.eggMax && !process.env.NOBASKET) s = A(s, { t: 'basket' });
   return s;
 }
 function playMake(s, pol) {
@@ -241,13 +246,13 @@ if (process.env.POL) for (const k of Object.keys(pol)) if (!process.env.POL.spli
 const out = {}, t0 = Date.now();
 for (const name in pol) {
   const scores = [], starsL = [], fills = [], buys = {}, mid = {}, sum = { ein: 0, hof: 0, heu: 0, left: 0, kessi: 0, hun: 0, gone: 0, cows: 0 };
-  const g8 = { ofenDays: [], hens: [], bakes: [], waehe: 0, eggs: 0, rotE: 0, sales: {}, orders: {} };
+  const g8 = { ofenDays: [], hens: [], bakes: [], waehe: 0, eggs: 0, rotE: 0, lost: 0, baskets: 0, sales: {}, orders: {} };
   POLICY = name;
   for (let seed = 1; seed <= N; seed++) {
-    rolls = 0; HUN = 0; GONE = 0; RUNBUY = {}; G8 = { bakes: 0, waehe: 0, eggs: 0, rotE: 0, sales: {}, orders: {} };
+    rolls = 0; HUN = 0; GONE = 0; RUNBUY = {}; G8 = { bakes: 0, waehe: 0, eggs: 0, rotE: 0, lost: 0, baskets: 0, sales: {}, orders: {} };
     const end = playSummer(E.newRun(seed * 7919), MAKEPOL[name] || name, pol[name]), ta = E.tally(end);
     if (end.lv.ofen) g8.ofenDays.push(RUNBUY.ofen || T.days); g8.hens.push(end.hens.length); g8.bakes.push(G8.bakes);
-    g8.waehe += G8.waehe; g8.eggs += G8.eggs; g8.rotE += G8.rotE; for (const k in G8.sales) g8.sales[k] = (g8.sales[k] || 0) + G8.sales[k];
+    g8.waehe += G8.waehe; g8.eggs += G8.eggs; g8.rotE += G8.rotE; g8.lost += G8.lost; g8.baskets += G8.baskets; for (const k in G8.sales) g8.sales[k] = (g8.sales[k] || 0) + G8.sales[k];
     for (const k in G8.orders) g8.orders[k] = (g8.orders[k] || 0) + G8.orders[k];
     scores.push(ta.score); starsL.push(ta.stars); fills.push(ta.posted ? ta.filled / ta.posted : 0);
     sum.ein += ta.einkommen; sum.hof += ta.hof; sum.heu += end.heuPaid; sum.kessi += ta.kessi; sum.left += end.cowQueue.length; sum.hun += HUN; sum.cows += end.cows.length; sum.gone += GONE;
@@ -286,6 +291,7 @@ if (P) {
   row('bakes median >= 8', bk + ' (p10 ' + q(g.bakes, .1) + ', p90 ' + q(g.bakes, .9) + ')', bk >= 8);
   row('Apfelwaehe >= 40% of bakes', (sb ? 100 * g.waehe / sb : 0).toFixed(0) + '%', sb && g.waehe / sb >= .4);
   row('eggs rotted <= 35% of laid', (g.eggs ? 100 * g.rotE / g.eggs : 0).toFixed(0) + '% (' + g.rotE + '/' + g.eggs + ')', !g.eggs || g.rotE / g.eggs <= .35);
+  console.log('  eggs per run: laid ' + (g.eggs / N).toFixed(1) + ', baked ' + (sb / N).toFixed(1) + ', in baskets ' + (g.baskets * T.eggMax / N).toFixed(1) + ' (' + (g.baskets / N).toFixed(2) + ' baskets), rotted ' + (g.rotE / N).toFixed(1) + ', not laid (nest full) ' + (g.lost / N).toFixed(1) + '; basket sales ' + (100 * (S.eier || 0) / all).toFixed(1) + '% of income');
   row('bake sales 6-18% of sales income', (100 * bake / all).toFixed(1) + '% (of shelf only ' + (100 * bake / shelf).toFixed(0) + '%)', bake / all >= .06 && bake / all <= .18);
   row('cheese (Mutschli + wheels) >= 60% of sales', (100 * cheese / all).toFixed(1) + '%', cheese / all >= .6);
   if (NO) row('no-oven planner within 15% of planner', NO.median + ' vs ' + P.median + ' (' + (100 * (P.median - NO.median) / P.median).toFixed(1) + '%)', Math.abs(P.median - NO.median) / P.median <= .15);
