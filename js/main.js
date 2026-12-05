@@ -37,6 +37,8 @@ function act() {
       if (st.lv.ofen && st.tree >= 3 && treeTap()) return 'shake'; // v8 §C: the planner shakes at 3 or more hanging
       const ov = st.oven, egg = ov && (ov.ei || st.eggs.length), milk = ov && (ov.milch || st.cans.length || st.wagon.some(it => it.good === 'milch'));
       if (st.lv.ofen && egg && milk && (!ov.milch || !ov.ei || (!ov.apfel && st.apples.length)) && ovenTap()) return 'oven';
+      { const op = st.lv.ofen ? E.ovenOptions(st) : []; if (op.length && !ov.bake && ovenBakeTap(op[op.length - 1])) return 'bake'; } // v8.1: pick a tag (the tart when it can)
+      if (st.lv.ofen && nestFull() && basketTap()) return 'basket'; // v8.1: a full basket goes to the wagon
       const P = st.kettles[0].pending;
       if (st.cans.length && st.kettles[0].used < E.kettleCap(st, 0)) { kettleTap(); return 'pour'; }
       if (P) {
@@ -72,7 +74,8 @@ window.__GAME = {
   get seed() { return S.seed; }, get busy() { return S.busy || S.sliding; },
   get tut() { return S.tut ? { step: S.tut.i, id: tutStep() && tutStep().id, target: tutTarget(), targets: tutTargets(), info: !!(tutStep() && tutStep().info), text: !!(tutStep() && tutStep().text), drawn: !!S.tut.drawn, note: tutNoteRect() } : null; },
   tutSkip: () => tutSkip(), attiTap: () => attiTap(), atti: () => ATTI_S, frank: () => FRANK_S, frankStart: (k, f) => frankStart(k, f), frankTap: () => frankTap(), attiOverlap: () => attiOverlapsCow(), attiFeetIn: () => attiFeetIn(),
-  oven: () => S.st && S.st.oven ? Object.assign(JSON.parse(JSON.stringify(S.st.oven)), { recipe: E.ovenRecipe(S.st), needs: E.ovenNeeds(S.st), lit: !!(S.vis && S.vis.lit) }) : null,
+  oven: () => S.st && S.st.oven ? Object.assign(JSON.parse(JSON.stringify(S.st.oven)), { recipe: E.ovenRecipe(S.st), needs: E.ovenNeeds(S.st), options: E.ovenOptions(S.st), bake: S.st.oven.bake || null, lit: !!(S.vis && S.vis.lit) }) : null,
+  ovenBake: g => ovenBakeTap(g), basketTap: () => basketTap(), feedAtti: () => feedAtti(), treeHitAt: (x, y) => treeHitAt(x, y), bakeTags: () => bakeTags(),
   garden: () => S.st ? { tree: S.st.tree, eggs: S.st.eggs.length, apples: S.st.apples.length, hens: (S.st.hens || []).map(h => h.name), falls: S.vis && S.vis.falls ? S.vis.falls.length : 0 } : null,
   hens: () => Object.values(HENS.by).filter(h => h.here).map(h => ({ name: h.name, x: Math.round(h.x), y: Math.round(h.y), roost: h.roost, walk: !!h.walk, pecks: h.pecks })),
   treeTap: () => treeTap(), applesTap: () => applesTap(), nestTap: () => nestTap(), feedCow: (i, at) => feedCow(i, at), henTap: i => henTap(i), hints: () => HINTS.shown,

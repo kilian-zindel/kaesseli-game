@@ -75,6 +75,8 @@ function wrap(str, font, maxW) {
   if (cur) lines.push(cur); return lines;
 }
 // pencil line, written on (upto 0..1)
+// a fresh random summer seed (100..900099); ?seed=N still pins one for tests and harnesses
+function freshSeed() { try { const a = new Uint32Array(1); crypto.getRandomValues(a); return (a[0] % 900000) + 100; } catch (e) { return Math.floor(Math.random() * 900000) + 100; } }
 function pline(pts, color, w, seed, upto, alpha, dash) {
   if (upto != null && upto <= 0) return;
   let lp = A.lumpyPts(pts, seed | 0, .55, false, 6);

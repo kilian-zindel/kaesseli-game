@@ -112,6 +112,21 @@
     g.restore();
     trunk();
   }
+  // v8.1 (§N): the tree's painted shape for hit tests, local coords (trunk base = 0,0): the crown's lumpy outline + trunk, main limb, side limb
+  const shapeMemo = {};
+  function treeShape(v) {
+    v = tVar(v); if (shapeMemo[v]) return shapeMemo[v];
+    const G = crownGeom(v), tk = G.tk, s = G.s, X = p => p.map(q => [q[0] * tk, q[1] * (q[2] ? 1 : s)]), top = G.clipY - 32 * s, lx = -22 * G.lk;
+    const parts = [X([[-9, 2], [9, 2], [3, -50], [0, -64], [-6, -64], [-12, -50]]), X([[-6, -60], [0, -62], [4, top + 4, 1], [1, top - 2, 1], [-4, top + 2, 1]]),
+      X([[-11, -54], [-6, -60], [lx + 4, top + 3, 1], [lx - 1, top - 1, 1], [lx - 3, top + 4, 1]])];
+    return (shapeMemo[v] = { crown: G.lp, parts });
+  }
+  function inPoly(P, x, y) { let c = false; for (let i = 0, j = P.length - 1; i < P.length; j = i++) { const a = P[i], b = P[j]; if ((a[1] > y) !== (b[1] > y) && x < (b[0] - a[0]) * (y - a[1]) / (b[1] - a[1]) + a[0]) c = !c; } return c; }
+  // (px, py) relative to the trunk base: on the painted crown, the trunk or a limb (pad: px of slack outward for the trunk parts, which are thin)
+  function treeHit(px, py, v, pad) {
+    const S0 = treeShape(v); if (inPoly(S0.crown, px, py)) return true;
+    pad = pad || 0; return S0.parts.some(P => inPoly(P, px, py) || (pad && (inPoly(P, px - pad, py) || inPoly(P, px + pad, py))));
+  }
   // sprite variant: 1 = A (v2), 2 = B, 3..6 = options 1..4
   const TV = { A: 1, B: 2, 1: 3, 2: 4, 3: 5, 4: 6 }, VT = ['A', 'A', 'B', '1', '2', '3', '4'];
   add('tree', TREE.box, [TREE.org[0] / TREE.box[0], TREE.org[1] / TREE.box[1]], (g, s, p, v) => { g.save(); g.translate(TREE.org[0], TREE.org[1]); drawTreeBody(g, VT[v] || 'A'); g.restore(); });
@@ -337,6 +352,35 @@
   // ------------------------------------------------------------ Zopf (box 72 x 36) and Apfelwähe (box 74 x 36), anchor .5, 1. v8 §J: cuter, chunkier, true to life
   // Zopf: a Swiss Butterzopf seen from the side: a plump loaf of fat lobes in two offset rows (the plaits crossing), diagonal creases between them
   // (the dark under-colour showing through), tucked tapered ends; deep golden egg-washed crust, a flat pale sheen on the top lobes, the lower row is the one plane.
+  // v8.1 (§N): the egg basket. (x, y) = its bottom centre; n eggs (0..4) sit in it; sc scales it. Wicker brown (barn + ochre), one plane lower right,
+  // a lighter rim, a few weave ticks, the handle a flat bent strip behind the eggs. Used in the nest (filling) and as the good 'eier' (full).
+  const BASKET = { eggs: [[-9.5, -13, -.18], [-3.2, -14.2, -.05], [3.4, -14, .08], [9.6, -12.8, .2]] };
+  function drawBasketBody(g, n, seed) {
+    const wick = mix(PAL.barn, PAL.ochre, .42), wickD = mix(PAL.barn, PAL.ink, .12), rimC = mix(PAL.ochre, PAL.barn, .3), tick = mix(PAL.barn, PAL.ink, .3);
+    g.save(); g.globalAlpha *= .35; g.fillStyle = PAL.shade; A.lumpy(g, ell(2, 0, 19, 2.6, 14), seed + 1, .3); g.fill(); g.restore();
+    // the handle: an arch strip, behind the eggs
+    const hp = []; for (let i = 0; i <= 12; i++) { const a = Math.PI + i / 12 * Math.PI; hp.push([Math.cos(a) * 16, -15 + Math.sin(a) * 17]); }
+    const hi = hp.slice().reverse().map(p => [p[0] * .84, -15 + (p[1] + 15) * .84]);
+    gfill(g, hp.concat(hi), wickD, seed + 2, { amp: .2, mottle: false, brush: false });
+    // the inside (dark) above the rim line, the eggs, then the front wall over their feet
+    gfill(g, ell(0, -14, 18, 4, 18), mix(PAL.barn, PAL.ink, .35), seed + 3, { amp: .2, mottle: false, brush: false });
+    for (let i = 0; i < Math.min(4, n | 0); i++) { const e = BASKET.eggs[i]; drawEgg(g, e[0], e[1] + 2, { seed: seed + 10 + i, rot: e[2] }); }
+    const body = [[-19, -14], [-17, -6], [-13.5, -1], [-8, .3], [8, .3], [13.5, -1], [17, -6], [19, -14], [10, -11.2], [0, -10.4], [-10, -11.2]];
+    gfill(g, body, wick, seed + 4, { amp: .3, step: 3, mottle: true });
+    plane(g, body, [[6, -9], [20, -12], [20, 2], [4, 2]], wickD, seed + 5);
+    // weave: two rows of short slanted ticks
+    g.save(); g.strokeStyle = tick; g.globalAlpha *= .55; g.lineWidth = .9; g.lineCap = 'round';
+    for (let r = 0; r < 2; r++) for (let i = 0; i < 7; i++) { const x = -13 + i * 4.4 + r * 2, y = -7.5 + r * 4.4, w = 1 - Math.abs(x) / 22; if (w <= .2) continue; g.beginPath(); g.moveTo(x - 1.2, y - 1.4); g.lineTo(x + 1.2, y + 1.4); g.stroke(); }
+    g.restore();
+    gfill(g, [[-19.5, -15], [-10, -12], [0, -11.2], [10, -12], [19.5, -15], [19, -12.4], [10, -9.6], [0, -8.8], [-10, -9.6], [-19, -12.4]], rimC, seed + 6, { amp: .15, mottle: false, brush: false });
+  }
+  // the basket sprite: variant 1..5 = 0..4 eggs (box 48 x 42 at 1x, anchor bottom centre)
+  add('basket', [48, 42], [.5, .95], (g, s, p, v) => { g.save(); g.translate(24, 40); drawBasketBody(g, (v || 1) - 1, s || 990); g.restore(); });
+  function drawBasket(g, x, y, n, o) { o = o || {}; return A.drawSprite(g, 'basket', x, y, { res: RK, seed: o.seed || 990, scale: o.scale || 1, variant: 1 + Math.max(0, Math.min(4, n | 0)), rot: o.rot || 0, alpha: o.alpha }); }
+  // the egg i's spot in a basket at (x, y) (bottom centre), sc
+  function basketEggPos(x, y, i, sc) { sc = sc || 1; const e = BASKET.eggs[Math.max(0, Math.min(3, i))]; return [x + e[0] * sc, y + (e[1] + 2) * sc]; }
+  // the good 'eier' on the wagon / shelf: a full basket, 1.5x (box 72 x 63)
+  add('eier', [72, 63], [.5, .95], (g, s) => { g.save(); g.translate(36, 60); g.scale(1.5, 1.5); drawBasketBody(g, 4, s || 995); g.restore(); });
   const ZOPF = [[3, 33], [1.5, 27], [4, 21], [9, 16], [16, 11], [26, 8], [36, 7], [46, 8], [56, 11], [63, 16], [68, 21], [70.5, 27], [69, 33]];
   const ZLOBE = { top: [[17, 15.6, 8.4, 6.6, -.58], [29.5, 12.4, 9.2, 7, -.55], [42.5, 12.2, 9.2, 7, -.55], [55, 14.8, 8.4, 6.6, -.55]],
     low: [[8.6, 25, 6.6, 5.6, .6], [21.5, 25.2, 8.6, 6.8, .6], [35, 25.8, 8.8, 7, .6], [48.5, 25.6, 8.6, 6.8, .6], [61.4, 24.8, 6.8, 5.6, .6]] };
@@ -406,5 +450,5 @@
   // a hen not bought yet: her outline in dashed pencil, (x, y) = feet
   function drawHenGhost(g, x, y, alpha, facing) { const f = facing < 0 ? -1 : 1; dashed(g, HEN_BODY.map(p => [x + (p[0] - 18) * f, y + p[1] - 30]), PAL.ink, 1.4, 4073, alpha, [4, 4], true); dashed(g, [[x - 1 * f, y - 5], [x - 1 * f, y]], PAL.ink, 1.4, 4074, alpha, [2, 2]); dashed(g, [[x + 4 * f, y - 5], [x + 4 * f, y]], PAL.ink, 1.4, 4075, alpha, [2, 2]); }
   A.G8 = { setRes: k => { RK = k || 1; }, setApple: k => { APPLE_LOOK = k === 'red' ? 'red' : 'mix'; }, C, TREE, HEN_BODY, drawHenGhost, drawTree, treeCrownRect, treeApplePos, drawTreeApples, drawApple, groundApplePos, drawGroundApples, HEN_LOOKS, HEN_POSES, drawHen, drawNest, drawEgg,
-    OVEN, drawOven, drawOvenGhost, ovenDotPos, drawOvenDots, drawBakeTag, ovenTagXY, drawOvenFire, fireFrame, drawOvenLight, drawZopf, drawWaehe, dashed };
+    OVEN, drawOven, drawOvenGhost, ovenDotPos, drawOvenDots, drawBakeTag, ovenTagXY, drawOvenFire, fireFrame, drawOvenLight, drawZopf, drawWaehe, dashed, treeShape, treeHit, drawBasket, basketEggPos };
 })(typeof window !== 'undefined' ? window : globalThis);

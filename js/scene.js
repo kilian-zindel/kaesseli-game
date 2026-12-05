@@ -8,10 +8,10 @@
 // ---------------------------------------------------------------- models (what the player sees, from the engine state)
 const wheelVar = w => w && w.berg ? 4 : (t => t === 'jung' ? 1 : t === 'halbhart' ? 2 : 3)(E.tierOf(w ? w.age : 0));
 const wheelSprite = w => w && w.berg ? 'berg' : 'laib';
-const ITEM_SPRITE = { milch: 'kanne', mutschli: 'mutschli', zopf: 'zopf', waehe: 'waehe' };
+const ITEM_SPRITE = { milch: 'kanne', mutschli: 'mutschli', zopf: 'zopf', waehe: 'waehe', eier: 'eier' };
 function modelItem(st, it) {
   if (it.good === 'wheel') { const w = st.cellar.find(c => c.uid === it.uid); return { uid: it.uid, sprite: wheelSprite(w), variant: wheelVar(w), age: w ? w.age : 0, berg: !!(w && w.berg), good: w ? E.wheelGood(w) : 'jung', wheel: true }; }
-  return { uid: it.uid, sprite: ITEM_SPRITE[it.good], good: it.good, old: (it.good === 'mutschli' || it.good === 'zopf' || it.good === 'waehe') && it.made < st.day }; // v8: a bake from yesterday says so too
+  return { uid: it.uid, sprite: ITEM_SPRITE[it.good], good: it.good, old: (it.good === 'mutschli' || E.FIXED.indexOf(it.good) >= 0) && it.made < st.day }; // v8: a bake from yesterday says so too
 }
 function modelShelf(st) { return st.shelf.map(it => modelItem(st, it)); }
 function modelRack(st) { return st.cellar.filter(w => w.at === 'cellar' && !w.pending && !S.hideCans.has(w.uid)).map(w => ({ uid: w.uid, slot: w.slot, variant: wheelVar(w), sprite: wheelSprite(w), age: w.age, berg: !!w.berg, good: E.wheelGood(w) })); }
@@ -238,7 +238,8 @@ function drawCans() {
   const st = S.st, v = S.vis, dy = AY();
   st.cans.forEach(c => {
     if (S.hideCans.has(c.uid) || (drag && drag.uid === c.uid && drag.moved)) return;
-    const r = v.rec[c.uid]; if (r) drawRec(r, 'kanne', 1, 0, dy, st.cans.length > 16 ? .82 : 1);
+    const r = v.rec[c.uid]; if (r) { const sc = st.cans.length > 16 ? .82 : 1; drawRec(r, 'kanne', 1, 0, dy, sc);
+      if (v.appleCans && v.appleCans.has(c.uid)) A.G8.drawApple(ctx, r.x + 13 * sc, r.y + dy - 50 * sc, { seed: 852, scale: 1.15, rot: .3 }); } // v8.1: the apple's extra can wears a tiny apple
   });
 }
 function drawRec(r, sprite, variant, dx, dy, sc) {

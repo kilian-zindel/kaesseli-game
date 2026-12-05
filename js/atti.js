@@ -96,7 +96,8 @@ function updateAtti(dt) {
   if (gnow - ATTI_S.tipT < 900) return; // he stands still while tipping his hat
   // a cow came to where he stands (helicopter, a new cow): he moves to a free spot at once
   if (!attiClear(a.x, a.y)) { const p = ATTI_SPOTS.find(q => q.id !== a.spot && attiClear(q.x, q.y)); if (p) { a.x = p.x; a.y = p.y; a.spot = p.id; a.face = p.face; } a.path = []; return; }
-  if (S.heli) return; // v8: he stands and watches the helicopter: no walk across its ear-tag line (day.js heliTagXY)
+  if (S.heli) return; // v8: he stands and watches
+  if (drag && drag.moved && drag.kind === 'apple') return; // v8.1: an apple in hand: he waits for it the helicopter: no walk across its ear-tag line (day.js heliTagXY)
   if (!a.path.length) { a.wait -= dt * 1000; if (a.wait <= 0) { attiRoute(a); a.wait = 3000 + hsh(a.k, 1, 85) * 5000; } return; }
   const t = a.path[0], dx = t[0] - a.x, dy = t[1] - a.y, d = Math.hypot(dx, dy), v = (a.fast ? 120 : 40) * dt;
   a.walkT += dt * 1000; a.face = dx >= 0 ? 1 : -1;

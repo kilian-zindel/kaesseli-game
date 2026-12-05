@@ -113,7 +113,7 @@ async function nextDay() {
     else if (e.type === 'order' || e.type === 'orderMissed' || e.type === 'orderGone') ordEv.push(e);
     else if (e.type === 'aged' || e.type === 'cured' || e.type === 'ready' || e.type === 'heli' || e.type === 'can' || e.type === 'dry' || e.type === 'hungry' || e.type === 'cowLeft') v.alpQ.push(e);
     else if (e.type === 'ate') { /* eaten in view above */ }
-    else if (e.type === 'baked' || e.type === 'rot' || e.type === 'egg' || e.type === 'grew' || e.type === 'henArrives' || (e.type === 'sour' && e.where === 'oven')) { /* garden.js: gardenNight / gardenDawn */ }
+    else if (e.type === 'baked' || e.type === 'rot' || e.type === 'egg' || e.type === 'nestFull' || e.type === 'grew' || e.type === 'henArrives' || (e.type === 'sour' && e.where === 'oven')) { /* garden.js: gardenNight / gardenDawn */ }
     else unrendered(e);
   }
   await tween(1100, t => { S.wash = .7 * (1 - t); });
@@ -315,7 +315,7 @@ function drawEnd() {
 }
 function restart() {
   if (S.phase !== 'end' || !S.summer || !S.summer.doneT) return false;
-  const seed = (Math.floor(hsh(S.seed, S.profile.summers, 91) * 900000) + 100) >>> 0;
+  const seed = Q.seed != null ? (Math.floor(hsh(S.seed, S.profile.summers, 91) * 900000) + 100) >>> 0 : freshSeed();
   startRun(seed); S.cam = 0; S.view = 'alp'; S.phase = 'title'; S.busy = false;
   return begin();
 }

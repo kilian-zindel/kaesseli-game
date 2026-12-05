@@ -123,7 +123,7 @@ function startRun(seed, tutorial) {
 }
 function boot() {
   resize();
-  const seed = Q.seed != null ? Q.seed : (Math.floor(hsh(S.profile.summers + 1, 77, 5) * 900000) + 100);
+  const seed = Q.seed != null ? Q.seed : freshSeed();
   startRun(seed); S.phase = 'title'; S.cam = 0; S.view = 'alp';
   S.tipIdx = Math.floor(Math.random() * 1e6); S.titleT = 0;
   requestAnimationFrame(frame);
@@ -134,6 +134,7 @@ async function morningCans(evs) {
   for (const e of evs) {
     if (!S.st.cans.some(c => c.uid === e.uid)) continue;
     v.spawn[e.uid] = [D[0] + (hsh(e.idx, 1, 5) - .5) * 30, D[1] - 20]; delete v.rec[e.uid];
+    if (e.apple) (v.appleCans = v.appleCans || new Set()).add(e.uid); // v8.1: the can from last night's apple
     S.hideCans.delete(e.uid); au('sfx', 'can');
     if (!rung[e.cow]) { rung[e.cow] = 1; au('bell', e.cow); if (cows[e.cow]) cows[e.cow].look = gnow; }
     await sleep(170);
@@ -315,7 +316,7 @@ async function revealRun(pre, res, tok) {
       }
       case 'unsold': { const it = v.frozen.shelf[e.shelfIdx]; if (it && v.rec[it.uid]) v.rec[it.uid].wig = gnow; logAdd('unsold'); await W(140); break; }
       case 'sour': hopOut(e.uid, 'pigs', e.where); logAdd('sour'); au('sfx', 'spoil'); await W(220); break;
-      case 'kitchen': if (e.from !== 'kessi') hopOut(e.uid, 'barn', e.where); logAdd(e.good === 'zopf' || e.good === 'waehe' ? 'kitchenBake' : 'kitchen'); au('sfx', 'spoil'); await W(220); break;
+      case 'kitchen': if (e.from !== 'kessi') hopOut(e.uid, 'barn', e.where); logAdd(e.good === 'eier' ? 'kitchenEgg' : e.good === 'zopf' || e.good === 'waehe' ? 'kitchenBake' : 'kitchen'); au('sfx', 'spoil'); await W(220); break;
       case 'back': if (e.to === 'wagon') { logAdd('kellerVoll'); if (e.where === 'shelf') { const it = v.frozen.shelf.find(x => x && x.uid === e.uid); if (it && v.rec[e.uid]) v.rec[e.uid].wig = gnow; } } else { hopOut(e.uid, 'cellar', e.where); logAdd('back'); } au('sfx', 'wheel'); await W(260); break;
       case 'spilled': logAdd('spilled', e.n || 1); await W(60); break;
       case 'dusk': v.take = { amount: e.box, t: gnow }; break;
