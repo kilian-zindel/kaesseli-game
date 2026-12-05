@@ -269,11 +269,13 @@ t('orders: pay grows with trust; trust +1 on fill, -1 on miss; trust 2 asks one 
   s.cellar = [{ uid: 'w1', age: 0, slot: 0, at: 'cellar' }, { uid: 'w2', age: 3, slot: 1, at: 'cellar' }];
   assert.strictEqual(E.act(s, { t: 'fill', order: o.id, from: 'shelf', i: 0 }).why, 'not wanted');
   assert.deepStrictEqual(E.findFill(s, o.id), { order: o.id, from: 'shelf', ref: 1 });
-  s = A(s, { t: 'fill', order: o.id, from: 'shelf', i: 1 }).state;
+  s = A(s, { t: 'fill', order: o.id, from: 'shelf', i: 1 }).state; const cPre = s.cash, ePre = s.earned;
   const r = A(s, { t: 'fill', order: o.id, from: 'cellar', slot: 1 }); s = r.state;
   assert.strictEqual(r.events.find(e => e.type === 'filled').trust, 1); assert.strictEqual(s.trust[b], 1);
+  const fe = r.events.find(e => e.type === 'filled'); assert.deepStrictEqual([fe.cashAfter, s.cash, s.earned], [cPre + 40, cPre + 40, ePre + 40]); // v8.2: paid on the spot
   s = A(s, { t: 'close' }).state; const c0 = s.cash + s.box;
-  assert.strictEqual(A(s, { t: 'tip' }).state.cash, c0 + 40);
+  const tp = A(s, { t: 'tip' }); assert.strictEqual(tp.state.cash, c0); assert.ok(!tp.events.some(e => e.type === 'orderPaid'));
+  assert.ok(!tp.state.orders.some(x => x.id === o.id), 'filled order cleared at tip');
   // trust 2: one good bigger
   const q = E.newRun(3); q.trust[q.buyers[0]] = 2; const qs = toDay(q, 2);
   const big = qs.orders[0]; assert.ok(big.items.length >= 4, JSON.stringify(big.items));
@@ -341,8 +343,7 @@ t('Einkommen counts sales and orders; a filled order counts for Ruf', () => {
   let s = toDay(E.newRun(3), 3); s = go(s);
   const o = s.orders[0]; o.items = [{ good: 'milch', uid: null }]; o.pay = 15;
   s.wagon = [{ uid: 'm1', good: 'milch', made: 3 }, { uid: 'm2', good: 'milch', made: 3 }];
-  s = A(s, { t: 'fill', order: o.id, from: 'wagon', i: 0 }).state; s = A(s, { t: 'stock', i: 0 }).state;
-  const e0 = s.earned; s = A(A(s, { t: 'close' }).state, { t: 'tip' }).state;
+  const e0 = s.earned; s = A(s, { t: 'fill', order: o.id, from: 'wagon', i: 0 }).state; assert.strictEqual(s.earned - e0, 15, 'v8.2: counted when filled'); s = A(s, { t: 'stock', i: 0 }).state; s = A(A(s, { t: 'close' }).state, { t: 'tip' }).state;
   assert.strictEqual(s.earned - e0, 15 + E.TUNE.ladders.milch[0]); assert.strictEqual(s.filledN, 1); assert.strictEqual(E.ruf(s), 100);
 });
 t('tutorial run: fixed seed and cans, two of Kilians Mutschli ready, the day-2 order, no rain early', () => {
@@ -609,14 +610,15 @@ t('v8.1 eggs basket: the nest holds eggMax (4); a full nest lays none (nestFull)
   let v = garden(23, { eggs: [null, null, null, null] }); v = evening(v); const kv = evs(A(v, { t: 'basket' }), 'basket')[0]; assert.strictEqual(kv.made, v.day + 1);
   for (const tier of ['early', 'mid', 'late']) T.orderPool[tier].forEach(g => assert.ok(g.indexOf('eier') < 0));
 });
-t('v8.1 feedAtti: oldest ground apple, once a day (full), tip into the box in make (cash in the evening); phase, nothing', () => {
-  const T = E.TUNE; let s = garden(24, { apples: [2, 1] }); s.day = 3; s.box = 5;
+t('v8.2 feedAtti: oldest ground apple, once a day (full), tip straight to cash in make and evening; phase, nothing', () => {
+  let s = garden(24, { apples: [2, 1] }); s.day = 3; s.box = 5; const c1 = s.cash, e1 = s.earned;
   assert.strictEqual(E.act(E.newRun(24), { t: 'feedAtti' }).why, 'phase');
-  let r = A(s, { t: 'feedAtti' }); assert.deepStrictEqual(r.events, [{ type: 'attiAte', uid: 'a1', tip: T.attiTip, n: 1, to: 'box', box: 5 + T.attiTip }]);
+  let r = A(s, { t: 'feedAtti' }); assert.deepStrictEqual(r.events, [{ type: 'attiAte', uid: 'a1', tip: 2, n: 1, to: 'cash', cashAfter: c1 + 2 }]);
+  assert.deepStrictEqual([r.state.cash, r.state.earned, r.state.box], [c1 + 2, e1 + 2, 5]);
   assert.deepStrictEqual(r.state.apples.map(a => a.uid), ['a0']); assert.strictEqual(E.act(r.state, { t: 'feedAtti' }).why, 'full');
-  const cash = r.state.cash, t2 = A(A(r.state, { t: 'close' }).state, { t: 'tip' }); assert.strictEqual(evs(t2, 'tipped')[0].amount, 5 + T.attiTip); assert.strictEqual(t2.state.cash, cash + 5 + T.attiTip);
-  let e = garden(24, { apples: [null] }); e.phase = 'evening'; const c0 = e.cash;
-  r = A(e, { t: 'feedAtti' }); assert.deepStrictEqual([r.events[0].to, r.events[0].cashAfter, r.state.cash, r.state.box], ['cash', c0 + T.attiTip, c0 + T.attiTip, 0]);
+  const cash = r.state.cash, t2 = A(A(r.state, { t: 'close' }).state, { t: 'tip' }); assert.strictEqual(evs(t2, 'tipped')[0].amount, 5); assert.strictEqual(t2.state.cash, cash + 5);
+  let e = garden(24, { apples: [null] }); e.phase = 'evening'; e.day = 12; const c0 = e.cash;
+  r = A(e, { t: 'feedAtti' }); assert.deepStrictEqual([r.events[0].to, r.events[0].tip, r.events[0].cashAfter, r.state.cash, r.state.box], ['cash', 3, c0 + 3, c0 + 3, 0]);
   assert.strictEqual(E.act(r.state, { t: 'feedAtti' }).why, 'nothing');
   e = r.state; e.apples = [{ uid: 'b', made: e.day }]; e = go(A(e, { t: 'nextDay' }).state); assert.ok(A(e, { t: 'feedAtti' }).ok, 'tomorrow again');
 });

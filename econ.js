@@ -108,7 +108,7 @@
       wagon: [], shelf: [], ready: [], overnight: [],   // items {uid, good:'milch'|'mutschli'|'wheel', made}
       cellar: [],                                       // wheels {uid, age, slot (-1 when out), at:'cellar'|'wagon'|'shelf', pending?, berg?}
       log: [], lastSales: [],
-      buyers: buyers, trust: trust, orderSeq: 0, orderQueue: [], orders: [], orderPayDue: 0,
+      buyers: buyers, trust: trust, orderSeq: 0, orderQueue: [], orders: [],
       hay: TUNE.startHay, earned: 0, heuPaid: 0, posted: 0, filledN: 0, missedN: 0,
       tree: TUNE.treeStart, apples: [], eggs: [], hens: [],          // v8 garden: apples hanging, on the ground [{uid, made}], in the nest [{uid, made}], hens [{name, born, paid}]
       oven: { milch: null, ei: null, apfel: null, order: [], bake: null }, // each slot null or {uid, made}; order = slots in load order (LIFO out); bake = tonight's chosen bake (v8.1)
@@ -432,10 +432,10 @@
         slotIt.uid = uidF; slotIt.ret = gd.wheel ? { kind: 'wheel', age: gd.wheel.age, berg: !!gd.wheel.berg } : { kind: gd.item.good, made: gd.item.made };
         ev.push({ type: 'ticked', order: ord.id, k: ord.items.indexOf(slotIt), uid: uidF, good: gd.good, from: a.from });
         if (ord.items.every(function (it) { return it.uid; })) {
-          ord.status = 'filled'; st.orderPayDue += ord.pay;
+          ord.status = 'filled'; ord.paid = true; st.cash += ord.pay; st.earned += ord.pay; // v8.2: paid when filled
           var tr = st.trust[ord.buyer] = Math.min(3, (st.trust[ord.buyer] || 0) + 1);
           st.filledN++;
-          ev.push({ type: 'filled', order: ord.id, buyer: ord.buyer, pay: ord.pay, trust: tr });
+          ev.push({ type: 'filled', order: ord.id, buyer: ord.buyer, pay: ord.pay, trust: tr, cashAfter: st.cash });
         }
         break;
       }
@@ -484,8 +484,9 @@
       }
       case 'tip': {
         if (ph !== 'dusk') return fail(st0, 'phase');
-        st.orders.forEach(function (o) { if (o.status === 'filled') { st.cash += o.pay; st.earned += o.pay; ev.push({ type: 'orderPaid', order: o.id, buyer: o.buyer, pay: o.pay }); } });
-        st.orders = st.orders.filter(function (o) { return o.status !== 'filled'; }); st.orderPayDue = 0;
+        // v8.2: orders were paid when filled; here they only leave. (A pre-v8.2 save's unpaid filled order is paid silently once.)
+        st.orders.forEach(function (o) { if (o.status === 'filled' && !o.paid) { st.cash += o.pay; st.earned += o.pay; } });
+        st.orders = st.orders.filter(function (o) { return o.status !== 'filled'; }); delete st.orderPayDue;
         var amt = st.box; st.cash += amt; st.earned += amt; st.box = 0;
         st.log.push({ day: st.day, take: amt });
         ev.push({ type: 'tipped', amount: amt, cashAfter: st.cash });
@@ -566,14 +567,13 @@
         ev.push({ type: 'basket', uid: bi.uid, good: 'eier', eggs: bx.map(function (e) { return e.uid; }), price: TUNE.fixed.eier, made: bi.made, nest: st.eggs.length });
         break;
       }
-      case 'feedAtti': { // v8.1: Ätti eats the oldest ground apple; once a day; a small tip in the money box (evening: straight to cash, the box is already tipped)
+      case 'feedAtti': { // v8.1: Ätti eats the oldest ground apple; once a day. v8.2: his tip always goes straight to cash
         if (!inGarden) return fail(st0, 'phase');
         if (!st.apples.length) return fail(st0, 'nothing');
         if (st.attiDay === st.day) return fail(st0, 'full');
         st.apples.sort(byMade); var aa = st.apples.shift(); st.attiDay = st.day; st.attiN = (st.attiN || 0) + 1;
-        var tipA = heuPer(st.day), ae = { type: 'attiAte', uid: aa.uid, tip: tipA, n: st.attiN };
-        if (inMake) { st.box += tipA; ae.to = 'box'; ae.box = st.box; } else { st.cash += tipA; st.earned += tipA; ae.to = 'cash'; ae.cashAfter = st.cash; }
-        ev.push(ae);
+        var tipA = heuPer(st.day); st.cash += tipA; st.earned += tipA;
+        ev.push({ type: 'attiAte', uid: aa.uid, tip: tipA, n: st.attiN, to: 'cash', cashAfter: st.cash });
         break;
       }
       case 'shake': {

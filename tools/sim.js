@@ -25,9 +25,9 @@ let G8 = null; // this run's garden stats (outside rollouts): bakes, waehe, eggs
 const noOven = () => POLICY === 'nooven';
 const BUYDAY = {};
 function A(s, a) { if (!inRoll && a.t === 'buy') logBuy(s, a.id);
-  if (!inRoll && a.t === 'tip') for (const o of s.orders) if (o.status === 'filled') { // order pay split over its goods by their top price
-    const w = o.items.reduce((x, it) => x + T.ladders[it.good][0], 0); for (const it of o.items) G8.orders[it.good] = (G8.orders[it.good] || 0) + o.pay * T.ladders[it.good][0] / w; }
   const r = E.act(s, a, INPLACE);
+  if (!inRoll && r.ok && a.t === 'fill') for (const e of r.events) if (e.type === 'filled') { // v8.2: paid when filled; order pay split over its goods by their top price
+    const o = r.state.orders.find(x => x.id === e.order); const w = o.items.reduce((x, it) => x + T.ladders[it.good][0], 0); for (const it of o.items) G8.orders[it.good] = (G8.orders[it.good] || 0) + o.pay * T.ladders[it.good][0] / w; }
   if (!r.ok) throw new Error(JSON.stringify(a) + ' ' + r.why + ' day ' + s.day + ' ' + s.phase); if (!inRoll && a.t === 'nextDay') for (const e of r.events) { if (e.type === 'hungry') HUN++; if (e.type === 'cowLeft') GONE++;
     if (e.type === 'baked') { G8.bakes++; if (e.good === 'waehe') G8.waehe++; } if (e.type === 'egg') G8.eggs++; if (e.type === 'rot' && e.good === 'ei') G8.rotE++; if (e.type === 'nestFull') G8.lost++; }
   if (!inRoll && a.t === 'basket') G8.baskets++;
