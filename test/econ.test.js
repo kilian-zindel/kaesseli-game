@@ -32,10 +32,11 @@ t('dawn: only fill and go', () => {
   assert.strictEqual(E.act(r.state, { t: 'go' }).why, 'phase');
 });
 t('milk per cow 0-2, about 20/55/25; a dry cow is an event', () => {
-  const hist = { 0: 0, 1: 0, 2: 0 }; let dry = 0;
+  const hist = { 0: 0, 1: 0, 2: 0 }; let dry = 0; const m0 = E.TUNE.day1MinCans; E.TUNE.day1MinCans = 0; // the raw roll, without the day-1 floor
   for (let seed = 1; seed <= 400; seed++) { const st = E.newRun(seed); for (const ci of [0, 1]) hist[st.cans.filter(c => c.cow === ci).length]++; }
   assert.ok(hist[0] > 110 && hist[0] < 210, JSON.stringify(hist)); assert.ok(hist[1] > 360 && hist[1] < 520, JSON.stringify(hist)); assert.ok(hist[2] > 140 && hist[2] < 260, JSON.stringify(hist));
   for (let seed = 1; seed <= 40 && !dry; seed++) { const r = E.act(evening(E.newRun(seed)), { t: 'nextDay' }); dry += r.events.filter(e => e.type === 'dry').length; }
+  E.TUNE.day1MinCans = m0;
   assert.ok(dry > 0);
 });
 t('one Kessi: caps 2 / 4 / 6, no second kettle', () => {
@@ -649,5 +650,8 @@ t('a whole summer with the garden (oven, 3 hens, shake, ovenLoad, feed) never fa
   };
   let any = 0; for (let seed = 1; seed <= 10; seed++) { const a = run(seed); assert.deepStrictEqual(run(seed), a); any += a.bakes; }
   assert.ok(any > 0, 'something baked');
+});
+t('day 1 of a real summer brings at least 3 cans; the tutorial keeps its scripted cans', () => {
+  for (let seed = 1; seed <= 300; seed++) { const st = E.newRun(seed); assert.ok(st.cans.length >= E.TUNE.day1MinCans, 'seed ' + seed + ': ' + st.cans.length); }
 });
 console.log('econ: ' + n + ' tests passed');

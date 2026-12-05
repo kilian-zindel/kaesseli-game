@@ -25,6 +25,7 @@
 
   var TUNE = {
     days: 24, startCash: 30, cansOdds: [0.2, 0.75], // a cow gives 0 / 1 / 2 cans
+    day1MinCans: 3, // playtest 11: a real summer's first morning brings at least 3 cans (2 cows, max 4)
     tutSeed: 4242, tutCans: { 1: [2, 2], 2: [1, 1, 1], 3: [2, 1, 1] }, tutOrder: ['mutschli', 'mutschli', 'jung'],
     sundays: [7, 14, 21], rainDays: 2,
     ladders: {
@@ -124,11 +125,21 @@
     r = rng(((r * 4294967296) >>> 0) ^ 0x5bd1e995)();
     return r < TUNE.cansOdds[0] ? 0 : r < TUNE.cansOdds[1] ? 1 : 2;
   }
+  // playtest 11 (human call): the first morning of a real summer gives at least day1MinCans, so nobody restarts for a good start
+  function rolls(st) {
+    var r = st.cows.map(function (c, ci) { return cansFor(st, ci); });
+    if (st.day === 1 && !st.tut) {
+      var sum = r.reduce(function (a, b) { return a + b; }, 0), i = (st.seed >>> 3) % Math.max(1, r.length);
+      for (var g = 0; sum < TUNE.day1MinCans && g < r.length * 2; g++, i = (i + 1) % r.length) if (r[i] < 2) { r[i]++; sum++; }
+    }
+    return r;
+  }
   function morningCans(st, ev) {
+    var R1 = rolls(st);
     st.cows.forEach(function (c, ci) {
       var apple = c.apple; delete c.apple; // v8.1: an apple last night = +cowApple cans on top of her roll (hay still comes first)
       if (c.hungry) { ev.push({ type: 'hungry', cow: ci, name: c.name, nights: c.hungry }); return; } // not fed last night: no milk
-      var roll = cansFor(st, ci), n = roll + (apple ? TUNE.cowApple : 0);
+      var roll = R1[ci], n = roll + (apple ? TUNE.cowApple : 0);
       for (var k = 0; k < n; k++) {
         var can = { uid: nid(st, 'c'), cow: ci, made: st.day }; st.cans.push(can);
         var ce = { type: 'can', uid: can.uid, cow: ci, name: c.name, idx: st.cans.length - 1 }; if (k >= roll) ce.apple = true; // the apple's can
